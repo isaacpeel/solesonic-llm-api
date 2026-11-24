@@ -1,7 +1,9 @@
 package com.solesonic.service.chat;
 
 import com.solesonic.model.chat.SessionTurnRecord;
+import com.solesonic.model.chat.history.ChatMessage;
 
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -32,8 +34,11 @@ public final class ConversationTurn {
         return sessionTurnRecord;
     }
 
-    public void complete(String text) {
-        conversationSessionService.completeTurn(chatId, inFlightMessageId, sessionTurnRecord, text);
+    /**
+     * @return the turn's saved assistant row, or empty when the reply had no text
+     */
+    public Optional<ChatMessage> complete(String text) {
+        return conversationSessionService.completeTurn(chatId, inFlightMessageId, sessionTurnRecord, text);
     }
 
     public void abandon() {

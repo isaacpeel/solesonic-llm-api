@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
+import static org.springframework.ai.session.advisor.SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY;
 
 /**
  * Logs each model round exactly as it leaves: after memory, retrieval and message merging have done
@@ -39,8 +39,8 @@ public class ModelExchangeLoggingAdvisor implements StreamAdvisor {
 
     @Override
     public @NonNull Flux<ChatClientResponse> adviseStream(@NonNull ChatClientRequest chatClientRequest,
-                                                          StreamAdvisorChain streamAdvisorChain) {
-        Object conversationId = chatClientRequest.context().get(CONVERSATION_ID);
+                                                          @NonNull StreamAdvisorChain streamAdvisorChain) {
+        Object conversationId = chatClientRequest.context().get(SESSION_ID_CONTEXT_KEY);
         List<Message> messages = chatClientRequest.prompt().getInstructions();
 
         log.info("Model request for chat {}: messages={}, tools={}",
@@ -110,7 +110,7 @@ public class ModelExchangeLoggingAdvisor implements StreamAdvisor {
         if (message instanceof ToolResponseMessage toolResponseMessage) {
             String results = toolResponseMessage.getResponses().stream()
                     .map(response -> "%s:%d".formatted(response.name(),
-                            response.responseData() == null ? 0 : response.responseData().length()))
+                            response.responseData().length()))
                     .collect(Collectors.joining(", "));
 
             return "TOOL(" + results + ")";
@@ -150,7 +150,10 @@ public class ModelExchangeLoggingAdvisor implements StreamAdvisor {
             return List.of();
         }
 
-        return toolCallingChatOptions.getToolCallbacks().stream()
+        List<ToolCallback> toolCallbacks = toolCallingChatOptions.getToolCallbacks();
+        assert toolCallbacks != null;
+
+        return toolCallbacks.stream()
                 .map(ToolCallback::getToolDefinition)
                 .map(ToolDefinition::name)
                 .toList();

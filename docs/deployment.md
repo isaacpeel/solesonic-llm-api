@@ -91,6 +91,11 @@ The production profile automatically configures:
 
 All sensitive configuration should be provided via environment variables. Never embed secrets in configuration files.
 
+Some variables are required without being secrets, and the application will not start without them. The
+model memory sizes are the latest: `SESSION_COMPACTION_TRIGGER_TURNS`, `SESSION_COMPACTION_KEEP_TURNS`,
+`SESSION_TOKEN_BUDGET` and `SESSION_TOKEN_KEEP` (see `docs/configuration.md`). The Docker Compose file loads
+`.env` through `env_file`, so add them to the deployment's `.env` before upgrading.
+
 #### AWS Secrets Manager (Recommended)
 
 ```bash

@@ -287,6 +287,26 @@ Changing `solesonic.llm.embedding.model` changes the vectors. Existing rows in `
 embedded with the old model and no longer sit near new queries, so retrieval quietly returns nothing
 useful. The fix is to re-ingest the corpus, not to tune the similarity thresholds.
 
+### Model memory warnings
+
+The model's memory is a Spring AI session per chat (see Model Memory in `docs/security.md`). Three
+warnings come from it, and none of them fails a turn:
+
+- **`Dropped N tool message(s) without their counterpart from the prompt for session [...]`**
+  (logger `SessionMemoryAdvisor`). A tool call in the session has no result, or a result has no call,
+  so it is left out of the prompt. The session log is unchanged. `prepareTurn` answers a call left by
+  a cancelled tool turn before it writes anything, so this should be rare. If it repeats for one chat,
+  that chat's session can be dropped (delete the chat's row from `ai_session`, and set
+  `session_event_id` to null on its `chat_message` rows); the next turn rebuilds the session to the
+  window, without earlier tool traffic.
+- **`Could not compact session ...; the next turn retries`** (`ConversationSessionService`) or
+  **`Compaction failed for session [...]`** (`SessionTurnAdvisor`). The view stays unbounded for one
+  turn and the next turn retries. Only the exception type is logged; a database error is the usual
+  cause.
+- **`Could not copy the history of chat ... into its session: the session kept changing`**. Another
+  write moved the session twice while the copy ran. The rows stay unlinked and the next turn copies
+  them.
+
 ## Application Startup Issues
 
 ### Port Already in Use

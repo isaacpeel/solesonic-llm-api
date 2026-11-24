@@ -1,5 +1,6 @@
 package com.solesonic.repository.user;
 
+import org.springframework.ai.session.SessionAttributes;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,13 +16,21 @@ import java.util.UUID;
  */
 @Repository
 public class UserLifecycleRepository {
+    /**
+     * Includes every owner of a model session, recorded as the session's principal: a session holds
+     * raw tool output (mail, Jira issues, web pages), so it is a user's data like the rest. Only a
+     * principal shaped like a user id is read, so one malformed row cannot break the sweep.
+     */
     private static final String MEMORY_OWNERS = """
             select user_id from user_memory
              union select user_id from chat_memory_reflection
              union select user_id from interest_scan
              union select user_id from interest_offer
              union select user_id from interest_agent
-            """;
+             union select attr_value::uuid from ai_session_index
+                    where attr_name = '%s'
+                      and attr_value ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            """.formatted(SessionAttributes.PRINCIPAL_NAME);
 
     private static final List<String> MEMORY_TABLES =
             List.of("interest_offer", "interest_agent", "interest_scan", "chat_memory_reflection", "user_memory");
@@ -113,9 +122,11 @@ public class UserLifecycleRepository {
     }
 
     /**
-     * Every memory, reflection cursor and interest row the user owns, in one transaction. Evidence
-     * and an agent's seen items go by {@code on delete cascade}; news chats and their
-     * {@code interest_update} rows stay, as conversation history does.
+     * Every memory, reflection cursor and interest row the user owns, and every model session, in one
+     * transaction. Evidence, an agent's seen items and a session's events and index rows go by
+     * {@code on delete cascade}; news chats and their {@code interest_update} rows stay, as
+     * conversation history does. A session is derived from {@code chat_message}, so its chats' links
+     * are cleared too and the next turn rebuilds it, without the tool output it held.
      *
      * @return the rows deleted, cascades not counted
      */
@@ -128,6 +139,26 @@ public class UserLifecycleRepository {
                     .param("userId", userId)
                     .update();
         }
+
+        deleted += jdbcClient.sql("""
+                        delete from ai_session
+                         where id in (select session_id
+                                        from ai_session_index
+                                       where attr_name = :principalAttribute
+                                         and attr_value = :userId)
+                        """)
+                .param("principalAttribute", SessionAttributes.PRINCIPAL_NAME)
+                .param("userId", userId.toString())
+                .update();
+
+        jdbcClient.sql("""
+                        update chat_message
+                           set session_event_id = null
+                         where session_event_id is not null
+                           and chat_id in (select id from chat where user_id = :userId)
+                        """)
+                .param("userId", userId)
+                .update();
 
         return deleted;
     }

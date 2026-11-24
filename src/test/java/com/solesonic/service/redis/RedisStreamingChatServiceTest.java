@@ -363,8 +363,8 @@ class RedisStreamingChatServiceTest {
     }
 
     /**
-     * The finished message is built from scratch rather than read from the row the chat memory
-     * advisor wrote, so what the model server reported has to be fetched back onto it — otherwise the
+     * The finished message is built from scratch rather than read from the row the route wrote, so
+     * what the model server reported has to be fetched back onto it — otherwise the
      * accounting lands in history but is null on the frame the client finalises the turn with.
      */
     @Test

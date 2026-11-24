@@ -1,6 +1,7 @@
 package com.solesonic.config.chat;
 
 import com.solesonic.model.chat.SessionTurnRecord;
+import com.solesonic.model.chat.history.SessionLinks;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -49,7 +50,7 @@ class SessionMemoryChainTest {
             .build();
 
     private final ConversationAdvisors conversationAdvisors = new SessionMemoryConfig()
-            .conversationAdvisors(sessionService, 20, 10, 16000);
+            .conversationAdvisors(sessionService, 20, 10, 16000, 10000);
 
     private final String sessionId = UUID.randomUUID().toString();
 
@@ -117,6 +118,32 @@ class SessionMemoryChainTest {
 
         assertThat(shape(chatModel.prompts().getLast())).containsExactly(
                 "USER:my name is Isaac", "ASSISTANT:Hello Isaac", "USER:what is my name?");
+    }
+
+    /**
+     * A sticky-agent exchange never runs through the advisors; the copy appends its rows afterwards, as
+     * events of their own. The next model turn shows them in order, once each, between the earlier
+     * model turn and the new question.
+     */
+    @Test
+    void rowsCopiedInBetweenModelTurnsReachTheModelInOrder() {
+        chatModel.answers(text("Hello Isaac"), text("Rain, then"));
+
+        ask("my name is Isaac", new SessionTurnRecord());
+
+        sessionService.appendEvents(sessionId, List.of(
+                SessionEvent.builder().id(SessionLinks.eventId(UUID.randomUUID())).sessionId(sessionId)
+                        .message(new UserMessage("ask the weather agent")).build(),
+                SessionEvent.builder().id(SessionLinks.eventId(UUID.randomUUID())).sessionId(sessionId)
+                        .message(new AssistantMessage("the agent says rain")).build()),
+                sessionService.getEventVersion(sessionId));
+
+        ask("so should I take an umbrella?", new SessionTurnRecord());
+
+        assertThat(shape(chatModel.prompts().getLast())).containsExactly(
+                "USER:my name is Isaac", "ASSISTANT:Hello Isaac",
+                "USER:ask the weather agent", "ASSISTANT:the agent says rain",
+                "USER:so should I take an umbrella?");
     }
 
     /**

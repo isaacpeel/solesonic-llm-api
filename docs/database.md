@@ -362,7 +362,7 @@ Backs the `q` search on `GET /chats/users/{userId}`, whose query is `lower(colum
 - No partial index on `message_type`: the query passes the types as a bind parameter, and Postgres
   cannot use a partial index whose condition depends on one.
 
-### Model memory — three session tables and one column (V3_47)
+### Model memory — three session tables and one column (V3_48)
 
 The model's memory is a Spring AI session per chat, stored by its JDBC session repository. The DDL is
 copied from `spring-ai-session-jdbc`'s `schema-postgresql.sql` (2.1.0-RC2) into the migration, and

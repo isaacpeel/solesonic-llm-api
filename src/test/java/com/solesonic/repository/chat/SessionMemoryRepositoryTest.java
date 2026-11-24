@@ -2,6 +2,8 @@ package com.solesonic.repository.chat;
 
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.chat.history.SessionLinks;
+import com.solesonic.repository.user.UserLifecycleRepository;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
@@ -21,6 +23,7 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.encrypt.BytesEncryptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -60,8 +63,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers(disabledWithoutDocker = true)
 class SessionMemoryRepositoryTest {
 
-    @Container
     @SuppressWarnings("all")
+    @Container
     private static final GenericContainer<?> POSTGRES = new GenericContainer<>("pgvector/pgvector:0.8.0-pg17")
             .withEnv("POSTGRES_USER", "test")
             .withEnv("POSTGRES_PASSWORD", "test")
@@ -88,7 +91,6 @@ class SessionMemoryRepositoryTest {
     @SpringBootConfiguration
     @EntityScan(basePackages = "com.solesonic.model")
     @EnableJpaRepositories(basePackages = "com.solesonic.repository")
-    @SuppressWarnings("all")
     static class JpaSliceConfiguration {
         @Bean
         ObjectMapper objectMapper() {
@@ -99,12 +101,12 @@ class SessionMemoryRepositoryTest {
         BytesEncryptor bytesEncryptor() {
             return new BytesEncryptor() {
                 @Override
-                public byte[] encrypt(byte[] bytes) {
+                public byte @NonNull [] encrypt(byte @NonNull [] bytes) {
                     return bytes;
                 }
 
                 @Override
-                public byte[] decrypt(byte[] bytes) {
+                public byte @NonNull [] decrypt(byte @NonNull [] bytes) {
                     return bytes;
                 }
             };
@@ -152,6 +154,47 @@ class SessionMemoryRepositoryTest {
 
     private String link(UUID chatMessageId) {
         return jdbcTemplate.queryForObject("select session_event_id from chat_message where id = ?", String.class, chatMessageId);
+    }
+
+    /**
+     * A session holds raw tool output, so a purged user's sessions go with the rest of their data, and
+     * their chats' links are cleared so the next turn rebuilds the session from {@code chat_message}.
+     * Another user's session and links are untouched, and a user who has nothing but a session is still
+     * found by the sweep.
+     */
+    @Test
+    void theUserLifecyclePurgeDropsTheUsersSessionsAndClearsTheirLinks() {
+        SessionService sessionService = sessionService();
+        UserLifecycleRepository userLifecycleRepository = new UserLifecycleRepository(JdbcClient.create(dataSource));
+
+        UUID purgedUserId = UUID.randomUUID();
+        UUID keptUserId = UUID.randomUUID();
+        UUID purgedChatId = UUID.randomUUID();
+        UUID keptChatId = UUID.randomUUID();
+
+        jdbcTemplate.update("insert into chat (id, user_id) values (?, ?), (?, ?)", purgedChatId, purgedUserId, keptChatId, keptUserId);
+
+        sessionService.create(CreateSessionRequest.builder().id(purgedChatId.toString())
+                .metadata(SessionAttributes.PRINCIPAL_NAME, purgedUserId.toString()).build());
+        sessionService.create(CreateSessionRequest.builder().id(keptChatId.toString())
+                .metadata(SessionAttributes.PRINCIPAL_NAME, keptUserId.toString()).build());
+        sessionService.appendMessage(purgedChatId.toString(), new UserMessage("read my mail"));
+
+        UUID purgedRow = message(purgedChatId, MessageType.USER, "read my mail", 1);
+        UUID keptRow = message(keptChatId, MessageType.USER, "hello", 1);
+        jdbcTemplate.update("update chat_message set session_event_id = 'chat-message:x' where id in (?, ?)", purgedRow, keptRow);
+
+        assertThat(userLifecycleRepository.inactiveOwners(BASE.plusDays(1))).contains(purgedUserId);
+
+        int deleted = userLifecycleRepository.purgeMemoryData(purgedUserId);
+
+        assertThat(deleted).isEqualTo(1);
+        assertThat(sessionService.findById(purgedChatId.toString())).isNull();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from ai_session_event where session_id = ?", Integer.class,
+                purgedChatId.toString())).isZero();
+        assertThat(link(purgedRow)).isNull();
+        assertThat(sessionService.findById(keptChatId.toString())).isNotNull();
+        assertThat(link(keptRow)).isEqualTo("chat-message:x");
     }
 
     @Test

@@ -59,9 +59,9 @@ public class ChatMessage {
 
     /**
      * What the model server reported about this turn, including which model answered it — set only on
-     * {@code ASSISTANT} messages, and only after the turn's completion has written the row. Stays null for a turn no chat model answered, an
-     * A2A delegation above all. Persisted, unlike {@link #generatedImages}, because there is no other
-     * table to reconstruct it from.
+     * {@code ASSISTANT} messages, and only after the turn's completion has written the row. Stays null
+     * for a turn no chat model answered, an A2A delegation above all. Persisted, unlike
+     * {@link #generatedImages}, because there is no other table to reconstruct it from.
      * <p>
      * This is the only place a message records its model. The former {@code model} column held the
      * user's configured preference at save time, which is what was asked for rather than what

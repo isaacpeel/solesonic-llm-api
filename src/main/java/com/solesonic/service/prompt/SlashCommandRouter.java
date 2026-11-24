@@ -37,7 +37,6 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
-import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -223,10 +222,6 @@ public class SlashCommandRouter {
 
         log.info("Prompt invoke: {}", promptCommand.name());
 
-        //Taken before the call, so the lookup that attaches the turn's accounting finds the row this
-        //turn's completion writes rather than the previous turn's.
-        ZonedDateTime since = ZonedDateTime.now();
-
         //Joins this turn to the x-litellm-* headers of the HTTP calls it is about to make; the two
         //reach the application on different threads and share nothing else.
         UUID correlationId = UUID.randomUUID();
@@ -264,7 +259,7 @@ public class SlashCommandRouter {
                 .chatResponse();
 
         return capturingContentFlux(promptChatResponse, responseMetadataCapture, chatMessageService,
-                liteLlmHeaderRegistry, since, correlationId, conversationTurn);
+                liteLlmHeaderRegistry, correlationId, conversationTurn);
     }
 
     /**

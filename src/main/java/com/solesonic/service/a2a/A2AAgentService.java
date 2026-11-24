@@ -495,9 +495,9 @@ public class A2AAgentService {
     }
 
     /**
-     * One delegated turn, which stays open across any prompts the agent raises. The chat memory
-     * advisor that writes the assistant row on every other route only runs inside a {@code ChatClient}
-     * call, which a delegated turn never makes, so the reply is saved here: the text before a prompt
+     * One delegated turn, which stays open across any prompts the agent raises. Every other route saves
+     * its assistant row when its {@code ChatClient} call completes, which a delegated turn never makes,
+     * so the reply is saved here: the text before a prompt
      * when the prompt is raised, so history reads in the order it happened, and the rest when the turn
      * finishes. A failed, timed-out or cancelled turn saves nothing more, as on the other routes.
      */

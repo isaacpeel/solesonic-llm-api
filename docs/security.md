@@ -636,8 +636,11 @@ Agents such as `/network` are reached through LiteLLM's agent gateway.
   (there is no foreign key); the next turn rebuilds it from `chat_message`, without the deleted message and
   without earlier tool traffic.
 - **The owner is the chat's owner**, recorded as the session's principal (indexed in `ai_session_index`), so a
-  user's sessions can be found. Nothing purges them by user yet: the user lifecycle purge does not touch
-  sessions. The session id is the chat id, and every route reaches it only after the chat's ownership check.
+  user's sessions can be found. The user lifecycle purge (`UserLifecycleRepository.purgeMemoryData`) deletes a
+  removed or dormant user's sessions with the rest of their memory data, and a session owner counts as a memory
+  owner for the sweep, so a user with nothing but sessions is still purged. Their chats are rebuilt from
+  `chat_message` on the next turn, without the tool output. The session id is the chat id, and every route reaches
+  it only after the chat's ownership check.
 - **Stored tool output is a standing prompt-injection channel.** A tool result from a slash tool route (mail,
   Jira) stays in the window and is replayed on later plain-chat turns, which offer web tools. Text inside a mail
   or issue can therefore steer a later turn's tool calls until it leaves the window.

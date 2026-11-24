@@ -220,7 +220,7 @@ The variable is **required**: the application will not start without it.
 ### Model Memory Configuration
 
 The model remembers a chat through a Spring AI session, bounded twice: by turns, and by estimated tokens.
-The user's history (`chat_message`) is never bounded; this only decides what the model is shown. All three
+The user's history (`chat_message`) is never bounded; this only decides what the model is shown. All four
 are **required** with no default, and startup fails on sizes that could not bound anything.
 
 | Variable | Description | Example | Required | Notes |
@@ -228,6 +228,7 @@ are **required** with no default, and startup fails on sizes that could not boun
 | `SESSION_COMPACTION_TRIGGER_TURNS` | Turns the model's view may hold before it is cut back | `20` | Yes | At least 1, and greater than `SESSION_COMPACTION_KEEP_TURNS`. The view grows turn by turn to this, then drops back, so the start of the prompt moves only occasionally and the model server's prompt cache keeps working |
 | `SESSION_COMPACTION_KEEP_TURNS` | Turns kept when the view is cut back | `10` | Yes | At least 1. Also how far back an existing chat is copied into its session on its first turn |
 | `SESSION_TOKEN_BUDGET` | Ceiling, in estimated tokens, on the history the model is shown | `16000` | Yes | A budget for *history*, not the context size: the system prompt, tool definitions, retrieved documents and the current turn's own tool rounds come on top. Start at roughly half the chat server's `--ctx-size`. Counted with JTokkit, not the served model's tokenizer. Earlier turns' tool results count against it, so large tool output drops older turns sooner. The newest turn is always kept, even alone over the budget |
+| `SESSION_TOKEN_KEEP` | Estimated tokens the history is cut back to once it reaches `SESSION_TOKEN_BUDGET` | `10000` | Yes | At least 1, and less than `SESSION_TOKEN_BUDGET`. The gap is what lets the next turns fit before the next cut; cutting back to the budget itself would cut on every turn and keep moving the start of the prompt. Roughly 60% of the budget is a reasonable start |
 
 ### ETL Configuration
 

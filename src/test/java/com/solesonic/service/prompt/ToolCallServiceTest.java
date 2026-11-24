@@ -33,9 +33,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
-import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -94,6 +94,7 @@ class ToolCallServiceTest {
     private final SessionTurnRecord sessionTurnRecord = new SessionTurnRecord();
 
     private UUID chatId;
+    private final ChatMessage savedReply = savedReply();
     private ChatMessage inFlightMessage;
     private ToolCallService toolCallService;
 
@@ -139,6 +140,7 @@ class ToolCallServiceTest {
         when(conversationSessionService.prepareTurn(chatId, inFlightMessage, null)).thenReturn(conversationTurn);
         when(conversationTurn.sessionId()).thenReturn(chatId.toString());
         lenient().when(conversationTurn.record()).thenReturn(sessionTurnRecord);
+        lenient().when(conversationTurn.complete(any())).thenReturn(Optional.of(savedReply));
         when(taskClient.prompt(any(Prompt.class))).thenReturn(requestSpec);
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
         when(requestSpec.advisors(ArgumentMatchers.<Consumer<ChatClient.AdvisorSpec>>any()))
@@ -165,7 +167,7 @@ class ToolCallServiceTest {
 
         InOrder inOrder = inOrder(conversationTurn, chatMessageService);
         inOrder.verify(conversationTurn).complete("invoice created");
-        inOrder.verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class), any(), anyList());
+        inOrder.verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(savedReply.getId()), any(), anyList());
         verify(conversationTurn, never()).abandon();
     }
 
@@ -223,7 +225,7 @@ class ToolCallServiceTest {
 
         ArgumentCaptor<ResponseMetadata> metadataCaptor = ArgumentCaptor.captor();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class),
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(savedReply.getId()),
                 metadataCaptor.capture(), anyList());
 
         ResponseMetadata responseMetadata = metadataCaptor.getValue();
@@ -250,18 +252,17 @@ class ToolCallServiceTest {
     }
 
     /**
-     * A blank answer still cost the tokens it cost. Nothing downstream will have a row to attach
-     * them to, which {@code updateResponseMetadata} already treats as a silent no-op — but the
-     * decision to record belongs to whether the model ran, not to whether it said anything.
+     * A blank answer saves no assistant row, so its accounting has no row to be attached to.
      */
     @Test
-    void streamLocalWithABlankAnswerStillRecordsTheModelCall() {
+    void streamLocalWithABlankAnswerRecordsNothing() {
         toolAnswers(toolResponse("   ", 300, 40));
+        when(conversationTurn.complete("   ")).thenReturn(Optional.empty());
 
         StepVerifier.create(streamLocal())
                 .verifyComplete();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class), any(), anyList());
+        verifyNoInteractions(chatMessageService);
     }
 
     /**
@@ -299,5 +300,12 @@ class ToolCallServiceTest {
         StepVerifier.create(streamLocal())
                 .expectNext("invoice created")
                 .verifyComplete();
+    }
+
+    private static ChatMessage savedReply() {
+        ChatMessage chatMessage = new ChatMessage();
+        chatMessage.setId(UUID.randomUUID());
+
+        return chatMessage;
     }
 }

@@ -382,17 +382,13 @@ class ChatMessageServiceTest {
 
     /**
      * The totals and the breakdown are two columns, and a reader must never find one without the
-     * other — so both are written on the single row this locates, in the one transaction.
+     * other — so both are written on the turn's own row, by id, in the one transaction.
      */
     @Test
     void updateResponseMetadataWritesTotalsAndBreakdownTogether() {
         ChatMessage assistantMessage = chatMessage(MessageType.ASSISTANT, "the answer");
-        ZonedDateTime turnStarted = ZonedDateTime.now();
 
-        when(chatMessageRepository
-                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
-                        chatId, MessageType.ASSISTANT, turnStarted))
-                .thenReturn(Optional.of(assistantMessage));
+        when(chatMessageRepository.findById(assistantMessage.getId())).thenReturn(Optional.of(assistantMessage));
 
         List<ModelCallMetadata> calls = List.of(
                 new ModelCallMetadata("qwen3-8b", "chatcmpl-1", null, "tool_calls", 1042, 88, 1130, null, null, null, null,
@@ -401,7 +397,7 @@ class ChatMessageServiceTest {
                         null, null, null, null, null, null, null, null, null));
         ResponseMetadata responseMetadata = ResponseMetadata.of("qwen3-8b", "chatcmpl-2", null, "stop", calls);
 
-        chatMessageService.updateResponseMetadata(chatId, turnStarted, responseMetadata, calls);
+        chatMessageService.updateResponseMetadata(chatId, assistantMessage.getId(), responseMetadata, calls);
 
         assertThat(assistantMessage.getResponseMetadata()).isEqualTo(responseMetadata);
         assertThat(assistantMessage.getResponseMetadataCalls()).isEqualTo(calls);
@@ -414,18 +410,36 @@ class ChatMessageServiceTest {
      */
     @Test
     void updateResponseMetadataIsSilentWhenNoAssistantRowMatches() {
-        ZonedDateTime turnStarted = ZonedDateTime.now();
+        UUID missingId = UUID.randomUUID();
 
-        when(chatMessageRepository
-                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
-                        chatId, MessageType.ASSISTANT, turnStarted))
-                .thenReturn(Optional.empty());
+        when(chatMessageRepository.findById(missingId)).thenReturn(Optional.empty());
 
         List<ModelCallMetadata> calls = List.of(
                 new ModelCallMetadata("qwen3-8b", "chatcmpl-1", null, "stop", 10, 2, 12, null, null, null, null,
                         null, null, null, null, null, null, null, null, null));
 
-        chatMessageService.updateResponseMetadata(chatId, turnStarted,
+        chatMessageService.updateResponseMetadata(chatId, missingId,
+                ResponseMetadata.of("qwen3-8b", "chatcmpl-1", null, "stop", calls), calls);
+
+        verify(chatMessageRepository, never()).save(any(ChatMessage.class));
+    }
+
+    /**
+     * A row id from another chat is never written, so a caller can only ever attach accounting to a
+     * row of the chat it names.
+     */
+    @Test
+    void updateResponseMetadataIgnoresARowOfAnotherChat() {
+        ChatMessage otherChatsMessage = chatMessage(MessageType.ASSISTANT, "elsewhere");
+        otherChatsMessage.setChatId(UUID.randomUUID());
+
+        when(chatMessageRepository.findById(otherChatsMessage.getId())).thenReturn(Optional.of(otherChatsMessage));
+
+        List<ModelCallMetadata> calls = List.of(
+                new ModelCallMetadata("qwen3-8b", "chatcmpl-1", null, "stop", 10, 2, 12, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null));
+
+        chatMessageService.updateResponseMetadata(chatId, otherChatsMessage.getId(),
                 ResponseMetadata.of("qwen3-8b", "chatcmpl-1", null, "stop", calls), calls);
 
         verify(chatMessageRepository, never()).save(any(ChatMessage.class));

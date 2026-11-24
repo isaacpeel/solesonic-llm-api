@@ -30,7 +30,7 @@ import java.util.Map;
 public class UserMessageMergingAdvisor implements CallAdvisor, StreamAdvisor {
 
     /**
-     * Beneath the retrieval advisor (order 0) and chat memory, which both add or rewrite user
+     * Beneath the retrieval advisor (order 0) and the session memory advisor, which both add or rewrite user
      * messages, and above the exchange logging and metadata capture, so what is logged is what
      * leaves.
      */

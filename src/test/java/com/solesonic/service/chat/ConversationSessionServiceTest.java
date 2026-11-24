@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.session.CreateSessionRequest;
@@ -29,6 +30,7 @@ import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionAttributes;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.advisor.SessionTurnAdvisor;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.ZonedDateTime;
@@ -66,6 +68,7 @@ class ConversationSessionServiceTest {
     private static final int TRIGGER_TURNS = 4;
     private static final int KEEP_TURNS = 2;
     private static final int TOKEN_BUDGET = 16000;
+    private static final int TOKEN_KEEP = 10000;
     private static final ZonedDateTime BASE = ZonedDateTime.parse("2026-11-06T12:00:00Z");
 
     private final UUID chatId = UUID.randomUUID();
@@ -87,7 +90,7 @@ class ConversationSessionServiceTest {
         sessionService = spy(DefaultSessionService.builder()
                 .sessionRepository(InMemorySessionRepository.builder().build())
                 .build());
-        conversationSessionService = service(TOKEN_BUDGET);
+        conversationSessionService = service(TOKEN_BUDGET, TOKEN_KEEP);
 
         Chat chat = new Chat();
         chat.setId(chatId);
@@ -136,9 +139,9 @@ class ConversationSessionServiceTest {
         });
     }
 
-    private ConversationSessionService service(int tokenBudget) {
+    private ConversationSessionService service(int tokenBudget, int tokenKeep) {
         ConversationAdvisors conversationAdvisors = new SessionMemoryConfig()
-                .conversationAdvisors(sessionService, TRIGGER_TURNS, KEEP_TURNS, tokenBudget);
+                .conversationAdvisors(sessionService, TRIGGER_TURNS, KEEP_TURNS, tokenBudget, tokenKeep);
 
         return new ConversationSessionService(sessionService, chatMessageService, chatMessageRepository, chatRepository,
                 sharedSessionRepository, sessionParticipantRepository, generatedImageService, conversationAdvisors,
@@ -221,6 +224,53 @@ class ConversationSessionServiceTest {
         conversationSessionService.prepareTurn(chatId, row(MessageType.USER, "back to you", 6), null);
 
         assertThat(sessionTexts()).containsExactly("first question", "first answer", "ask the weather agent", "the agent says rain");
+    }
+
+    /**
+     * A cancelled tool turn leaves a call with no result. The turn advisor only answers it while it is
+     * the newest message, so the copy answers it first, before the rows it copies would hide it, and
+     * the prompt keeps the call instead of dropping it with a warning on every turn.
+     */
+    @Test
+    void aToolCallLeftUnansweredIsAnsweredBeforeAnythingIsCopiedAfterIt() {
+        createSession();
+        sessionService.appendMessage(chatId.toString(), new UserMessage("search the web"));
+        sessionService.appendMessage(chatId.toString(), AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "web_search", "{}")))
+                .build());
+
+        row(MessageType.USER, "ask the weather agent", 4);
+        row(MessageType.ASSISTANT, "the agent says rain", 5);
+        conversationSessionService.prepareTurn(chatId, row(MessageType.USER, "back to you", 6), null);
+
+        List<Message> messages = sessionService.getMessages(chatId.toString());
+
+        assertThat(messages).hasSize(5);
+        assertThat(messages.get(2)).isInstanceOfSatisfying(ToolResponseMessage.class, toolResponseMessage ->
+                assertThat(toolResponseMessage.getResponses()).singleElement().satisfies(toolResponse -> {
+                    assertThat(toolResponse.id()).isEqualTo("call-1");
+                    assertThat(toolResponse.responseData()).isEqualTo(SessionTurnAdvisor.UNANSWERED_TOOL_RESULT);
+                }));
+        assertThat(messages.subList(3, 5)).extracting(Message::getText)
+                .containsExactly("ask the weather agent", "the agent says rain");
+    }
+
+    @Test
+    void aToolCallIsAnsweredOnlyOnce() {
+        createSession();
+        sessionService.appendMessage(chatId.toString(), new UserMessage("search the web"));
+        sessionService.appendMessage(chatId.toString(), AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "web_search", "{}")))
+                .build());
+
+        conversationSessionService.prepareTurn(chatId, row(MessageType.USER, "first", 1), null);
+        conversationSessionService.prepareTurn(chatId, row(MessageType.USER, "second", 2), null);
+
+        assertThat(sessionService.getMessages(chatId.toString()))
+                .filteredOn(ToolResponseMessage.class::isInstance)
+                .hasSize(1);
     }
 
     /**
@@ -372,7 +422,7 @@ class ConversationSessionServiceTest {
      */
     @Test
     void theTokenCeilingCutsTheViewUntilItFitsKeepingTheNewestTurn() {
-        ConversationSessionService ceilinged = service(60);
+        ConversationSessionService ceilinged = service(60, 40);
         createSession();
 
         String longText = "word ".repeat(80);
@@ -385,6 +435,37 @@ class ConversationSessionServiceTest {
         ceilinged.prepareTurn(chatId, row(MessageType.USER, "next", 1), null);
 
         assertThat(viewTexts()).containsExactly("newest " + longText, "newest answer");
+    }
+
+    /**
+     * The ceiling cuts back to the smaller keep budget, so a turn of ordinary size after a cut does not
+     * reach the ceiling again and the start of the prompt stays put for the model server's cache.
+     * Cutting back to the ceiling itself would leave the second turn over it.
+     */
+    @Test
+    void aTurnAfterACeilingCutDoesNotCutAgain() {
+        ConversationSessionService ceilinged = service(80, 50);
+        createSession();
+
+        String turnText = "w ".repeat(20);
+
+        for (int turn = 1; turn <= 4; turn++) {
+            sessionService.appendMessage(chatId.toString(), new UserMessage(turn + " " + turnText));
+            sessionService.appendMessage(chatId.toString(), new AssistantMessage("ok"));
+        }
+
+        ceilinged.prepareTurn(chatId, row(MessageType.USER, "fifth", 1), null);
+
+        List<String> afterCut = viewTexts();
+        assertThat(afterCut).hasSizeLessThan(8);
+        assertThat(afterCut.getFirst()).isNotEqualTo("1 " + turnText);
+
+        sessionService.appendMessage(chatId.toString(), new UserMessage("5 " + turnText));
+        sessionService.appendMessage(chatId.toString(), new AssistantMessage("ok"));
+
+        ceilinged.prepareTurn(chatId, row(MessageType.USER, "sixth", 2), null);
+
+        assertThat(viewTexts().getFirst()).isEqualTo(afterCut.getFirst());
     }
 
     @Test

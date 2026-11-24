@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  * one they were sent on.
  * <p>
  * Without this the model hears about an attachment once, in the attachment note of the send turn,
- * and never again: retrieved passages are not stored in chat memory, and an empty retrieval with
+ * and never again: retrieved passages are not stored in the model's session, and an empty retrieval with
  * {@code allowEmptyContext} leaves no trace that a document exists — so on a later turn it may deny
  * having one. Implemented here, at the advisor, so every route that retrieves gets it (the default
  * route and MCP prompt commands build their prompts differently; a system-prompt manifest would
@@ -29,8 +29,8 @@ import java.util.stream.Collectors;
  *   <li>Nothing retrieved: the question unchanged, plus a note naming the documents and saying no
  *       passage matched, so the model says that instead of denying the document exists.</li>
  * </ul>
- * Only the last user message sent to the model is rewritten. Chat memory has already stored the
- * original text by then: its advisor runs first.
+ * Only the last user message sent to the model is rewritten. The session memory advisor has already
+ * stored the original text by then: it runs first.
  */
 @NullMarked
 public class ChatDocumentQueryAugmenter implements QueryAugmenter {

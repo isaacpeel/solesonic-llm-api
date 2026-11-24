@@ -22,16 +22,17 @@ class SessionMemoryConfigTest {
                     .sessionRepository(InMemorySessionRepository.builder().build())
                     .build());
 
-    private ApplicationContextRunner withSizes(String triggerTurns, String keepTurns, String tokenBudget) {
+    private ApplicationContextRunner withSizes(String triggerTurns, String keepTurns, String tokenBudget, String tokenKeep) {
         return contextRunner.withPropertyValues(
                 "solesonic.llm.session.compaction-trigger-turns=" + triggerTurns,
                 "solesonic.llm.session.compaction-keep-turns=" + keepTurns,
-                "solesonic.llm.session.token-budget=" + tokenBudget);
+                "solesonic.llm.session.token-budget=" + tokenBudget,
+                "solesonic.llm.session.token-keep=" + tokenKeep);
     }
 
     @Test
     void buildsTheSessionAdvisorsAndTheCorrelationAdvisorDirectlyBeneathTheMemoryAdvisor() {
-        withSizes("20", "10", "16000").run(context -> {
+        withSizes("20", "10", "16000", "10000").run(context -> {
             ConversationAdvisors conversationAdvisors = context.getBean(ConversationAdvisors.class);
 
             assertThat(conversationAdvisors.advisors()).hasSize(3);
@@ -47,25 +48,42 @@ class SessionMemoryConfigTest {
     void startupFailsWhenASizeIsMissing() {
         contextRunner.withPropertyValues(
                         "solesonic.llm.session.compaction-trigger-turns=20",
-                        "solesonic.llm.session.compaction-keep-turns=10")
+                        "solesonic.llm.session.compaction-keep-turns=10",
+                        "solesonic.llm.session.token-budget=16000")
                 .run(context -> assertThat(context).hasFailed());
     }
 
     @Test
     void startupFailsForAZeroTurnSize() {
-        withSizes("20", "0", "16000").run(context -> assertThat(context).hasFailed()
+        withSizes("20", "0", "16000", "10000").run(context -> assertThat(context).hasFailed()
                 .getFailure().rootCause().hasMessageContaining("at least 1"));
     }
 
     @Test
     void startupFailsWhenTheWindowIsNotSmallerThanTheTrigger() {
-        withSizes("10", "10", "16000").run(context -> assertThat(context).hasFailed()
+        withSizes("10", "10", "16000", "10000").run(context -> assertThat(context).hasFailed()
                 .getFailure().rootCause().hasMessageContaining("must be less than"));
     }
 
     @Test
     void startupFailsForAZeroTokenBudget() {
-        withSizes("20", "10", "0").run(context -> assertThat(context).hasFailed()
+        withSizes("20", "10", "0", "10000").run(context -> assertThat(context).hasFailed()
                 .getFailure().rootCause().hasMessageContaining("SESSION_TOKEN_BUDGET"));
+    }
+
+    @Test
+    void startupFailsForAZeroTokenKeep() {
+        withSizes("20", "10", "16000", "0").run(context -> assertThat(context).hasFailed()
+                .getFailure().rootCause().hasMessageContaining("SESSION_TOKEN_KEEP"));
+    }
+
+    /**
+     * Cutting back to the ceiling itself would leave the view one turn away from the next cut, so the
+     * start of the prompt would move on every turn.
+     */
+    @Test
+    void startupFailsWhenTheTokenKeepIsNotSmallerThanTheBudget() {
+        withSizes("20", "10", "16000", "16000").run(context -> assertThat(context).hasFailed()
+                .getFailure().rootCause().hasMessageContaining("SESSION_TOKEN_KEEP (16000) must be less than"));
     }
 }

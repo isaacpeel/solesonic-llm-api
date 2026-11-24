@@ -24,7 +24,6 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
-import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.UUID;
 
@@ -95,10 +94,6 @@ public class ToolCallService {
 
         log.info("Tool invoke: {}", toolName);
 
-        //Taken before the call, so the lookup that attaches the turn's accounting finds the row this
-        //turn's completion writes rather than the previous turn's.
-        ZonedDateTime since = ZonedDateTime.now();
-
         SystemPromptTemplate taskSystemPromptTemplate = new SystemPromptTemplate(taskPrompt);
         Prompt prompt = taskSystemPromptTemplate.create(Map.of(TASK_TOOL, toolName));
 
@@ -129,16 +124,14 @@ public class ToolCallService {
 
         String result = chatResponse.getResult().getOutput().getText();
 
-        conversationTurn.complete(result);
+        UUID replyId = conversationTurn.complete(result).map(ChatMessage::getId).orElse(null);
 
-        //Ahead of the blank-answer return on purpose: a blank answer still cost the tokens it cost,
-        //and whether the model ran is a different question from whether it said anything. One
-        //accept is enough — .call() hands back a response with both the answer and the final usage,
-        //and the capture closes a call the moment it sees a non-empty usage.
+        //One accept is enough: .call() hands back a response with both the answer and the final
+        //usage, and the capture closes a call the moment it sees a non-empty usage.
         ResponseMetadataCapture responseMetadataCapture = new ResponseMetadataCapture();
         responseMetadataCapture.accept(chatResponse);
 
-        ChatStreamSupport.persist(responseMetadataCapture, chatMessageService, chatId, since);
+        ChatStreamSupport.persist(responseMetadataCapture, chatMessageService, chatId, replyId);
 
         if (StringUtils.isBlank(result)) {
             log.warn("Empty result for tool: {}", toolName);

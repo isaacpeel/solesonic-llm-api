@@ -17,12 +17,16 @@ import com.solesonic.service.image.GeneratedImageService;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.session.CreateSessionRequest;
+import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.SessionAttributes;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.advisor.SessionTurnAdvisor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -30,6 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -51,6 +56,12 @@ public class ConversationSessionService {
 
     private static final Set<MessageType> HISTORY_TYPES = Set.of(MessageType.USER, MessageType.ASSISTANT);
     private static final int APPEND_ATTEMPTS = 2;
+
+    /**
+     * The suffix {@code SessionTurnAdvisor} gives the event answering a call it found unanswered, so
+     * the advisor and this service can never both write it.
+     */
+    private static final String UNANSWERED_SUFFIX = "-unanswered";
 
     private final SessionService sessionService;
     private final ChatMessageService chatMessageService;
@@ -129,13 +140,16 @@ public class ConversationSessionService {
      * — left a tool result and no assistant message in the session, so the row is saved unlinked and
      * the next turn copies it after that result.
      */
-    public void completeTurn(UUID chatId, UUID inFlightMessageId, SessionTurnRecord sessionTurnRecord, String text) {
+    public Optional<ChatMessage> completeTurn(UUID chatId, UUID inFlightMessageId, SessionTurnRecord sessionTurnRecord, String text) {
         linkUserMessageQuietly(chatId, inFlightMessageId, sessionTurnRecord);
 
         String sessionEventId = sessionTurnRecord.endedWithoutModelRound() ? null : SessionLinks.ADVISOR_REPLY;
 
-        chatMessageService.saveAssistantReply(chatId, text, sessionEventId)
-                .ifPresent(saved -> bindGeneratedImages(chatId, saved.getId()));
+        Optional<ChatMessage> reply = chatMessageService.saveAssistantReply(chatId, text, sessionEventId);
+
+        reply.ifPresent(saved -> bindGeneratedImages(chatId, saved.getId()));
+
+        return reply;
     }
 
     /**
@@ -169,6 +183,8 @@ public class ConversationSessionService {
                 .id(sessionId)
                 .metadata(SessionAttributes.PRINCIPAL_NAME, chat.getUserId().toString())
                 .build());
+
+        answerUnansweredToolCalls(sessionId);
 
         for (int attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
             long version = sessionService.getEventVersion(sessionId);
@@ -216,6 +232,62 @@ public class ConversationSessionService {
 
         log.warn("Could not copy the history of chat {} into its session: the session kept changing. "
                 + "The next turn copies it", chatId);
+    }
+
+    /**
+     * Answers the tool calls the session ends with, left by a tool turn that was cancelled or failed,
+     * exactly as {@code SessionTurnAdvisor} would. The advisor only does so while the call is the newest
+     * message, and anything this turn appends first would hide it for good: the prompt would then drop
+     * the call with a warning on every turn until it left the window. Version-checked, so it lands only
+     * while the call is still the newest message, and the id derives from the call's, so it is written
+     * once. Never fails the turn.
+     */
+    private void answerUnansweredToolCalls(String sessionId) {
+        try {
+            for (int attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
+                long version = sessionService.getEventVersion(sessionId);
+                SessionEvent newest = newestConversationEvent(sessionId);
+
+                if (newest == null || !newest.hasToolCalls()) {
+                    return;
+                }
+
+                List<ToolResponseMessage.ToolResponse> responses = ((AssistantMessage) newest.getMessage()).getToolCalls().stream()
+                        .map(toolCall -> new ToolResponseMessage.ToolResponse(toolCall.id(), toolCall.name(),
+                                SessionTurnAdvisor.UNANSWERED_TOOL_RESULT))
+                        .toList();
+
+                SessionEvent answers = SessionEvent.builder()
+                        .id(newest.getId() + UNANSWERED_SUFFIX)
+                        .sessionId(sessionId)
+                        .message(ToolResponseMessage.builder().responses(responses).build())
+                        .build();
+
+                if (sessionService.appendEvents(sessionId, List.of(answers), version)) {
+                    log.info("Answered {} unanswered tool call(s) in session {}", responses.size(), sessionId);
+                    return;
+                }
+            }
+        } catch (RuntimeException runtimeException) {
+            log.warn("Could not answer the unanswered tool calls of session {}: {}", sessionId,
+                    runtimeException.getClass().getSimpleName());
+        }
+    }
+
+    private SessionEvent newestConversationEvent(String sessionId) {
+        List<SessionEvent> events = sessionService.getEvents(sessionId, EventFilter.active().toBuilder().lastN(1).build());
+
+        if (events.isEmpty()) {
+            return null;
+        }
+
+        SessionEvent newest = events.getLast();
+
+        if (!newest.hasMessage() || newest.getMessageType() == MessageType.SYSTEM) {
+            return null;
+        }
+
+        return newest;
     }
 
     /**

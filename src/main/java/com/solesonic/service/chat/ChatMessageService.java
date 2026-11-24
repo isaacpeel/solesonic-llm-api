@@ -173,19 +173,19 @@ public class ChatMessageService {
     }
 
     /**
-     * Attaches token usage and timing to the assistant message {@link #saveAssistantReply} already
-     * wrote for this turn. {@code since} is the turn's start time, not the message's.
+     * Attaches token usage and timing to the assistant message {@link #saveAssistantReply} wrote for
+     * this turn, by its id, so a concurrent turn in the same chat can never receive it.
      * <p>
      * The totals and the per-call breakdown are two columns and are written together, in the one
      * transaction, so a reader can never see a total without the calls that produced it.
      */
     @Transactional
     public void updateResponseMetadata(UUID chatId,
-                                       ZonedDateTime since,
+                                       UUID chatMessageId,
                                        ResponseMetadata responseMetadata,
                                        List<ModelCallMetadata> responseMetadataCalls) {
-        chatMessageRepository
-                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(chatId, MessageType.ASSISTANT, since)
+        chatMessageRepository.findById(chatMessageId)
+                .filter(chatMessage -> chatId.equals(chatMessage.getChatId()))
                 .ifPresent(chatMessage -> {
                     chatMessage.setResponseMetadata(responseMetadata);
                     chatMessage.setResponseMetadataCalls(responseMetadataCalls);
@@ -194,8 +194,8 @@ public class ChatMessageService {
     }
 
     /**
-     * Attaches the turn's finished tool calls to its assistant message, found the same way
-     * {@link #updateResponseMetadata} finds it.
+     * Attaches the turn's finished tool calls to its assistant message, found as the newest assistant
+     * row written since the turn started: the caller does not know the row's id.
      */
     @Transactional
     public void updateToolCalls(UUID chatId, ZonedDateTime since, List<ToolCallSummary> toolCalls) {
@@ -208,8 +208,8 @@ public class ChatMessageService {
     }
 
     /**
-     * Reads back what {@link #updateResponseMetadata} recorded for a turn, by the same {@code since}
-     * the caller wrote it with.
+     * Reads back what {@link #updateResponseMetadata} recorded for a turn, as the newest assistant row
+     * written since the turn started.
      * <p>
      * The {@code RUN_FINISHED} frame needs this because it builds its message from scratch rather than from
      * the persisted row — without it the accounting reaches chat history but is null on the frame a

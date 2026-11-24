@@ -349,7 +349,7 @@ public final class ResponseMetadataCapture {
             return null;
         }
 
-        if (completionUsage._additionalProperties().get(TOKENS_PER_SECOND) instanceof JsonNumber tokensPerSecond) {
+        if (completionUsage._allProperties().get(TOKENS_PER_SECOND) instanceof JsonNumber tokensPerSecond) {
             return tokensPerSecond.value().doubleValue();
         }
 

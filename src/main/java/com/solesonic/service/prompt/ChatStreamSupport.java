@@ -4,11 +4,13 @@ import com.solesonic.config.chat.ResponseMetadataCaptureAdvisor;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.ResponseMetadataCapture;
 import com.solesonic.model.chat.SessionTurnRecord;
+import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ConversationTurn;
 import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import org.apache.commons.lang3.StringUtils;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AbstractMessage;
@@ -18,7 +20,6 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
-import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -113,11 +114,9 @@ public final class ChatStreamSupport {
      * reaches this flux, every tool-call round has been filtered out and the last round's usage has
      * lost its native usage, and {@code tokens_per_second} with it.
      * <p>
-     * On completion the turn's assistant row is written first, from the text the client was shown,
-     * and the metadata attached to it after, found by {@code since}. A completed stream means the
-     * session advisor has already stored the reply: it stores it inside {@code MessageAggregator}'s own
-     * {@code doOnComplete}, registered upstream of this one, and Reactor fires completion callbacks
-     * upstream first.
+     * On completion the turn's assistant row is written from the text the client was shown, and the
+     * metadata attached to that row by its id. A completed stream means the session advisor has
+     * already stored the reply.
      * <p>
      * A failed or cancelled turn saves nothing and only links the user row, if the advisor stored it.
      * A completion that fails errors the turn without also abandoning it.
@@ -126,7 +125,6 @@ public final class ChatStreamSupport {
                                                     ResponseMetadataCapture responseMetadataCapture,
                                                     ChatMessageService chatMessageService,
                                                     LiteLlmHeaderRegistry liteLlmHeaderRegistry,
-                                                    ZonedDateTime since,
                                                     UUID correlationId,
                                                     ConversationTurn conversationTurn) {
 
@@ -139,9 +137,9 @@ public final class ChatStreamSupport {
                 .doOnNext(reply::append)
                 .doOnComplete(() -> {
                     completed.set(true);
-                    conversationTurn.complete(reply.toString());
+                    UUID replyId = conversationTurn.complete(reply.toString()).map(ChatMessage::getId).orElse(null);
                     persist(responseMetadataCapture, chatMessageService, liteLlmHeaderRegistry,
-                            conversationTurn.chatId(), since, correlationId);
+                            conversationTurn.chatId(), replyId, correlationId);
                 })
                 .doOnError(_ -> {
                     if (!completed.get()) {
@@ -177,7 +175,7 @@ public final class ChatStreamSupport {
                         ChatMessageService chatMessageService,
                         LiteLlmHeaderRegistry liteLlmHeaderRegistry,
                         UUID chatId,
-                        ZonedDateTime since,
+                        @Nullable UUID replyId,
                         UUID correlationId) {
 
         //Collected unconditionally and ahead of the early return: a turn that reported no usage
@@ -185,22 +183,23 @@ public final class ChatStreamSupport {
         //It also has to precede metadata(), which derives the turn's routed model from these.
         responseMetadataCapture.applyLiteLlmCalls(liteLlmHeaderRegistry.take(correlationId));
 
-        persist(responseMetadataCapture, chatMessageService, chatId, since);
+        persist(responseMetadataCapture, chatMessageService, chatId, replyId);
     }
 
     /**
      * The same write for a route that sends no correlation id, and so has no proxy headers to
      * attach. {@code ToolCallService} is the only one: its task client adds nothing to the hand-built
-     * tool-call model's options but the user's key.
+     * tool-call model's options but the user's key. A turn whose reply had no text has no row to
+     * attach anything to.
      */
     static void persist(ResponseMetadataCapture responseMetadataCapture,
                         ChatMessageService chatMessageService,
                         UUID chatId,
-                        ZonedDateTime since) {
+                        @Nullable UUID replyId) {
 
         ResponseMetadata responseMetadata = responseMetadataCapture.metadata();
 
-        if (responseMetadata == null) {
+        if (responseMetadata == null || replyId == null) {
             return;
         }
 
@@ -208,7 +207,7 @@ public final class ChatStreamSupport {
                 chatId, responseMetadata, responseMetadataCapture.calls());
 
         try {
-            chatMessageService.updateResponseMetadata(chatId, since, responseMetadata, responseMetadataCapture.calls());
+            chatMessageService.updateResponseMetadata(chatId, replyId, responseMetadata, responseMetadataCapture.calls());
         } catch (RuntimeException runtimeException) {
             log.error("Could not record response metadata for chat {}", chatId, runtimeException);
         }

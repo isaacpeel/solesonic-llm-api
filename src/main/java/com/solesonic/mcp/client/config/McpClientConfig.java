@@ -74,7 +74,6 @@ public class McpClientConfig {
 
             syncSpec.capabilities(McpSchema.ClientCapabilities.builder()
                     .elicitation(true, false)
-                    .sampling()
                     .build())
                     .requestTimeout(Duration.ofSeconds(timeoutSeconds));
         };

@@ -4,6 +4,7 @@ import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.ResponseMetadataCapture;
 import com.solesonic.model.chat.SessionTurnRecord;
+import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ConversationTurn;
 import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
@@ -26,8 +27,8 @@ import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.time.Clock;
-import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,15 +68,19 @@ class ChatStreamSupportTest {
     private final SessionTurnRecord sessionTurnRecord = new SessionTurnRecord();
 
     private UUID chatId;
-    private ZonedDateTime since;
+    private UUID replyId;
 
     @BeforeEach
     void setUp() {
         chatId = UUID.randomUUID();
-        since = ZonedDateTime.now();
+        replyId = UUID.randomUUID();
+
+        ChatMessage reply = new ChatMessage();
+        reply.setId(replyId);
 
         lenient().when(conversationTurn.chatId()).thenReturn(chatId);
         lenient().when(conversationTurn.record()).thenReturn(sessionTurnRecord);
+        lenient().when(conversationTurn.complete(any())).thenReturn(Optional.of(reply));
     }
 
     private static ChatResponseMetadata.Builder baseMetadata() {
@@ -114,7 +119,7 @@ class ChatStreamSupportTest {
 
         return ChatStreamSupport.capturingContentFlux(chatResponseFlux.doOnNext(responseMetadataCapture::accept),
                 responseMetadataCapture, chatMessageService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
-                since, UUID.randomUUID(), conversationTurn);
+                UUID.randomUUID(), conversationTurn);
     }
 
     /**
@@ -133,7 +138,7 @@ class ChatStreamSupportTest {
 
         InOrder inOrder = inOrder(conversationTurn, chatMessageService);
         inOrder.verify(conversationTurn).complete("hello");
-        inOrder.verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(since), any(), anyList());
+        inOrder.verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(replyId), any(), anyList());
         verify(conversationTurn, never()).abandon();
     }
 
@@ -180,7 +185,7 @@ class ChatStreamSupportTest {
         ArgumentCaptor<ResponseMetadata> metadataCaptor = ArgumentCaptor.captor();
         ArgumentCaptor<List<ModelCallMetadata>> callsCaptor = ArgumentCaptor.captor();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(since),
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(replyId),
                 metadataCaptor.capture(), callsCaptor.capture());
 
         ResponseMetadata responseMetadata = metadataCaptor.getValue();
@@ -211,12 +216,43 @@ class ChatStreamSupportTest {
 
         ArgumentCaptor<ResponseMetadata> metadataCaptor = ArgumentCaptor.captor();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(since),
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(replyId),
                 metadataCaptor.capture(), anyList());
 
         assertThat(metadataCaptor.getValue().modelCalls()).isEqualTo(2);
         assertThat(metadataCaptor.getValue().totalTokens()).isEqualTo(2675);
         assertThat(metadataCaptor.getValue().finishReason()).isEqualTo("stop");
+    }
+
+    /**
+     * Two turns in one chat at once must never swap accounting, so it is attached to the row this
+     * turn saved, by id, never to whichever assistant row is newest.
+     */
+    @Test
+    void attachesTheAccountingToTheRowThisTurnSaved() {
+        StepVerifier.create(capturing(Flux.just(
+                        textChunk("hello"),
+                        finishReasonChunk("STOP"),
+                        usageChunk(1042, 259))))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(replyId), any(), anyList());
+    }
+
+    /**
+     * A reply with no text saves no row, so there is nothing to attach the accounting to.
+     */
+    @Test
+    void recordsNothingWhenTheTurnSavedNoRow() {
+        lenient().when(conversationTurn.complete(any())).thenReturn(Optional.empty());
+
+        StepVerifier.create(capturing(Flux.just(
+                        finishReasonChunk("STOP"),
+                        usageChunk(1042, 259))))
+                .verifyComplete();
+
+        verifyNoInteractions(chatMessageService);
     }
 
     /**
@@ -286,6 +322,6 @@ class ChatStreamSupportTest {
                 .expectNext("hello")
                 .verifyComplete();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(since), any(), anyList());
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(replyId), any(), anyList());
     }
 }

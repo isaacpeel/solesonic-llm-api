@@ -46,9 +46,9 @@ import reactor.test.StepVerifier;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -96,6 +96,7 @@ class SlashCommandRouterTest {
     private ConversationTurn conversationTurn;
 
     private UUID chatId;
+    private final ChatMessage savedReply = savedReply();
     private UUID userId;
     private ChatMessage inFlightMessage;
 
@@ -137,6 +138,7 @@ class SlashCommandRouterTest {
         lenient().when(conversationTurn.chatId()).thenReturn(chatId);
         lenient().when(conversationTurn.sessionId()).thenReturn(chatId.toString());
         lenient().when(conversationTurn.record()).thenReturn(new SessionTurnRecord());
+        lenient().when(conversationTurn.complete(any())).thenReturn(Optional.of(savedReply));
     }
 
     @Test
@@ -348,7 +350,7 @@ class SlashCommandRouterTest {
 
         ArgumentCaptor<ResponseMetadata> metadataCaptor = ArgumentCaptor.captor();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class),
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(savedReply.getId()),
                 metadataCaptor.capture(), anyList());
 
         assertThat(metadataCaptor.getValue().model()).isEqualTo(SERVER_REPORTED_MODEL);
@@ -591,5 +593,12 @@ class SlashCommandRouterTest {
         verify(vectorStoreService, org.mockito.Mockito.never()).retrievalAugmentationAdvisor(any(), any(), any());
         verify(mcpIdentityProvider, org.mockito.Mockito.never()).getToolCallbacks();
         verify(requestSpec).tools((Object[]) new ToolCallback[]{allowed});
+    }
+
+    private static ChatMessage savedReply() {
+        ChatMessage chatMessage = new ChatMessage();
+        chatMessage.setId(UUID.randomUUID());
+
+        return chatMessage;
     }
 }

@@ -25,7 +25,8 @@ public class SessionMemoryConfig {
     public ConversationAdvisors conversationAdvisors(SessionService sessionService,
                                                      @Value("${solesonic.llm.session.compaction-trigger-turns}") int compactionTriggerTurns,
                                                      @Value("${solesonic.llm.session.compaction-keep-turns}") int compactionKeepTurns,
-                                                     @Value("${solesonic.llm.session.token-budget}") int tokenBudget) {
+                                                     @Value("${solesonic.llm.session.token-budget}") int tokenBudget,
+                                                     @Value("${solesonic.llm.session.token-keep}") int tokenKeep) {
 
         if (compactionKeepTurns < 1 || compactionTriggerTurns < 1) {
             throw new IllegalStateException("SESSION_COMPACTION_TRIGGER_TURNS and SESSION_COMPACTION_KEEP_TURNS must be at least 1");
@@ -37,19 +38,24 @@ public class SessionMemoryConfig {
                     + "), or every turn would compact");
         }
 
-        if (tokenBudget < 1) {
-            throw new IllegalStateException("SESSION_TOKEN_BUDGET must be at least 1");
+        if (tokenBudget < 1 || tokenKeep < 1) {
+            throw new IllegalStateException("SESSION_TOKEN_BUDGET and SESSION_TOKEN_KEEP must be at least 1");
+        }
+
+        if (tokenKeep >= tokenBudget) {
+            throw new IllegalStateException("SESSION_TOKEN_KEEP (" + tokenKeep
+                    + ") must be less than SESSION_TOKEN_BUDGET (" + tokenBudget
+                    + "), or every turn at the ceiling would compact");
         }
 
         SessionCompaction turnWindow = new SessionCompaction(new TurnCountTrigger(compactionTriggerTurns),
                 WindowCompactionStrategy.builder().lastTurns(compactionKeepTurns).build());
 
         SessionCompaction tokenCeiling = new SessionCompaction(TokenCountTrigger.builder().threshold(tokenBudget).build(),
-                WindowCompactionStrategy.builder().tokenBudget(tokenBudget).build());
+                WindowCompactionStrategy.builder().tokenBudget(tokenKeep).build());
 
         List<Advisor> sessionAdvisors = SessionAdvisors.builder(sessionService)
                 .compaction(turnWindow.trigger(), turnWindow.strategy())
-                .asyncCompaction(true)
                 .build();
 
         int memoryAdvisorOrder = sessionAdvisors.stream()

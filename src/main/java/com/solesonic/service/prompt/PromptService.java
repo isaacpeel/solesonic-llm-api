@@ -424,10 +424,6 @@ public class PromptService {
                                                    LlmApiKey llmApiKey,
                                                    SharedPromptOptions shared) {
 
-        //Taken before the call, so the lookup that attaches the turn's accounting finds the row this
-        //turn's completion writes rather than the previous turn's.
-        ZonedDateTime since = ZonedDateTime.now();
-
         ConversationTurn conversationTurn = conversationSessionService.prepareTurn(chatId, inFlightMessage, attachmentContext);
 
         //Joins this turn to the x-litellm-* headers of the HTTP calls it is about to make; the two
@@ -462,7 +458,7 @@ public class PromptService {
         }
 
         return capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture, chatMessageService,
-                liteLlmHeaderRegistry, since, correlationId, conversationTurn);
+                liteLlmHeaderRegistry, correlationId, conversationTurn);
     }
 
     private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message) {

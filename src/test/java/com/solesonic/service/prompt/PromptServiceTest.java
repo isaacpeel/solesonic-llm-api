@@ -60,7 +60,6 @@ import reactor.test.StepVerifier;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -152,6 +151,7 @@ class PromptServiceTest {
     private ConversationTurn conversationTurn;
 
     private UUID chatId;
+    private final ChatMessage savedReply = savedReply();
     private UUID userId;
     private ChatMessage inFlightMessage;
 
@@ -170,6 +170,7 @@ class PromptServiceTest {
         lenient().when(conversationTurn.chatId()).thenReturn(chatId);
         lenient().when(conversationTurn.sessionId()).thenReturn(chatId.toString());
         lenient().when(conversationTurn.record()).thenReturn(new SessionTurnRecord());
+        lenient().when(conversationTurn.complete(any())).thenReturn(Optional.of(savedReply));
 
         promptService = new PromptService(
                 chatClient,
@@ -914,7 +915,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<ResponseMetadata> metadataCaptor = ArgumentCaptor.captor();
 
-        verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class),
+        verify(chatMessageService).updateResponseMetadata(eq(chatId), eq(savedReply.getId()),
                 metadataCaptor.capture(), anyList());
 
         ResponseMetadata responseMetadata = metadataCaptor.getValue();
@@ -1268,5 +1269,12 @@ class PromptServiceTest {
                         new ChatRequest("  ", Set.of(ImageGenerationTool.GENERATE_IMAGE), Set.of(), null), inFlightMessage, authentication))
                 .expectNext("drawn")
                 .verifyComplete();
+    }
+
+    private static ChatMessage savedReply() {
+        ChatMessage chatMessage = new ChatMessage();
+        chatMessage.setId(UUID.randomUUID());
+
+        return chatMessage;
     }
 }

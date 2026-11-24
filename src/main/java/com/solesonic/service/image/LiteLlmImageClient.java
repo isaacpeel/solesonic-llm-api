@@ -1,6 +1,7 @@
 package com.solesonic.service.image;
 
 import com.openai.client.OpenAIClient;
+import com.openai.core.JsonValue;
 import com.openai.core.MultipartField;
 import com.openai.errors.OpenAIException;
 import com.openai.errors.OpenAIServiceException;
@@ -72,6 +73,12 @@ public class LiteLlmImageClient {
     private static final String IMAGE = "image";
 
     /**
+     * Set as a plain body field because the SDK deprecates its typed setter in favour of
+     * {@code safety_identifier}, while the image service files images by {@code user}.
+     */
+    private static final String USER = "user";
+
+    /**
      * The only parameter names logged: anything else found in an upstream body may be echoed prompt text.
      */
     private static final Set<String> KNOWN_PARAMS = Set.of(PROMPT, IMAGE, "image[]", "mask", "model", "n", "size",
@@ -100,7 +107,7 @@ public class LiteLlmImageClient {
                 .model(generationModel)
                 .prompt(prompt)
                 .n(1L)
-                .user(user)
+                .putAdditionalBodyProperty(USER, JsonValue.from(user))
                 .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
                 .build();
 
@@ -132,7 +139,7 @@ public class LiteLlmImageClient {
                 .model(editModel)
                 .prompt(prompt)
                 .n(1L)
-                .user(user)
+                .putAdditionalBodyProperty(USER, JsonValue.from(user))
                 .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
                 .build();
 

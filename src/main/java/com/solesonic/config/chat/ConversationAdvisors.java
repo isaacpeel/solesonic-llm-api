@@ -9,10 +9,9 @@ import java.util.List;
  * on what they remember.
  * <p>
  * A wrapper rather than a bare {@code List<Advisor>}, so Spring never collects the list with other
- * {@code Advisor} beans. There is exactly one: {@code SessionTurnAdvisor} de-duplicates its
- * asynchronous compactions per instance, so a second instance could compact one session twice at
- * once. The turn window compacts after every call and before every turn; the token ceiling only before
- * every turn, after the turn window.
+ * {@code Advisor} beans. The turn window compacts after every call, synchronously since a window
+ * strategy makes no model call, and before every turn; the token ceiling only before every turn,
+ * after the turn window.
  */
 public record ConversationAdvisors(List<Advisor> advisors,
                                    SessionCompaction turnWindow,
