@@ -34,7 +34,7 @@ The application uses OAuth2 with JSON Web Tokens (JWT) for stateless authenticat
 #### Token Validation Process
 
 1. **Token Reception**: API receives JWT token in Authorization header
-2. **Signature Verification**: Token signature validated against JWK Set
+2. **Signature Verification**: Token signature validated against JWK Set. Only the algorithms in `JWT_JWS_ALGORITHMS` (default `ES256`) are accepted; RSA (`RS*`, `PS*`) is treated as broken and refused, even if the issuer still publishes an RSA key
 3. **Claims Validation**: Token claims (issuer, audience, expiration) verified
 4. **User Context**: User information extracted from token for request processing
 

@@ -55,7 +55,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ImageDescriptionServiceTest {
 
-    private static final String VISION_MODEL = "qwen2.5vl";
+    private static final String VISION_MODEL = "vision-model";
 
     @Mock
     private OpenAiChatModel visionChatModel;

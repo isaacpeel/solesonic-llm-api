@@ -1,6 +1,7 @@
 package com.solesonic.security.local;
 
 import com.solesonic.config.RequestLoggingFilter;
+import com.solesonic.security.JwsAlgorithmPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,12 +15,13 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.CsrfConfigurer;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+import java.util.List;
 
 import static com.solesonic.security.SecurityConfig.rolesAndGroupsConverter;
 import static jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN;
@@ -34,6 +36,9 @@ public class LocalSecurityConfig {
     @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}")
     private String jwkSetUri;
 
+    @Value("${" + JwsAlgorithmPolicy.PROPERTY + ":" + JwsAlgorithmPolicy.DEFAULT + "}")
+    private List<String> jwsAlgorithms;
+
     private final LocalJwtUserRequestFilter jwtUserRequestFilter;
     private final RequestLoggingFilter requestLoggingFilter;
 
@@ -44,7 +49,7 @@ public class LocalSecurityConfig {
 
     @Bean
     public JwtDecoder jwtDecoder() {
-        return NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+        return JwsAlgorithmPolicy.jwkSetDecoder(jwkSetUri, jwsAlgorithms);
     }
 
     @Bean

@@ -26,9 +26,9 @@ public class VisionOpenAiConfig {
      * yields an empty description rather than a truncated one: a text-dense photo transcribed label
      * by label spent 5.5k tokens reasoning before writing a 900-character description.
      * <p>
-     * The matching context window is a server-launch concern here rather than a per-request option
-     * — {@code --ctx-size} on {@code llama-server} — and needs to be large enough to hold the
-     * image, that reasoning and the answer. 32k is the figure that works.
+     * The matching context window is a server-launch concern rather than a per-request option — it
+     * is set where the model behind the {@code vision-model} LiteLLM name is served — and needs to be
+     * large enough to hold the image, that reasoning and the answer. 32k is the minimum that works.
      */
     private static final int MAX_DESCRIPTION_TOKENS = 16384;
 

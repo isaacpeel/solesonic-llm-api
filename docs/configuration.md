@@ -38,6 +38,7 @@ observations never carry prompt, completion or tool content.
 |----------|-------------|---------|----------|--------|
 | `ISSUER_URI` | OAuth2/JWT token issuer URI | `https://your-issuer` | Yes (prod) | OAuth2 provider |
 | `JWK_SET_URI` | JSON Web Key Set URI | `https://your-issuer/.well-known/jwks.json` | Yes (prod) | For JWT token validation |
+| `JWT_JWS_ALGORITHMS` | Accepted JWT signature algorithms (comma-separated) | `ES256` | No (default `ES256`) | RSA algorithms (`RS*`, `PS*`) are refused at startup; the issuer must sign with an EC key |
 
 ### User Lifecycle Configuration
 
@@ -287,7 +288,7 @@ The vision model is configured independently of the chat model by name, but runs
 
 | Variable | Description | Example | Required | Notes |
 |----------|-------------|---------|----------|--------|
-| `VISION_MODEL` | Model used to describe images | `qwen2.5vl` | Yes | Must be vision-capable. A text-only model produces confident nonsense rather than an error |
+| `VISION_MODEL` | Model used to describe images | `vision-model` | Yes | Must be vision-capable. A text-only model produces confident nonsense rather than an error. In prod this is a LiteLLM model name kept pointed at the current vision-capable backend, so the model can be swapped in LiteLLM without touching the API |
 
 Fixed in `application.properties` rather than exposed as variables:
 
@@ -534,7 +535,7 @@ CHAT_OPENAI_HOST=http://localhost:8080/v1
 DEFAULT_CHAT_MODEL=qwen2.5:32b
 EMBEDDING_MODEL=mxbai-embed-large
 ETL_MODEL=llama3.1:8b
-VISION_MODEL=qwen2.5vl
+VISION_MODEL=vision-model
 
 # Image generation admission control (required)
 IMAGE_MAX_CONCURRENT=2
@@ -612,7 +613,7 @@ CHAT_OPENAI_HOST=http://localhost:8080/v1
 DEFAULT_CHAT_MODEL=qwen2.5:32b
 EMBEDDING_MODEL=mxbai-embed-large
 ETL_MODEL=llama3.1:8b
-VISION_MODEL=qwen2.5vl
+VISION_MODEL=vision-model
 
 # Image Generation Configuration
 IMAGE_MAX_CONCURRENT=2
