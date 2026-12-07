@@ -11,6 +11,7 @@ import com.solesonic.model.video.GeneratedVideo;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.repository.image.GeneratedImageRepository;
 import com.solesonic.service.image.ReferenceImageResolver;
+import com.solesonic.service.litellm.LiteLlmSessionId;
 import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
 import org.apache.commons.lang3.StringUtils;
@@ -159,11 +160,14 @@ public class VideoGenerationService {
 
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
+        // The turn's own session in LiteLLM, kept on the row so the poller's calls for this video join it.
+        String sessionId = LiteLlmSessionId.current();
+
         LiteLlmVideoClient.ProviderVideo providerVideo = liteLlmVideoClient.create(trimmedPrompt, length, size,
-                firstFrame, llmApiKey, archiveUser(userId));
+                firstFrame, llmApiKey, archiveUser(userId), sessionId);
 
         GeneratedVideo generatedVideo = generatedVideoService.create(userId, chatId, chatMessageId, trimmedPrompt,
-                liteLlmVideoClient.model(), providerVideo, length, size, referenceAttachmentId, referenceImageId);
+                liteLlmVideoClient.model(), providerVideo, length, size, referenceAttachmentId, referenceImageId, sessionId);
 
         log.info("Started video {} for user {}: {} s{}", generatedVideo.getId(), userId, length,
                 firstFrame == null ? "" : " from an image");

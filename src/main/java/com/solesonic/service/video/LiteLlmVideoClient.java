@@ -14,6 +14,7 @@ import com.openai.models.videos.VideoSeconds;
 import com.openai.models.videos.VideoSize;
 import com.solesonic.exception.video.VideoGenerationException;
 import com.solesonic.model.llm.LlmApiKey;
+import com.solesonic.service.litellm.LiteLlmSessionId;
 import com.solesonic.model.video.VideoGenerationErrorCode;
 import com.solesonic.model.video.VideoStatus;
 import org.slf4j.Logger;
@@ -79,15 +80,19 @@ public class LiteLlmVideoClient {
      *
      * @param firstFrame the image to animate, or null for text to video
      * @param user       the username, or the user id when there is none
+     * @param sessionId  the LiteLLM session to file the video under
      */
-    public ProviderVideo create(String prompt, int seconds, String size, FirstFrame firstFrame, LlmApiKey llmApiKey, String user) {
+    public ProviderVideo create(String prompt, int seconds, String size, FirstFrame firstFrame, LlmApiKey llmApiKey, String user,
+                                String sessionId) {
         VideoCreateParams.Builder builder = VideoCreateParams.builder()
                 .model(model)
                 .prompt(prompt)
                 .seconds(VideoSeconds.of(Integer.toString(seconds)))
                 .size(VideoSize.of(size))
                 .putAdditionalBodyProperty("user", JsonValue.from(user))
-                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer());
+                .putAdditionalBodyProperty(LiteLlmSessionId.VIDEO_REQUEST_FIELD, JsonValue.from(sessionId))
+                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
+                .putAdditionalHeader(LiteLlmSessionId.HEADER, sessionId);
 
         if (firstFrame != null) {
             builder.inputReference(MultipartField.<VideoCreateParams.InputReference>builder()
@@ -102,23 +107,38 @@ public class LiteLlmVideoClient {
         return call(() -> providerVideo(openAiClient.videos().create(videoCreateParams)), true);
     }
 
-    public ProviderVideo retrieve(String providerVideoId, LlmApiKey llmApiKey) {
-        VideoRetrieveParams videoRetrieveParams = VideoRetrieveParams.builder()
+    /**
+     * @param sessionId the session the video was created under, or null to let LiteLLM choose one
+     */
+    public ProviderVideo retrieve(String providerVideoId, LlmApiKey llmApiKey, String sessionId) {
+        VideoRetrieveParams.Builder builder = VideoRetrieveParams.builder()
                 .videoId(providerVideoId)
-                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
-                .build();
+                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer());
+
+        if (sessionId != null) {
+            builder.putAdditionalHeader(LiteLlmSessionId.HEADER, sessionId);
+        }
+
+        VideoRetrieveParams videoRetrieveParams = builder.build();
 
         return call(() -> providerVideo(openAiClient.videos().retrieve(videoRetrieveParams)), false);
     }
 
     /**
      * Streams a completed video's MP4 into {@code target}, through a temporary file beside it.
+     *
+     * @param sessionId the session the video was created under, or null to let LiteLLM choose one
      */
-    public void downloadTo(String providerVideoId, LlmApiKey llmApiKey, Path target) {
-        VideoDownloadContentParams videoDownloadContentParams = VideoDownloadContentParams.builder()
+    public void downloadTo(String providerVideoId, LlmApiKey llmApiKey, Path target, String sessionId) {
+        VideoDownloadContentParams.Builder builder = VideoDownloadContentParams.builder()
                 .videoId(providerVideoId)
-                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
-                .build();
+                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer());
+
+        if (sessionId != null) {
+            builder.putAdditionalHeader(LiteLlmSessionId.HEADER, sessionId);
+        }
+
+        VideoDownloadContentParams videoDownloadContentParams = builder.build();
 
         Path temporary = target.resolveSibling("." + target.getFileName() + ".download");
 

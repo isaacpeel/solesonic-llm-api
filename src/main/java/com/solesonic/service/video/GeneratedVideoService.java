@@ -63,7 +63,7 @@ public class GeneratedVideoService {
     @Transactional
     public GeneratedVideo create(UUID userId, UUID chatId, UUID chatMessageId, String prompt, String model,
                                  LiteLlmVideoClient.ProviderVideo providerVideo, int seconds, String size,
-                                 UUID referenceAttachmentId, UUID referenceImageId) {
+                                 UUID referenceAttachmentId, UUID referenceImageId, String liteLlmSessionId) {
         GeneratedVideo generatedVideo = new GeneratedVideo();
         generatedVideo.setUserId(userId);
         generatedVideo.setChatId(chatId);
@@ -71,6 +71,7 @@ public class GeneratedVideoService {
         generatedVideo.setPrompt(prompt);
         generatedVideo.setModel(model);
         generatedVideo.setProviderVideoId(providerVideo.id());
+        generatedVideo.setLiteLlmSessionId(liteLlmSessionId);
         generatedVideo.setStatus(providerVideo.status());
         generatedVideo.setProgress(providerVideo.progress());
         generatedVideo.setSeconds(seconds);

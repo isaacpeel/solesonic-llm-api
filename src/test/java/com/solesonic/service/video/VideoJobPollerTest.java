@@ -43,6 +43,7 @@ class VideoJobPollerTest {
     private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
     private static final UUID CHAT_ID = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
     private static final LlmApiKey LLM_API_KEY = new LlmApiKey("user-key-0001");
+    private static final String SESSION_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
 
     @Mock
     private GeneratedVideoService generatedVideoService;
@@ -73,7 +74,7 @@ class VideoJobPollerTest {
     @Test
     void recordsProgressWhileRendering() {
         GeneratedVideo video = video(VideoStatus.QUEUED, 0, ZonedDateTime.now());
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID))
                 .thenReturn(new LiteLlmVideoClient.ProviderVideo("video_abc", VideoStatus.IN_PROGRESS, 50, null));
 
         videoJobPoller.follow(video);
@@ -85,7 +86,7 @@ class VideoJobPollerTest {
     @Test
     void writesNothingWhenNothingChanged() {
         GeneratedVideo video = video(VideoStatus.IN_PROGRESS, 50, ZonedDateTime.now());
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID))
                 .thenReturn(new LiteLlmVideoClient.ProviderVideo("video_abc", VideoStatus.IN_PROGRESS, 50, null));
 
         videoJobPoller.follow(video);
@@ -98,10 +99,10 @@ class VideoJobPollerTest {
         GeneratedVideo video = video(VideoStatus.IN_PROGRESS, 50, ZonedDateTime.now());
         Path clip = tempDir.resolve("videos").resolve(video.getId() + ".mp4");
         when(generatedVideoService.clipPath(video.getId())).thenReturn(clip);
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID))
                 .thenReturn(new LiteLlmVideoClient.ProviderVideo("video_abc", VideoStatus.COMPLETED, 100, null));
         doAnswer(invocation -> Files.write(invocation.getArgument(2, Path.class), new byte[]{1, 2, 3}))
-                .when(liteLlmVideoClient).downloadTo(eq("video_abc"), eq(LLM_API_KEY), eq(clip));
+                .when(liteLlmVideoClient).downloadTo(eq("video_abc"), eq(LLM_API_KEY), eq(clip), eq(SESSION_ID));
         GeneratedVideo completed = video(VideoStatus.COMPLETED, 100, video.getCreated());
         completed.setId(video.getId());
         when(videoServiceDetailsClient.revisedPrompt("video_abc")).thenReturn(Optional.of("A fox, rewritten"));
@@ -117,7 +118,7 @@ class VideoJobPollerTest {
     @Test
     void recordsAFailureWithItsCode() {
         GeneratedVideo video = video(VideoStatus.IN_PROGRESS, 0, ZonedDateTime.now());
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID))
                 .thenReturn(new LiteLlmVideoClient.ProviderVideo("video_abc", VideoStatus.FAILED, 0, "generation_timeout"));
         when(generatedVideoService.fail(video.getId(), VideoGenerationErrorCode.GENERATION_TIMEOUT)).thenReturn(video);
 
@@ -131,7 +132,7 @@ class VideoJobPollerTest {
     @Test
     void retriesAnUnavailableLookupOnTheNextPass() {
         GeneratedVideo video = video(VideoStatus.IN_PROGRESS, 0, ZonedDateTime.now());
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID))
                 .thenThrow(new VideoGenerationException(VideoGenerationErrorCode.BACKEND_UNAVAILABLE));
 
         videoJobPoller.follow(video);
@@ -167,8 +168,8 @@ class VideoJobPollerTest {
         GeneratedVideo fine = video(VideoStatus.QUEUED, 0, ZonedDateTime.now());
         fine.setProviderVideoId("video_def");
         when(generatedVideoService.pending()).thenReturn(List.of(broken, fine));
-        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY)).thenThrow(new IllegalStateException("boom"));
-        when(liteLlmVideoClient.retrieve("video_def", LLM_API_KEY))
+        when(liteLlmVideoClient.retrieve("video_abc", LLM_API_KEY, SESSION_ID)).thenThrow(new IllegalStateException("boom"));
+        when(liteLlmVideoClient.retrieve("video_def", LLM_API_KEY, SESSION_ID))
                 .thenReturn(new LiteLlmVideoClient.ProviderVideo("video_def", VideoStatus.IN_PROGRESS, 10, null));
 
         videoJobPoller.poll();
@@ -190,6 +191,7 @@ class VideoJobPollerTest {
         generatedVideo.setUserId(USER_ID);
         generatedVideo.setChatId(CHAT_ID);
         generatedVideo.setProviderVideoId("video_abc");
+        generatedVideo.setLiteLlmSessionId(SESSION_ID);
         generatedVideo.setStatus(status);
         generatedVideo.setProgress(progress);
         generatedVideo.setSeconds(5);

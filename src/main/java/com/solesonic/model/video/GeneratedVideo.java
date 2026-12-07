@@ -49,6 +49,12 @@ public class GeneratedVideo {
      */
     private String providerVideoId;
 
+    /**
+     * The LiteLLM session its calls are sent under: the trace id of the turn that asked for it. Null for older rows.
+     */
+    @Column(name = "litellm_session_id")
+    private String liteLlmSessionId;
+
     private VideoStatus status;
 
     private int progress;
@@ -208,6 +214,14 @@ public class GeneratedVideo {
 
     public void setFileSizeBytes(Long fileSizeBytes) {
         this.fileSizeBytes = fileSizeBytes;
+    }
+
+    public String getLiteLlmSessionId() {
+        return liteLlmSessionId;
+    }
+
+    public void setLiteLlmSessionId(String liteLlmSessionId) {
+        this.liteLlmSessionId = liteLlmSessionId;
     }
 
     public String getSha256() {

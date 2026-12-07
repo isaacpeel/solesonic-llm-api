@@ -96,7 +96,7 @@ public class VideoJobPoller {
         LiteLlmVideoClient.ProviderVideo providerVideo;
 
         try {
-            providerVideo = liteLlmVideoClient.retrieve(generatedVideo.getProviderVideoId(), llmApiKey.get());
+            providerVideo = liteLlmVideoClient.retrieve(generatedVideo.getProviderVideoId(), llmApiKey.get(), generatedVideo.getLiteLlmSessionId());
         } catch (VideoGenerationException videoGenerationException) {
             if (videoGenerationException.getErrorCode() == VideoGenerationErrorCode.FORBIDDEN) {
                 ended(generatedVideoService.fail(generatedVideo.getId(), VideoGenerationErrorCode.FORBIDDEN));
@@ -131,7 +131,7 @@ public class VideoJobPoller {
             throw new UncheckedIOException("Could not create " + clip.getParent(), ioException);
         }
 
-        liteLlmVideoClient.downloadTo(generatedVideo.getProviderVideoId(), llmApiKey, clip);
+        liteLlmVideoClient.downloadTo(generatedVideo.getProviderVideoId(), llmApiKey, clip, generatedVideo.getLiteLlmSessionId());
 
         String revisedPrompt = videoServiceDetailsClient.revisedPrompt(generatedVideo.getProviderVideoId()).orElse(null);
         GeneratedVideo completed = generatedVideoService.complete(generatedVideo.getId(), size(clip), sha256(clip), revisedPrompt);

@@ -77,8 +77,8 @@ class VideoGenerationServiceTest {
         lenient().when(userLlmKeyService.requireKey(USER_ID)).thenReturn(LLM_API_KEY);
         lenient().when(userProfileService.username(USER_ID)).thenReturn(Optional.of("jdoe"));
         lenient().when(liteLlmVideoClient.model()).thenReturn("solesonic-video");
-        lenient().when(liteLlmVideoClient.create(anyString(), anyInt(), anyString(), any(), any(), anyString())).thenReturn(ACCEPTED);
-        lenient().when(generatedVideoService.create(any(), any(), any(), anyString(), anyString(), any(), anyInt(), anyString(), any(), any()))
+        lenient().when(liteLlmVideoClient.create(anyString(), anyInt(), anyString(), any(), any(), anyString(), anyString())).thenReturn(ACCEPTED);
+        lenient().when(generatedVideoService.create(any(), any(), any(), anyString(), anyString(), any(), anyInt(), anyString(), any(), any(), anyString()))
                 .thenAnswer(invocation -> video(invocation.getArgument(6)));
         lenient().when(generatedVideoService.summary(any())).thenAnswer(invocation -> summary(invocation.getArgument(0)));
     }
@@ -89,8 +89,11 @@ class VideoGenerationServiceTest {
 
         GeneratedVideoSummary generatedVideoSummary = videoGenerationService.startInChat("  waves on a beach  ", null, List.of(), USER_ID, CHAT_ID);
 
-        verify(liteLlmVideoClient).create("waves on a beach", 5, "1280x720", null, LLM_API_KEY, "jdoe");
-        verify(generatedVideoService).create(USER_ID, CHAT_ID, null, "waves on a beach", "solesonic-video", ACCEPTED, 5, "1280x720", null, null);
+        ArgumentCaptor<String> sessionId = ArgumentCaptor.forClass(String.class);
+        verify(liteLlmVideoClient).create(eq("waves on a beach"), eq(5), eq("1280x720"), isNull(), eq(LLM_API_KEY), eq("jdoe"), sessionId.capture());
+        assertThat(sessionId.getValue()).matches("[0-9a-f]{32}");
+        verify(generatedVideoService).create(USER_ID, CHAT_ID, null, "waves on a beach", "solesonic-video", ACCEPTED, 5, "1280x720", null, null,
+                sessionId.getValue());
         assertThat(generatedVideoSummary.seconds()).isEqualTo(5);
     }
 
@@ -106,10 +109,10 @@ class VideoGenerationServiceTest {
         videoGenerationService.startInChat("bring it to life", 30, List.of(attachmentId), USER_ID, CHAT_ID);
 
         ArgumentCaptor<LiteLlmVideoClient.FirstFrame> firstFrame = ArgumentCaptor.forClass(LiteLlmVideoClient.FirstFrame.class);
-        verify(liteLlmVideoClient).create(eq("bring it to life"), eq(30), eq("1280x720"), firstFrame.capture(), eq(LLM_API_KEY), eq("jdoe"));
+        verify(liteLlmVideoClient).create(eq("bring it to life"), eq(30), eq("1280x720"), firstFrame.capture(), eq(LLM_API_KEY), eq("jdoe"), anyString());
         assertThat(firstFrame.getValue().bytes()).containsExactly(1, 2, 3);
         assertThat(firstFrame.getValue().contentType()).isEqualTo("image/jpeg");
-        verify(generatedVideoService).create(any(), any(), any(), anyString(), anyString(), any(), eq(30), anyString(), eq(attachmentId), isNull());
+        verify(generatedVideoService).create(any(), any(), any(), anyString(), anyString(), any(), eq(30), anyString(), eq(attachmentId), isNull(), anyString());
     }
 
     @Test
@@ -122,8 +125,8 @@ class VideoGenerationServiceTest {
 
         videoGenerationService.start("she waves", 8, imageId, USER_ID, CHAT_ID, null);
 
-        verify(liteLlmVideoClient).create(eq("she waves"), eq(8), anyString(), any(LiteLlmVideoClient.FirstFrame.class), any(), anyString());
-        verify(generatedVideoService).create(eq(USER_ID), eq(CHAT_ID), isNull(), anyString(), anyString(), any(), eq(8), anyString(), isNull(), eq(imageId));
+        verify(liteLlmVideoClient).create(eq("she waves"), eq(8), anyString(), any(LiteLlmVideoClient.FirstFrame.class), any(), anyString(), anyString());
+        verify(generatedVideoService).create(eq(USER_ID), eq(CHAT_ID), isNull(), anyString(), anyString(), any(), eq(8), anyString(), isNull(), eq(imageId), anyString());
     }
 
     @Test
@@ -136,7 +139,7 @@ class VideoGenerationServiceTest {
 
         videoGenerationService.start("she waves", 5, null, USER_ID, null, messageId);
 
-        verify(generatedVideoService).create(eq(USER_ID), eq(CHAT_ID), eq(messageId), anyString(), anyString(), any(), eq(5), anyString(), isNull(), isNull());
+        verify(generatedVideoService).create(eq(USER_ID), eq(CHAT_ID), eq(messageId), anyString(), anyString(), any(), eq(5), anyString(), isNull(), isNull(), anyString());
     }
 
     @Test
@@ -177,7 +180,7 @@ class VideoGenerationServiceTest {
         when(generatedVideoService.countPending()).thenReturn(4L);
         assertCode(() -> videoGenerationService.start("x", 5, null, USER_ID, null, null), VideoGenerationErrorCode.RATE_LIMITED);
 
-        verify(liteLlmVideoClient, never()).create(anyString(), anyInt(), anyString(), any(), any(), anyString());
+        verify(liteLlmVideoClient, never()).create(anyString(), anyInt(), anyString(), any(), any(), anyString(), anyString());
     }
 
     @Test
