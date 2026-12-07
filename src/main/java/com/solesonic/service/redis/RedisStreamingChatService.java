@@ -34,6 +34,7 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.push.PushEvent;
 import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
@@ -42,6 +43,7 @@ import com.solesonic.service.chat.events.ElicitationService;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.chat.events.SideChannelMessage;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatModelSelection;
 import com.solesonic.service.chat.PendingMessageMetadata;
@@ -119,6 +121,7 @@ public class RedisStreamingChatService {
     private final ActiveStreamTracker activeStreamTracker;
     private final NotificationService notificationService;
     private final GeneratedImageService generatedImageService;
+    private final GeneratedVideoService generatedVideoService;
     private final SideChannelEventTranslator sideChannelEventTranslator;
     private final ChatModelSelection chatModelSelection;
     private final PushNotificationService pushNotificationService;
@@ -133,6 +136,7 @@ public class RedisStreamingChatService {
                                      ActiveStreamTracker activeStreamTracker,
                                      NotificationService notificationService,
                                      GeneratedImageService generatedImageService,
+                                     GeneratedVideoService generatedVideoService,
                                      SideChannelEventTranslator sideChannelEventTranslator,
                                      ChatModelSelection chatModelSelection,
                                      PushNotificationService pushNotificationService,
@@ -146,6 +150,7 @@ public class RedisStreamingChatService {
         this.activeStreamTracker = activeStreamTracker;
         this.notificationService = notificationService;
         this.generatedImageService = generatedImageService;
+        this.generatedVideoService = generatedVideoService;
         this.sideChannelEventTranslator = sideChannelEventTranslator;
         this.chatModelSelection = chatModelSelection;
         this.pushNotificationService = pushNotificationService;
@@ -484,6 +489,7 @@ public class RedisStreamingChatService {
 
         return Mono.fromCallable(() -> new CompletedTurn(
                         generatedImageService.forChatSince(chatId, turn.started()),
+                        generatedVideoService.forChatSince(chatId, turn.started()),
                         chatMessageService.responseMetadata(chatId, turn.started()),
                         chatMessageService.responseMetadataCalls(chatId, turn.started()),
                         saveToolCalls(turn)))
@@ -497,6 +503,7 @@ public class RedisStreamingChatService {
                     //References, never bytes. A client that missed the image event mid-stream — a reconnect,
                     //a late subscribe — still finalises the turn with the image on it.
                     responseMessage.setGeneratedImages(completedTurn.generatedImages());
+                    responseMessage.setGeneratedVideos(completedTurn.generatedVideos());
 
                     //Read back rather than carried down from the model call: the row is written by the
                     //chat memory advisor mid-turn and the accounting is attached to it once the stream
@@ -545,6 +552,7 @@ public class RedisStreamingChatService {
      * onto {@code boundedElastic} rather than three.
      */
     private record CompletedTurn(List<GeneratedImageSummary> generatedImages,
+                                 List<GeneratedVideoSummary> generatedVideos,
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,
                                  @Nullable List<ToolCallSummary> toolCalls) {

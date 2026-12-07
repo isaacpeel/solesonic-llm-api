@@ -13,12 +13,14 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.redis.service.RedisStreamService;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
 import org.apache.commons.lang3.StringUtils;
@@ -62,6 +64,7 @@ public class ChatService {
     private final ChatMessageRepository chatMessageRepository;
     private final ChatAttachmentService chatAttachmentService;
     private final GeneratedImageService generatedImageService;
+    private final GeneratedVideoService generatedVideoService;
     private final A2AStickyAgentService a2aStickyAgentService;
     private final RedisStreamService redisStreamService;
     private final ChatModelSelection chatModelSelection;
@@ -88,6 +91,7 @@ public class ChatService {
             ChatMessageRepository chatMessageRepository,
             ChatAttachmentService chatAttachmentService,
             GeneratedImageService generatedImageService,
+            GeneratedVideoService generatedVideoService,
             A2AStickyAgentService a2aStickyAgentService,
             RedisStreamService redisStreamService,
             ChatModelSelection chatModelSelection,
@@ -102,6 +106,7 @@ public class ChatService {
         this.chatMessageRepository = chatMessageRepository;
         this.chatAttachmentService = chatAttachmentService;
         this.generatedImageService = generatedImageService;
+        this.generatedVideoService = generatedVideoService;
         this.a2aStickyAgentService = a2aStickyAgentService;
         this.redisStreamService = redisStreamService;
         this.chatModelSelection = chatModelSelection;
@@ -293,6 +298,7 @@ public class ChatService {
 
         chatAttachmentService.deleteForChat(chatId);
         generatedImageService.deleteForChat(chatId);
+        generatedVideoService.deleteForChat(chatId);
         userMemoryService.forgetChat(chatId, userId);
         interestUpdateService.deleteForChat(chatId, userId);
 
@@ -321,6 +327,7 @@ public class ChatService {
                 .ifPresent(chat -> {
                     chatAttachmentService.deleteForChat(chatId);
                     generatedImageService.deleteForChat(chatId);
+                    generatedVideoService.deleteForChat(chatId);
 
                     int messages = chatMessageRepository.deleteByChatId(chatId);
 
@@ -580,9 +587,14 @@ public class ChatService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedImageSummary::chatMessageId));
 
+        Map<UUID, List<GeneratedVideoSummary>> generatedVideosByMessageId = generatedVideoService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
         }
 
         return chatMessages;

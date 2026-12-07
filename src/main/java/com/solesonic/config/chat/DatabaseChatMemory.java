@@ -6,6 +6,7 @@ import com.solesonic.model.session.SessionParticipant;
 import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.NullMarked;
@@ -27,16 +28,19 @@ public class DatabaseChatMemory implements ChatMemory {
     private static final Logger log = LoggerFactory.getLogger(DatabaseChatMemory.class);
     private final ChatMessageService chatMessageService;
     private final GeneratedImageService generatedImageService;
+    private final GeneratedVideoService generatedVideoService;
 
     private final SharedSessionRepository sharedSessionRepository;
     private final SessionParticipantRepository sessionParticipantRepository;
 
     public DatabaseChatMemory(ChatMessageService chatMessageService,
                               GeneratedImageService generatedImageService,
+                              GeneratedVideoService generatedVideoService,
                               SharedSessionRepository sharedSessionRepository,
                               SessionParticipantRepository sessionParticipantRepository) {
         this.chatMessageService = chatMessageService;
         this.generatedImageService = generatedImageService;
+        this.generatedVideoService = generatedVideoService;
         this.sharedSessionRepository = sharedSessionRepository;
         this.sessionParticipantRepository = sessionParticipantRepository;
     }
@@ -104,6 +108,12 @@ public class DatabaseChatMemory implements ChatMemory {
             generatedImageService.bind(chatId, chatMessageId);
         } catch (RuntimeException runtimeException) {
             log.error("Could not attach generated images to chat message {}", chatMessageId, runtimeException);
+        }
+
+        try {
+            generatedVideoService.bind(chatId, chatMessageId);
+        } catch (RuntimeException runtimeException) {
+            log.error("Could not attach generated videos to chat message {}", chatMessageId, runtimeException);
         }
     }
 

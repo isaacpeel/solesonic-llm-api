@@ -4,6 +4,7 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.attachment.ChatAttachmentEvent;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.service.chat.ChatMessageService;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.a2aproject.sdk.spec.Message;
@@ -30,6 +31,7 @@ public class NotificationService {
     public static final String PROGRESS = "progress";
     public static final String ATTACHMENT = "attachment";
     public static final String IMAGE = "image";
+    public static final String VIDEO = "video";
 
     private final JsonMapper jsonMapper;
     private final ChatMessageService chatMessageService;
@@ -95,6 +97,19 @@ public class NotificationService {
         sideChannelPublisher.publish(chatId, IMAGE, generatedImageSummary)
                 .subscribe(subscriberCount ->
                         log.debug("Emitted image event to {} subscribers for chat {}", subscriberCount, chatId));
+    }
+
+    /**
+     * A video's state changed: accepted mid-turn, finished or failed. The durable half is the
+     * {@code generated_video} row, replayed onto the assistant message by {@code ChatService}; this only
+     * reaches a client that has the chat open, and the client also polls a pending video's status.
+     */
+    public void emitGeneratedVideo(UUID chatId, GeneratedVideoSummary generatedVideoSummary) {
+        log.info("Emitting video {} ({}) for chat {}", generatedVideoSummary.videoId(), generatedVideoSummary.status().value(), chatId);
+
+        sideChannelPublisher.publish(chatId, VIDEO, generatedVideoSummary)
+                .subscribe(subscriberCount ->
+                        log.debug("Emitted video event to {} subscribers for chat {}", subscriberCount, chatId));
     }
 
     public void emitProgress(UUID chatId, Message a2aMessage) {

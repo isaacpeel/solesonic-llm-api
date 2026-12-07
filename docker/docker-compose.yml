@@ -16,6 +16,8 @@ services:
       - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/${POSTGRES_DB}
     volumes:
       - /var/log/solesonic-llm-api:/var/log/solesonic-llm-api
+      # finished video clips (solesonic.llm.video.storage-directory); a named volume, so no host directory to create
+      - solesonic-llm-api-videos:/var/lib/solesonic-llm-api/videos
     depends_on:
       solesonic-llm-api-redis:
         condition: service_healthy
@@ -93,6 +95,8 @@ networks:
     external: true
 
 volumes:
+  solesonic-llm-api-videos:
+    name: solesonic-llm-api-videos
   postgres_data:
     name: docker_postgres_data
     external: true

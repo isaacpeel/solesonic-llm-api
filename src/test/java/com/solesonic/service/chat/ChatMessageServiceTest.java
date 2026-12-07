@@ -12,6 +12,7 @@ import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,9 @@ class ChatMessageServiceTest {
 
     @Mock
     private GeneratedImageService generatedImageService;
+
+    @Mock
+    private GeneratedVideoService generatedVideoService;
 
     @Mock
     private UserMemoryService userMemoryService;

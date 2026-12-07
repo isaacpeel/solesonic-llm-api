@@ -18,7 +18,8 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         PushEvent.SessionInvited,
         PushEvent.SessionTurn,
         PushEvent.SessionStarted,
-        PushEvent.SharedChatMessage {
+        PushEvent.SharedChatMessage,
+        PushEvent.VideoReady {
 
     /**
      * What a log line names: the chat for an event about one, the offer for an offer, which has none.
@@ -175,6 +176,21 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         @Override
         public String dedupeKey() {
             return "shared-chat:" + runId;
+        }
+    }
+
+    /**
+     * A video asked for in a chat has finished rendering.
+     */
+    record VideoReady(UUID chatId, UUID videoId) implements PushEvent {
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "video:" + videoId;
         }
     }
 }

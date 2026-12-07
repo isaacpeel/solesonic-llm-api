@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
+import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 
 /**
  * Renders vision-model descriptions of image attachments.
@@ -28,13 +29,14 @@ public final class AttachmentContextFormatter {
             """;
 
     private static final String REFERENCE_HEADER =
-            "The user attached %d image(s) to the message that follows: %s. They are inputs for the image the "
-            + "user wants created or edited, and are sent to " + GENERATE_IMAGE + " automatically as reference "
-            + "images. You cannot see them; do not describe them, and do not ask the user to upload them again.";
+            "The user attached %d image(s) to the message that follows: %s. They are inputs for the image or video the "
+            + "user wants created, edited or animated, and are sent automatically to " + GENERATE_IMAGE + " as reference "
+            + "images or to " + GENERATE_VIDEO + " as the video's first frame. You cannot see them; do not describe them, "
+            + "and do not ask the user to upload them again.";
 
     private static final String REFERENCE_HISTORY_HEADER =
             "The user attached %d image(s) to the message that follows: %s. They were used only as references "
-            + "for image generation and were never described, so you do not know what they show.";
+            + "for image or video generation and were never described, so you do not know what they show.";
 
     private AttachmentContextFormatter() {
     }

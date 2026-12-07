@@ -9,10 +9,12 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatKind;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.util.AttachmentContextFormatter;
@@ -52,6 +54,7 @@ public class ChatMessageService {
     private final ChatAttachmentService chatAttachmentService;
     private final ChatService chatService;
     private final GeneratedImageService generatedImageService;
+    private final GeneratedVideoService generatedVideoService;
     private final UserMemoryService userMemoryService;
 
     public ChatMessageService(ChatMessageRepository chatMessageRepository,
@@ -60,6 +63,7 @@ public class ChatMessageService {
                               ChatAttachmentService chatAttachmentService,
                               ChatService chatService,
                               GeneratedImageService generatedImageService,
+                              GeneratedVideoService generatedVideoService,
                               UserMemoryService userMemoryService) {
         this.chatMessageRepository = chatMessageRepository;
         this.chatRepository = chatRepository;
@@ -67,6 +71,7 @@ public class ChatMessageService {
         this.chatAttachmentService = chatAttachmentService;
         this.chatService = chatService;
         this.generatedImageService = generatedImageService;
+        this.generatedVideoService = generatedVideoService;
         this.userMemoryService = userMemoryService;
     }
 
@@ -153,6 +158,7 @@ public class ChatMessageService {
 
         chatAttachmentService.deleteForChatMessage(messageId);
         generatedImageService.deleteForChatMessage(messageId);
+        generatedVideoService.deleteForChatMessage(messageId);
         userMemoryService.forgetChatMessage(chatId, messageId, userId);
 
         chatMessageRepository.delete(chatMessage);
@@ -255,9 +261,14 @@ public class ChatMessageService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedImageSummary::chatMessageId));
 
+        Map<UUID, List<GeneratedVideoSummary>> generatedVideosByMessageId = generatedVideoService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
 
             redactForRoom(chatMessage);
         }

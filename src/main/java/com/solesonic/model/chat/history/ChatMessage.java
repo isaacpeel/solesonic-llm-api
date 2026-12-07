@@ -5,6 +5,7 @@ import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -111,6 +112,13 @@ public class ChatMessage {
      */
     @Transient
     private List<GeneratedImageSummary> generatedImages;
+
+    /**
+     * Videos this turn asked for, by reference only, in whatever state they are in: a pending video
+     * is shown as such, and the client polls it. Transient like {@link #generatedImages}.
+     */
+    @Transient
+    private List<GeneratedVideoSummary> generatedVideos;
 
     public UUID getId() {
         return id;
@@ -231,5 +239,13 @@ public class ChatMessage {
 
     public void setGeneratedImages(List<GeneratedImageSummary> generatedImages) {
         this.generatedImages = generatedImages;
+    }
+
+    public List<GeneratedVideoSummary> getGeneratedVideos() {
+        return generatedVideos;
+    }
+
+    public void setGeneratedVideos(List<GeneratedVideoSummary> generatedVideos) {
+        this.generatedVideos = generatedVideos;
     }
 }

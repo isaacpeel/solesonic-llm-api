@@ -47,6 +47,7 @@ import com.solesonic.service.chat.events.ElicitationService;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.chat.events.SideChannelMessage;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.prompt.PromptService;
 import com.solesonic.service.push.PushNotificationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -145,6 +146,11 @@ class RedisStreamingChatServiceTest {
     @Mock
     private GeneratedImageService generatedImageService;
 
+
+    @Mock
+
+    private GeneratedVideoService generatedVideoService;
+
     @Mock
     private ChatModelSelection chatModelSelection;
 
@@ -175,6 +181,7 @@ class RedisStreamingChatServiceTest {
                 activeStreamTracker,
                 notificationService,
                 generatedImageService,
+                generatedVideoService,
                 new SideChannelEventTranslator(JSON_MAPPER),
                 chatModelSelection,
                 pushNotificationService,

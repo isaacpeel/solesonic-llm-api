@@ -24,6 +24,7 @@ public class PushPayloadFactory {
 
     private static final String TURN_FINISHED_BODY = "Your reply is ready";
     private static final String TURN_FAILED_BODY = "Your request couldn't be completed";
+    private static final String VIDEO_READY_BODY = "Your video is ready";
     private static final String ELICITATION_WAITING_BODY = "A tool is waiting for your answer";
     private static final String INTEREST_OFFER_BODY = "I can keep you posted on something you're interested in";
     private static final String INTEREST_UPDATE_BODY = "There's news on one of your interests";
@@ -55,6 +56,8 @@ public class PushPayloadFactory {
         PushPayload pushPayload = switch (pushEvent) {
             case PushEvent.TurnFinished turnFinished ->
                     payload(PushPayloadType.TURN_FINISHED, TURN_FINISHED_BODY, chatUrl(turnFinished.chatId()), chatTag(turnFinished.chatId()));
+            case PushEvent.VideoReady videoReady ->
+                    payload(PushPayloadType.VIDEO_READY, VIDEO_READY_BODY, chatUrl(videoReady.chatId()), chatTag(videoReady.chatId()));
             case PushEvent.TurnFailed turnFailed ->
                     payload(PushPayloadType.TURN_FAILED, TURN_FAILED_BODY, chatUrl(turnFailed.chatId()), chatTag(turnFailed.chatId()));
             case PushEvent.ElicitationWaiting elicitationWaiting ->

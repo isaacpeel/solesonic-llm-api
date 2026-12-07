@@ -69,6 +69,7 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlux;
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
+import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
@@ -497,6 +498,7 @@ public class PromptService {
     private List<ToolCallback> privateToolCallbacks() {
         List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
+        toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
 
         return toolCallbacks;
     }

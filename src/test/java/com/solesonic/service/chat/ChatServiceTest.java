@@ -9,6 +9,7 @@ import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +60,11 @@ class ChatServiceTest {
     @Mock
     private GeneratedImageService generatedImageService;
 
+
+    @Mock
+
+    private GeneratedVideoService generatedVideoService;
+
     @Mock
     private A2AStickyAgentService a2aStickyAgentService;
 
@@ -93,6 +99,7 @@ class ChatServiceTest {
                 chatMessageRepository,
                 chatAttachmentService,
                 generatedImageService,
+                generatedVideoService,
                 a2aStickyAgentService,
                 redisStreamService,
                 chatModelSelection,

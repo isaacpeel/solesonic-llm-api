@@ -23,6 +23,7 @@ import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResoluti
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.ImageGenerationTool;
+import com.solesonic.tools.VideoGenerationTool;
 import com.solesonic.tools.LocalToolRegistry;
 import com.solesonic.util.AttachmentContextFormatter;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -136,6 +137,9 @@ class PromptServiceTest {
 
     @Mock
     private ToolCallback imageToolCallback;
+
+    @Mock
+    private ToolCallback videoToolCallback;
 
     @Mock
     private ChatDocumentHealer chatDocumentHealer;
@@ -577,7 +581,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch, imageToolCallback);
+        assertThat(tools.getValue()).containsExactly(webSearch, imageToolCallback, videoToolCallback);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
@@ -685,6 +689,7 @@ class PromptServiceTest {
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
         lenient().when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of());
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
+        lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
         when(requestSpec.tools(ArgumentMatchers.any())).thenReturn(requestSpec);
         lenient().when(requestSpec.messages(ArgumentMatchers.<Message>any())).thenReturn(requestSpec);
         lenient().when(requestSpec.advisors(ArgumentMatchers.<Consumer<ChatClient.AdvisorSpec>>any()))
@@ -947,7 +952,7 @@ class PromptServiceTest {
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(webSearch, imageToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback));
     }
 
     /**
@@ -1176,7 +1181,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback));
     }
 
     @Test
