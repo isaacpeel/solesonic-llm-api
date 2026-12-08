@@ -2,6 +2,7 @@ package com.solesonic.service.a2a;
 
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
+import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
 import com.solesonic.model.a2a.A2AElicitationExtension;
@@ -89,6 +90,7 @@ public class A2AAgentService {
     private final ElicitationService elicitationService;
     private final JsonMapper jsonMapper;
     private final LiteLlmA2AAuthInterceptor liteLlmAuthInterceptor;
+    private final A2ATracePropagationInterceptor tracePropagationInterceptor;
     private final Duration timeout;
     private final A2ASoundService soundService;
     private final PendingMessageMetadata pendingMessageMetadata;
@@ -104,8 +106,10 @@ public class A2AAgentService {
                            A2ASoundService soundService,
                            PendingMessageMetadata pendingMessageMetadata,
                            ChatRepository chatRepository,
-                           UserPreferencesService userPreferencesService) {
+                           UserPreferencesService userPreferencesService,
+                           A2ATracePropagationInterceptor tracePropagationInterceptor) {
         this.agentRegistry = agentRegistry;
+        this.tracePropagationInterceptor = tracePropagationInterceptor;
         this.chatRepository = chatRepository;
         this.userPreferencesService = userPreferencesService;
         this.notificationService = notificationService;
@@ -162,7 +166,8 @@ public class A2AAgentService {
                     BiConsumer<ClientEvent, AgentCard> consumer = (event, _) -> handleEvent(turn, event);
 
                     JSONRPCTransportConfigBuilder jsonrpcTransportConfigBuilder = new JSONRPCTransportConfigBuilder()
-                            .addInterceptor(liteLlmAuthInterceptor);
+                            .addInterceptor(liteLlmAuthInterceptor)
+                            .addInterceptor(tracePropagationInterceptor);
 
                     Client client = Client.builder(registeredAgent.agentCard())
                             .withTransport(JSONRPCTransport.class, jsonrpcTransportConfigBuilder)

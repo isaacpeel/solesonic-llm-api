@@ -36,6 +36,11 @@ public class GeneratedVideo {
      */
     private UUID chatMessageId;
 
+    /**
+     * A display name the owner has set, distinct from {@link #prompt}. Null until renamed.
+     */
+    private String name;
+
     @Column(columnDefinition = "TEXT")
     private String prompt;
 
@@ -71,6 +76,11 @@ public class GeneratedVideo {
     private UUID referenceImageId;
 
     private String contentType;
+
+    /**
+     * MIME type of the thumbnail stored beside the clip; null until it is first fetched.
+     */
+    private String thumbnailContentType;
 
     private Long fileSizeBytes;
 
@@ -246,5 +256,21 @@ public class GeneratedVideo {
 
     public void setCompleted(ZonedDateTime completed) {
         this.completed = completed;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getThumbnailContentType() {
+        return thumbnailContentType;
+    }
+
+    public void setThumbnailContentType(String thumbnailContentType) {
+        this.thumbnailContentType = thumbnailContentType;
     }
 }

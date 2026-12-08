@@ -1,5 +1,6 @@
 package com.solesonic.service.a2a;
 
+import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.JacksonConfig;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
@@ -117,7 +118,8 @@ class A2AAgentServiceTest {
                 new A2AClientProperties.Sound(MAX_SOUND, Duration.ofDays(7)));
 
         agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService, jsonMapper, properties,
-                soundService, pendingMessageMetadata, chatRepository, userPreferencesService);
+                soundService, pendingMessageMetadata, chatRepository, userPreferencesService,
+                new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP));
     }
 
     private static Artifact soundArtifact() {

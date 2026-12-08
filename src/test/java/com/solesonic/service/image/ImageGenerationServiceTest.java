@@ -356,6 +356,6 @@ class ImageGenerationServiceTest {
 
     private GeneratedImageSummary summary() {
         return new GeneratedImageSummary(UUID.randomUUID(), userId, null, "/images/x", null, "p",
-                "solesonic-image (izzy-bot)", null, 1024, 768, null, 1.0, PNG_BYTES.length, ZonedDateTime.now(), List.of());
+                "solesonic-image (izzy-bot)", null, 1024, 768, null, 1.0, PNG_BYTES.length, ZonedDateTime.now(), List.of(), "image/png");
     }
 }

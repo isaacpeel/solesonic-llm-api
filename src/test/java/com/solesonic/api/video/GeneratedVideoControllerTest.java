@@ -11,6 +11,7 @@ import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.video.VideoGenerationService;
+import com.solesonic.service.video.VideoThumbnailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,12 +32,15 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -59,6 +63,8 @@ class GeneratedVideoControllerTest {
     private NotificationService notificationService;
     @Mock
     private UserRequestContext userRequestContext;
+    @Mock
+    private VideoThumbnailService videoThumbnailService;
 
     @TempDir
     private Path tempDir;
@@ -71,7 +77,7 @@ class GeneratedVideoControllerTest {
 
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new GeneratedVideoController(videoGenerationService, generatedVideoService,
-                        notificationService, userRequestContext))
+                        notificationService, userRequestContext, videoThumbnailService))
                 .setControllerAdvice(new VideoGenerationExceptionHandler(), new LlmKeyExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
@@ -159,6 +165,85 @@ class GeneratedVideoControllerTest {
         mockMvc.perform(delete("/videos/{id}", VIDEO_ID)).andExpect(status().isNoContent());
 
         verify(generatedVideoService).deleteForUser(VIDEO_ID, USER_ID);
+    }
+
+    @Test
+    void servesTheCallersThumbnailWithItsType() throws Exception {
+        Path thumbnail = Files.write(tempDir.resolve(VIDEO_ID + ".thumbnail"), new byte[]{(byte) 0xFF, (byte) 0xD8});
+        when(videoThumbnailService.thumbnail(VIDEO_ID))
+                .thenReturn(new VideoThumbnailService.Thumbnail(thumbnail, "image/jpeg", "abc123"));
+
+        mockMvc.perform(get("/videos/{id}/thumbnail", VIDEO_ID))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/jpeg"))
+                .andExpect(header().string(HttpHeaders.ETAG, "\"abc123-thumbnail-image-jpeg\""))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, private"))
+                .andExpect(content().bytes(new byte[]{(byte) 0xFF, (byte) 0xD8}));
+    }
+
+    @Test
+    void servesAnyUsersThumbnailToAnAdmin() throws Exception {
+        Path thumbnail = Files.write(tempDir.resolve(VIDEO_ID + ".thumbnail"), new byte[]{1});
+        when(videoThumbnailService.thumbnailAny(VIDEO_ID))
+                .thenReturn(new VideoThumbnailService.Thumbnail(thumbnail, "image/jpeg", "abc123"));
+
+        mockMvc.perform(get("/videos/admin/{id}/thumbnail", VIDEO_ID))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/jpeg"));
+    }
+
+    @Test
+    void renamesTheCallersVideo() throws Exception {
+        when(generatedVideoService.renameForUser(VIDEO_ID, USER_ID, "Waving"))
+                .thenReturn(summary(VideoStatus.COMPLETED, CHAT_ID));
+
+        mockMvc.perform(patch("/videos/{id}", VIDEO_ID).contentType(MediaType.APPLICATION_JSON).content("{\"name\": \"Waving\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.videoId").value(VIDEO_ID.toString()));
+
+        verify(generatedVideoService).renameForUser(VIDEO_ID, USER_ID, "Waving");
+    }
+
+    @Test
+    void listsEveryUsersVideosForAnAdminFilteredByUser() throws Exception {
+        when(generatedVideoService.listAll(eq(USER_ID), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(summary(VideoStatus.COMPLETED, CHAT_ID).withUsername("ada"))));
+
+        mockMvc.perform(get("/videos/admin").param("userId", USER_ID.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].videoId").value(VIDEO_ID.toString()))
+                .andExpect(jsonPath("$.content[0].username").value("ada"));
+    }
+
+    @Test
+    void servesAnyUsersClipToAnAdmin() throws Exception {
+        Path clip = Files.write(tempDir.resolve(VIDEO_ID + ".mp4"), new byte[]{1, 2, 3});
+        GeneratedVideo generatedVideo = new GeneratedVideo();
+        generatedVideo.setSha256("def456");
+        when(generatedVideoService.contentAny(VIDEO_ID)).thenReturn(clip);
+        when(generatedVideoService.getAny(VIDEO_ID)).thenReturn(generatedVideo);
+
+        mockMvc.perform(get("/videos/admin/{id}/content", VIDEO_ID))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, "\"def456\""))
+                .andExpect(content().bytes(new byte[]{1, 2, 3}));
+    }
+
+    @Test
+    void renamesAnyUsersVideoForAnAdmin() throws Exception {
+        when(generatedVideoService.rename(VIDEO_ID, "Moderated")).thenReturn(summary(VideoStatus.COMPLETED, CHAT_ID));
+
+        mockMvc.perform(patch("/videos/admin/{id}", VIDEO_ID).contentType(MediaType.APPLICATION_JSON).content("{\"name\": \"Moderated\"}"))
+                .andExpect(status().isOk());
+
+        verify(generatedVideoService).rename(VIDEO_ID, "Moderated");
+    }
+
+    @Test
+    void deletesAnyUsersVideoForAnAdmin() throws Exception {
+        mockMvc.perform(delete("/videos/admin/{id}", VIDEO_ID)).andExpect(status().isNoContent());
+
+        verify(generatedVideoService).delete(VIDEO_ID);
     }
 
     private static GeneratedVideoSummary summary(VideoStatus status, UUID chatId) {

@@ -27,6 +27,7 @@ import java.util.UUID;
  * @param referenceAttachmentIds the chat attachments the image was guided by, in slot order; empty
  *                      for a prompt-only generation. The attachments themselves may since have been
  *                      deleted with their chat
+ * @param contentType   the image's MIME type, such as {@code image/png}
  */
 public record GeneratedImageSummary(UUID imageId,
                                     UUID userId,
@@ -43,7 +44,8 @@ public record GeneratedImageSummary(UUID imageId,
                                     Double elapsedSeconds,
                                     long fileSizeBytes,
                                     ZonedDateTime created,
-                                    List<UUID> referenceAttachmentIds) implements ImageGenerationEvent {
+                                    List<UUID> referenceAttachmentIds,
+                                    String contentType) implements ImageGenerationEvent {
 
     public GeneratedImageSummary {
         referenceAttachmentIds = referenceAttachmentIds == null ? List.of() : List.copyOf(referenceAttachmentIds);
@@ -67,9 +69,10 @@ public record GeneratedImageSummary(UUID imageId,
                                  Double elapsedSeconds,
                                  long fileSizeBytes,
                                  ZonedDateTime created,
-                                 List<UUID> referenceAttachmentIds) {
+                                 List<UUID> referenceAttachmentIds,
+                                 String contentType) {
         this(imageId, userId, null, chatMessageId, imageUrl, name, prompt, model, seed,
-                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds);
+                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds, contentType);
     }
 
     /**
@@ -79,12 +82,12 @@ public record GeneratedImageSummary(UUID imageId,
      */
     public GeneratedImageSummary withImageUrl(String imageUrl) {
         return new GeneratedImageSummary(imageId, userId, username, chatMessageId, imageUrl, name, prompt, model, seed,
-                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds);
+                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds, contentType);
     }
 
     public GeneratedImageSummary withUsername(String username) {
         return new GeneratedImageSummary(imageId, userId, username, chatMessageId, imageUrl, name, prompt, model, seed,
-                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds);
+                width, height, steps, elapsedSeconds, fileSizeBytes, created, referenceAttachmentIds, contentType);
     }
 
     @Override

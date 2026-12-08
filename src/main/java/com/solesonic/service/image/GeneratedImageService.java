@@ -212,7 +212,8 @@ public class GeneratedImageService {
                 generatedImage.getElapsedSeconds(),
                 generatedImage.getFileSizeBytes(),
                 generatedImage.getCreated(),
-                generatedImage.getReferenceAttachmentIds());
+                generatedImage.getReferenceAttachmentIds(),
+                generatedImage.getContentType());
     }
 
     /**

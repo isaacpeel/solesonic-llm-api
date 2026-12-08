@@ -182,6 +182,6 @@ class GeneratedImageServiceTest {
 
     private static GeneratedImageSummary summary(UUID ownerId) {
         return new GeneratedImageSummary(UUID.randomUUID(), ownerId, null, null, null, "a lighthouse",
-                "flux", 42L, 1024, 1024, 20, 8.5, 2048L, ZonedDateTime.now(), List.of());
+                "flux", 42L, 1024, 1024, 20, 8.5, 2048L, ZonedDateTime.now(), List.of(), "image/png");
     }
 }

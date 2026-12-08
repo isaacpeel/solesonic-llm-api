@@ -1,5 +1,6 @@
 package com.solesonic.config.chat;
 
+import com.solesonic.config.observability.StreamingTraceCorrelationAdvisor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -43,7 +44,8 @@ public class ChatConfig {
 
         return chatClientBuilder
                 .defaultAdvisors(messageChatMemoryAdvisor, simpleLoggerAdvisor, new UserMessageMergingAdvisor(),
-                        new ModelExchangeLoggingAdvisor(), new ResponseMetadataCaptureAdvisor())
+                        new ModelExchangeLoggingAdvisor(), new ResponseMetadataCaptureAdvisor(),
+                        new StreamingTraceCorrelationAdvisor())
                 .build();
     }
 

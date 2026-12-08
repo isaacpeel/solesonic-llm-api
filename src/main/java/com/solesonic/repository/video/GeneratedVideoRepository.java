@@ -67,7 +67,18 @@ public interface GeneratedVideoRepository extends JpaRepository<GeneratedVideo, 
 
     Page<GeneratedVideo> findByUserIdOrderByCreatedDesc(UUID userId, Pageable pageable);
 
+    /**
+     * Every user's videos, newest first, for the {@code image-admin} listing.
+     */
+    Page<GeneratedVideo> findAllByOrderByCreatedDesc(Pageable pageable);
+
     List<GeneratedVideo> findByChatId(UUID chatId);
+
+    /**
+     * Everyone who owns at least one video, for the admin gallery's user filter.
+     */
+    @Query("select distinct video.userId from GeneratedVideo video")
+    List<UUID> findOwnerIds();
 
     List<GeneratedVideo> findByChatMessageId(UUID chatMessageId);
 

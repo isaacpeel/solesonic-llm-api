@@ -37,6 +37,11 @@ public class QuietObservationsConfig {
         return (name, context) -> keep(name, context, quiet);
     }
 
+    @Bean
+    StreamingTraceCorrelation streamingTraceCorrelation() {
+        return new StreamingTraceCorrelation();
+    }
+
     static boolean keep(String name, Observation.Context context, Set<String> quietTasks) {
         if (context instanceof ScheduledTaskObservationContext task) {
             String taskName = StringUtils.uncapitalize(task.getTargetClass().getSimpleName()) + "." + task.getMethod().getName();

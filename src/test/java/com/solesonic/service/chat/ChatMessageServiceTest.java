@@ -130,7 +130,7 @@ class ChatMessageServiceTest {
     void aSharedTranscriptCarriesTheImagesGeneratedInItsReplies() {
         ChatMessage reply = chatMessage(MessageType.ASSISTANT, "here it is");
         GeneratedImageSummary image = new GeneratedImageSummary(UUID.randomUUID(), UUID.randomUUID(), reply.getId(), "/images/x", null,
-                "a lighthouse", "model", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of());
+                "a lighthouse", "model", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of(), "image/png");
 
         when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(chatMessage(MessageType.USER, "draw"), reply));
         when(generatedImageService.forChat(chatId)).thenReturn(List.of(image));

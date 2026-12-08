@@ -53,7 +53,8 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
             select new com.solesonic.model.image.GeneratedImageSummary(
                        image.id, image.userId, image.chatMessageId, null, image.name, image.prompt,
                        image.model, image.seed, image.width, image.height, image.steps,
-                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds)
+                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds,
+                       image.contentType)
               from GeneratedImage image
              where image.chatId = :chatId
                and image.chatMessageId is not null
@@ -70,7 +71,8 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
             select new com.solesonic.model.image.GeneratedImageSummary(
                        image.id, image.userId, image.chatMessageId, null, image.name, image.prompt,
                        image.model, image.seed, image.width, image.height, image.steps,
-                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds)
+                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds,
+                       image.contentType)
               from GeneratedImage image
              where image.chatId = :chatId
                and image.created >= :since
@@ -85,7 +87,8 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
             select new com.solesonic.model.image.GeneratedImageSummary(
                        image.id, image.userId, image.chatMessageId, null, image.name, image.prompt,
                        image.model, image.seed, image.width, image.height, image.steps,
-                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds)
+                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds,
+                       image.contentType)
               from GeneratedImage image
              where image.userId = :userId
              order by image.created desc
@@ -104,7 +107,8 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
             select new com.solesonic.model.image.GeneratedImageSummary(
                        image.id, image.userId, image.chatMessageId, null, image.name, image.prompt,
                        image.model, image.seed, image.width, image.height, image.steps,
-                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds)
+                       image.elapsedSeconds, image.fileSizeBytes, image.created, image.referenceAttachmentIds,
+                       image.contentType)
               from GeneratedImage image
              order by image.created desc
            """,
@@ -113,6 +117,12 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
                       from GeneratedImage image
                    """)
     Page<GeneratedImageSummary> findSummaryPage(Pageable pageable);
+
+    /**
+     * Everyone who owns at least one image, for the admin gallery's user filter.
+     */
+    @Query("select distinct image.userId from GeneratedImage image")
+    List<UUID> findOwnerIds();
 
     /**
      * Claims every image already generated for this chat but not yet attached to a message. The

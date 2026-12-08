@@ -1012,7 +1012,7 @@ class RedisStreamingChatServiceTest {
     @Test
     void aSharedRunEmitsTheSameFramesAsAPrivateChat() {
         GeneratedImageSummary image = new GeneratedImageSummary(UUID.randomUUID(), USER_ID, null, "/images/x", null, "a lighthouse",
-                "solesonic-image (izzy-bot)", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of());
+                "solesonic-image (izzy-bot)", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of(), "image/png");
         List<ModelCallMetadata> calls = List.of(
                 new ModelCallMetadata("qwen3-8b", "chatcmpl-1", null, "stop", 1042, 259, 1301, null, null, null, null,
                         null, null, null, null, null, null, null, null, null));

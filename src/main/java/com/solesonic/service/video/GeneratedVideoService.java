@@ -3,9 +3,11 @@ package com.solesonic.service.video;
 import com.solesonic.model.video.GeneratedVideo;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.video.VideoGenerationErrorCode;
+import com.solesonic.model.user.UserFilter;
 import com.solesonic.model.video.VideoStatus;
 import com.solesonic.repository.video.GeneratedVideoRepository;
 import com.solesonic.scope.UserRequestContext;
+import com.solesonic.service.user.UserProfileService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -37,19 +40,23 @@ public class GeneratedVideoService {
 
     private static final String VIDEOS_PATH = "/videos/";
     private static final String CONTENT_SUFFIX = "/content";
+    private static final String THUMBNAIL_SUFFIX = "/thumbnail";
     static final String MP4 = "video/mp4";
 
     private final GeneratedVideoRepository generatedVideoRepository;
     private final UserRequestContext userRequestContext;
+    private final UserProfileService userProfileService;
     private final Path storageDirectory;
     private final String contextPath;
 
     public GeneratedVideoService(GeneratedVideoRepository generatedVideoRepository,
                                  UserRequestContext userRequestContext,
+                                 UserProfileService userProfileService,
                                  @Value("${solesonic.llm.video.storage-directory}") Path storageDirectory,
                                  @Value("${server.servlet.context-path}") String contextPath) {
         this.generatedVideoRepository = generatedVideoRepository;
         this.userRequestContext = userRequestContext;
+        this.userProfileService = userProfileService;
         this.storageDirectory = storageDirectory.toAbsolutePath().normalize();
         this.contextPath = contextPath;
     }
@@ -154,7 +161,27 @@ public class GeneratedVideoService {
      */
     @Transactional(readOnly = true)
     public Path content(UUID videoId) {
-        GeneratedVideo generatedVideo = get(videoId);
+        return readyClip(get(videoId));
+    }
+
+    /**
+     * Any user's video, for the {@code image-admin} role.
+     */
+    @Transactional(readOnly = true)
+    public GeneratedVideo getAny(UUID videoId) {
+        return require(videoId);
+    }
+
+    /**
+     * Any user's finished clip on disk, for the {@code image-admin} role.
+     */
+    @Transactional(readOnly = true)
+    public Path contentAny(UUID videoId) {
+        return readyClip(require(videoId));
+    }
+
+    private Path readyClip(GeneratedVideo generatedVideo) {
+        UUID videoId = generatedVideo.getId();
         Path clip = clipPath(videoId);
 
         if (generatedVideo.getStatus() != VideoStatus.COMPLETED || !Files.isRegularFile(clip)) {
@@ -162,6 +189,21 @@ public class GeneratedVideoService {
         }
 
         return clip;
+    }
+
+    /**
+     * Where a video's thumbnail is, or is downloaded to. Its MIME type is on the row.
+     */
+    public Path thumbnailPath(UUID videoId) {
+        return storageDirectory.resolve(videoId + ".thumbnail");
+    }
+
+    @Transactional
+    public GeneratedVideo recordThumbnail(UUID videoId, String thumbnailContentType) {
+        GeneratedVideo generatedVideo = require(videoId);
+        generatedVideo.setThumbnailContentType(thumbnailContentType);
+
+        return generatedVideoRepository.save(generatedVideo);
     }
 
     /**
@@ -236,6 +278,70 @@ public class GeneratedVideoService {
         deleteAll(List.of(generatedVideo), "user " + userId);
     }
 
+    /**
+     * Every user's videos, newest first, for the {@code image-admin} role. {@code userIdFilter} or
+     * {@code username} narrows the listing to one user. The only listing that names each video's owner.
+     */
+    @Transactional(readOnly = true)
+    public Page<GeneratedVideoSummary> listAll(UUID userIdFilter, String username, Pageable pageable) {
+        UserFilter userFilter = userProfileService.filter(userIdFilter, username);
+
+        if (userFilter.matchesNobody()) {
+            return Page.empty(pageable);
+        }
+
+        Page<GeneratedVideo> videos = userFilter.userId() == null
+                ? generatedVideoRepository.findAllByOrderByCreatedDesc(pageable)
+                : generatedVideoRepository.findByUserIdOrderByCreatedDesc(userFilter.userId(), pageable);
+
+        Map<UUID, String> usernames = userProfileService.usernames(videos.map(GeneratedVideo::getUserId).getContent());
+
+        return videos.map(generatedVideo -> summary(generatedVideo).withUsername(usernames.get(generatedVideo.getUserId())));
+    }
+
+    /**
+     * Renames the caller's own video; {@code 404} for anyone else's.
+     */
+    @Transactional
+    public GeneratedVideoSummary renameForUser(UUID videoId, UUID userId, String name) {
+        GeneratedVideo generatedVideo = generatedVideoRepository.findByIdAndUserId(videoId, userId)
+                .orElseThrow(() -> notFound(videoId));
+
+        return rename(generatedVideo, name);
+    }
+
+    /**
+     * Renames any user's video, for the {@code image-admin} role. Names the owner, like the admin listing.
+     */
+    @Transactional
+    public GeneratedVideoSummary rename(UUID videoId, String name) {
+        GeneratedVideo generatedVideo = require(videoId);
+        UUID ownerId = generatedVideo.getUserId();
+
+        return rename(generatedVideo, name)
+                .withUsername(userProfileService.usernames(List.of(ownerId)).get(ownerId));
+    }
+
+    /**
+     * Deletes any user's video and its clip, for the {@code image-admin} role.
+     */
+    @Transactional
+    public void delete(UUID videoId) {
+        deleteAll(List.of(require(videoId)), "admin request");
+    }
+
+    private GeneratedVideoSummary rename(GeneratedVideo generatedVideo, String name) {
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A name is required");
+        }
+
+        generatedVideo.setName(name.strip());
+
+        log.info("Renaming generated video {} to {}", generatedVideo.getId(), generatedVideo.getName());
+
+        return summary(generatedVideoRepository.save(generatedVideo));
+    }
+
     public GeneratedVideoSummary summary(GeneratedVideo generatedVideo) {
         VideoGenerationErrorCode errorCode = generatedVideo.getErrorCode();
 
@@ -258,7 +364,14 @@ public class GeneratedVideoService {
                 generatedVideo.getReferenceAttachmentId(),
                 generatedVideo.getReferenceImageId(),
                 generatedVideo.getCreated(),
-                generatedVideo.getCompleted());
+                generatedVideo.getCompleted(),
+                generatedVideo.getName(),
+                null,
+                generatedVideo.getContentType(),
+                generatedVideo.getStatus() == VideoStatus.COMPLETED
+                        ? contextPath + VIDEOS_PATH + generatedVideo.getId() + THUMBNAIL_SUFFIX
+                        : null,
+                generatedVideo.getThumbnailContentType());
     }
 
     private void deleteAll(List<GeneratedVideo> generatedVideos, String owner) {
@@ -275,8 +388,9 @@ public class GeneratedVideoService {
     private void deleteClip(UUID videoId) {
         try {
             Files.deleteIfExists(clipPath(videoId));
+            Files.deleteIfExists(thumbnailPath(videoId));
         } catch (IOException ioException) {
-            log.warn("Could not delete the clip of video {}: {}", videoId, ioException.getMessage());
+            log.warn("Could not delete the files of video {}: {}", videoId, ioException.getMessage());
         }
     }
 

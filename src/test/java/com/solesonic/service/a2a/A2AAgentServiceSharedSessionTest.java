@@ -1,5 +1,6 @@
 package com.solesonic.service.a2a;
 
+import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.JacksonConfig;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
@@ -107,7 +108,8 @@ class A2AAgentServiceSharedSessionTest {
         agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService,
                 new JacksonConfig().jsonMapper(), properties, soundService, new PendingMessageMetadata(),
                 org.mockito.Mockito.mock(com.solesonic.repository.chat.ChatRepository.class),
-                org.mockito.Mockito.mock(com.solesonic.service.user.UserPreferencesService.class));
+                org.mockito.Mockito.mock(com.solesonic.service.user.UserPreferencesService.class),
+                new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP));
     }
 
     private Flux<String> sharedTurnOf(Consumer<A2AAgentService.DelegatedTurn> script) {

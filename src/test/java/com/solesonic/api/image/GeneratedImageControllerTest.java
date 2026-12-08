@@ -75,7 +75,8 @@ class GeneratedImageControllerTest {
         mockMvc.perform(post("/images/sync").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", generatedImageSummary.imageUrl()))
-                .andExpect(jsonPath("$.imageId").value(generatedImageSummary.imageId().toString()));
+                .andExpect(jsonPath("$.imageId").value(generatedImageSummary.imageId().toString()))
+                .andExpect(jsonPath("$.contentType").value("image/png"));
     }
 
     @Test
@@ -136,6 +137,6 @@ class GeneratedImageControllerTest {
         UUID imageId = UUID.randomUUID();
 
         return new GeneratedImageSummary(imageId, USER_ID, null, "/izzybot/images/" + imageId, null, "a lighthouse",
-                "solesonic-image (izzy-bot)", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of());
+                "solesonic-image (izzy-bot)", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of(), "image/png");
     }
 }

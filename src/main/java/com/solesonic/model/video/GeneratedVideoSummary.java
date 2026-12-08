@@ -14,6 +14,11 @@ import java.util.UUID;
  * @param errorMessage  user-safe text for {@code errorCode}
  * @param seconds       the length asked for
  * @param size          {@code WIDTHxHEIGHT} asked for
+ * @param name          the display name the owner set; null until renamed
+ * @param username      the owner's username, filled in only on the {@code image-admin} listing
+ * @param contentType   MIME type of the clip; null until completed
+ * @param thumbnailUrl  context-relative path of a still of the clip; null until completed
+ * @param thumbnailContentType MIME type of the thumbnail; null until it has first been fetched
  */
 public record GeneratedVideoSummary(UUID videoId,
                                     UUID userId,
@@ -33,5 +38,26 @@ public record GeneratedVideoSummary(UUID videoId,
                                     UUID referenceAttachmentId,
                                     UUID referenceImageId,
                                     ZonedDateTime created,
-                                    ZonedDateTime completed) {
+                                    ZonedDateTime completed,
+                                    String name,
+                                    String username,
+                                    String contentType,
+                                    String thumbnailUrl,
+                                    String thumbnailContentType) {
+
+    public GeneratedVideoSummary(UUID videoId, UUID userId, UUID chatId, UUID chatMessageId, String contentUrl,
+                                 String prompt, String revisedPrompt, String model, VideoStatus status, int progress,
+                                 VideoGenerationErrorCode errorCode, String errorMessage, int seconds, String size,
+                                 Long fileSizeBytes, UUID referenceAttachmentId, UUID referenceImageId,
+                                 ZonedDateTime created, ZonedDateTime completed) {
+        this(videoId, userId, chatId, chatMessageId, contentUrl, prompt, revisedPrompt, model, status, progress,
+                errorCode, errorMessage, seconds, size, fileSizeBytes, referenceAttachmentId, referenceImageId,
+                created, completed, null, null, null, null, null);
+    }
+
+    public GeneratedVideoSummary withUsername(String username) {
+        return new GeneratedVideoSummary(videoId, userId, chatId, chatMessageId, contentUrl, prompt, revisedPrompt,
+                model, status, progress, errorCode, errorMessage, seconds, size, fileSizeBytes, referenceAttachmentId,
+                referenceImageId, created, completed, name, username, contentType, thumbnailUrl, thumbnailContentType);
+    }
 }
