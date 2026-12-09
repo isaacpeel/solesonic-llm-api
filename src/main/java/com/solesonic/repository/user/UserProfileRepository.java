@@ -15,6 +15,12 @@ import java.util.UUID;
 @Repository
 public class UserProfileRepository {
 
+    /**
+     * Keycloak names the user behind every client's service account {@code service-account-<clientId>}.
+     * Those are machine identities that call the API with client credentials, not people to pick.
+     */
+    static final String SERVICE_ACCOUNT_PATTERN = "service-account-%";
+
     private final JdbcClient jdbcClient;
 
     public UserProfileRepository(JdbcClient jdbcClient) {
@@ -85,8 +91,8 @@ public class UserProfileRepository {
     }
 
     /**
-     * {@link #findUserIdByUsername} narrowed to accounts not known to be removed: someone who can be
-     * invited to something.
+     * {@link #findUserIdByUsername} narrowed to accounts not known to be removed and not Keycloak
+     * service accounts: someone who can be invited to something.
      */
     public Optional<UUID> findActiveUserIdByUsername(String username) {
         return jdbcClient.sql("""
@@ -94,16 +100,19 @@ public class UserProfileRepository {
                           from user_profile
                          where lower(username) = lower(:username)
                            and removed is null
+                           and lower(username) not like :serviceAccountPattern
                          order by updated desc
                          limit 1
                         """)
                 .param("username", username)
+                .param("serviceAccountPattern", SERVICE_ACCOUNT_PATTERN)
                 .query((resultSet, _) -> resultSet.getObject("user_id", UUID.class))
                 .optional();
     }
 
     /**
-     * Active accounts for the user directory, never the caller: those whose username starts with the
+     * Active accounts for the user directory, never the caller and never a Keycloak service account:
+     * those whose username starts with the
      * query or whose display name contains it, case-insensitively, by username. An empty query matches
      * everyone. A username is returned once, for the holder seen most recently. {@code %}, {@code _}
      * and {@code \} in the query are literals, not wildcards. Never selects the email.
@@ -117,6 +126,7 @@ public class UserProfileRepository {
                                   from user_profile
                                  where removed is null
                                    and username is not null
+                                   and lower(username) not like :serviceAccountPattern
                                    and user_id <> :excludeUserId
                                    and (:query = ''
                                         or lower(username) like lower(:pattern) || '%' escape '\\'
@@ -126,6 +136,7 @@ public class UserProfileRepository {
                          limit :limit
                         """)
                 .param("excludeUserId", excludeUserId)
+                .param("serviceAccountPattern", SERVICE_ACCOUNT_PATTERN)
                 .param("query", text)
                 .param("pattern", escapeLike(text))
                 .param("limit", limit)

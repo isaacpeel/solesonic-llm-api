@@ -302,4 +302,61 @@ class ScopedDocumentRetrieverTest {
 
         assertThat(keysSeen).hasSize(3).containsOnly(Optional.of(LLM_API_KEY));
     }
+
+    private ScopedDocumentRetriever retrieverWithWholeChatTier(java.util.function.Supplier<List<Document>> wholeTier) {
+        ScopedDocumentRetriever.ScopedTier chatTier = new ScopedDocumentRetriever.ScopedTier(CHAT_PRINCIPAL,
+                filterExpressionBuilder.eq("entitlements", CHAT_PRINCIPAL.key()).build(),
+                CHAT_THRESHOLD, 0, wholeTier);
+
+        return new ScopedDocumentRetriever(vectorStore, TOP_K,
+                List.of(chatTier, tier(USER_PRINCIPAL, USER_THRESHOLD), tier(GLOBAL_PRINCIPAL, GLOBAL_THRESHOLD)),
+                LLM_API_KEY);
+    }
+
+    /**
+     * A conversation small enough to include in full is not searched at all, comes first, and does not
+     * eat the budget of the tiers after it, even when it has more chunks than {@code topK}.
+     */
+    @Test
+    void wholeChatTierReplacesTheChatSearchAndLeavesTheBudgetToTheOthers() {
+        List<Document> wholeChat = List.of(chunk("w0"), chunk("w1"), chunk("w2"), chunk("w3"), chunk("w4"), chunk("w5"));
+
+        when(vectorStore.similaritySearch(any(SearchRequest.class)))
+                .thenReturn(List.of(chunk("u1")))   // user
+                .thenReturn(List.of(chunk("g1")));  // global
+
+        List<Document> retrieved = retrieverWithWholeChatTier(() -> wholeChat).retrieve(query);
+
+        assertThat(retrieved).extracting(Document::getId)
+                .containsExactly("w0", "w1", "w2", "w3", "w4", "w5", "u1", "g1");
+
+        List<SearchRequest> searches = capturedSearches();
+
+        assertThat(searches).hasSize(2);
+        assertThat(entitlementOf(searches.get(0))).isEqualTo(USER_PRINCIPAL.key());
+        assertThat(searches.get(0).getTopK()).isEqualTo(TOP_K);
+        assertThat(entitlementOf(searches.get(1))).isEqualTo(GLOBAL_PRINCIPAL.key());
+        assertThat(searches.get(1).getTopK()).isEqualTo(TOP_K - 1);
+    }
+
+    /**
+     * Too large, or a failed lookup, comes back empty, and the chat tier is searched as before.
+     */
+    @Test
+    void anEmptyWholeChatTierFallsBackToTheSearch() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class)))
+                .thenReturn(List.of(chunk("c1")))
+                .thenReturn(List.of())
+                .thenReturn(List.of());
+
+        List<Document> retrieved = retrieverWithWholeChatTier(List::of).retrieve(query);
+
+        assertThat(retrieved).extracting(Document::getId).containsExactly("c1");
+
+        List<SearchRequest> searches = capturedSearches();
+
+        assertThat(searches).hasSize(3);
+        assertThat(entitlementOf(searches.get(0))).isEqualTo(CHAT_PRINCIPAL.key());
+        assertThat(searches.get(0).getSimilarityThreshold()).isEqualTo(CHAT_THRESHOLD);
+    }
 }

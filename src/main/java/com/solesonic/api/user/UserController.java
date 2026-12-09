@@ -1,12 +1,19 @@
 package com.solesonic.api.user;
 
+import com.solesonic.model.user.AvatarFramingError;
+import com.solesonic.model.user.AvatarFramingRequest;
+import com.solesonic.model.user.UserAvatarRequest;
 import com.solesonic.model.user.UserPreferences;
 import com.solesonic.model.user.UserPreferencesPatch;
 import com.solesonic.service.security.ResourceOwnershipService;
+import com.solesonic.service.user.AvatarFramingService;
+import com.solesonic.service.user.AvatarRejectedException;
+import com.solesonic.service.user.UserAvatarService;
 import com.solesonic.service.user.UserPreferencesService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,10 +32,17 @@ import java.util.UUID;
 public class UserController {
     private final UserPreferencesService userPreferencesService;
     private final ResourceOwnershipService resourceOwnershipService;
+    private final UserAvatarService userAvatarService;
+    private final AvatarFramingService avatarFramingService;
 
-    public UserController(UserPreferencesService userPreferencesService, ResourceOwnershipService resourceOwnershipService) {
+    public UserController(UserPreferencesService userPreferencesService,
+                          ResourceOwnershipService resourceOwnershipService,
+                          UserAvatarService userAvatarService,
+                          AvatarFramingService avatarFramingService) {
         this.userPreferencesService = userPreferencesService;
         this.resourceOwnershipService = resourceOwnershipService;
+        this.userAvatarService = userAvatarService;
+        this.avatarFramingService = avatarFramingService;
     }
 
     @GetMapping("/{userId}/preferences")
@@ -91,5 +105,60 @@ public class UserController {
 
         UserPreferences updated = userPreferencesService.linkAddress(userId, addressId);
         return ResponseEntity.ok(updated);
+    }
+
+    /**
+     * Sets the caller's avatar. The bytes live only in Keycloak's native {@code picture}
+     * attribute — the API database stores nothing — so the UI reads it back through userinfo.
+     */
+    @PutMapping("/{userId}/avatar")
+    public ResponseEntity<Void> setAvatar(@PathVariable UUID userId,
+                                          @RequestBody UserAvatarRequest avatarRequest,
+                                          HttpServletRequest request) {
+        if (!resourceOwnershipService.isOwner(userId, request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        try {
+            userAvatarService.setAvatar(userId, avatarRequest == null ? null : avatarRequest.avatar());
+        } catch (AvatarRejectedException e) {
+            return ResponseEntity.status(e.getStatus()).build();
+        }
+
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Locates the person in a photo so the client can crop a square around them. Nothing is stored:
+     * the client crops and then sets the avatar as usual.
+     */
+    @PostMapping("/{userId}/avatar/framing")
+    public ResponseEntity<?> frameAvatar(@PathVariable UUID userId,
+                                         @RequestBody AvatarFramingRequest avatarFramingRequest,
+                                         HttpServletRequest request) {
+        if (!resourceOwnershipService.isOwner(userId, request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        try {
+            return ResponseEntity.ok(avatarFramingService.frame(userId, avatarFramingRequest == null ? null : avatarFramingRequest.image()));
+        } catch (AvatarRejectedException e) {
+            return ResponseEntity.status(e.getStatus()).body(new AvatarFramingError(e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/{userId}/avatar")
+    public ResponseEntity<Void> removeAvatar(@PathVariable UUID userId, HttpServletRequest request) {
+        if (!resourceOwnershipService.isOwner(userId, request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        try {
+            userAvatarService.removeAvatar(userId);
+        } catch (AvatarRejectedException e) {
+            return ResponseEntity.status(e.getStatus()).build();
+        }
+
+        return ResponseEntity.noContent().build();
     }
 }

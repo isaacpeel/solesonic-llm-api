@@ -48,6 +48,8 @@ class GeneratedVideoServiceTest {
     private UserRequestContext userRequestContext;
     @Mock
     private UserProfileService userProfileService;
+    @Mock
+    private VideoServiceDetailsClient videoServiceDetailsClient;
 
     @TempDir
     private Path storageDirectory;
@@ -57,7 +59,7 @@ class GeneratedVideoServiceTest {
     @BeforeEach
     void setUp() {
         generatedVideoService = new GeneratedVideoService(generatedVideoRepository, userRequestContext,
-                userProfileService, storageDirectory, "");
+                userProfileService, videoServiceDetailsClient, storageDirectory, "");
     }
 
     @Test
@@ -88,6 +90,49 @@ class GeneratedVideoServiceTest {
         when(userProfileService.filter(null, "nobody")).thenReturn(UserFilter.NOBODY);
 
         assertThat(generatedVideoService.listAll(null, "nobody", FIRST_PAGE).getContent()).isEmpty();
+    }
+
+    @Test
+    void thePolledStatusOfARenderingVideoCarriesTheLiveProgress() {
+        GeneratedVideo generatedVideo = video(OWNER_ID);
+        generatedVideo.setStatus(VideoStatus.IN_PROGRESS);
+        generatedVideo.setProgress(25);
+        generatedVideo.setProviderVideoId("video_provider");
+        when(userRequestContext.getUserId()).thenReturn(OWNER_ID);
+        when(generatedVideoRepository.findByIdAndUserId(VIDEO_ID, OWNER_ID)).thenReturn(Optional.of(generatedVideo));
+        when(videoServiceDetailsClient.progress("video_provider"))
+                .thenReturn(Optional.of(new VideoServiceDetailsClient.LiveProgress(41, "Segment 2 of 4: Rendering, step 3 of 20")));
+
+        GeneratedVideoSummary summary = generatedVideoService.metadata(VIDEO_ID);
+
+        assertThat(summary.progress()).isEqualTo(41);
+        assertThat(summary.progressMessage()).isEqualTo("Segment 2 of 4: Rendering, step 3 of 20");
+    }
+
+    @Test
+    void theLiveProgressNeverGoesBackwards() {
+        GeneratedVideo generatedVideo = video(OWNER_ID);
+        generatedVideo.setStatus(VideoStatus.IN_PROGRESS);
+        generatedVideo.setProgress(50);
+        generatedVideo.setProviderVideoId("video_provider");
+        when(userRequestContext.getUserId()).thenReturn(OWNER_ID);
+        when(generatedVideoRepository.findByIdAndUserId(VIDEO_ID, OWNER_ID)).thenReturn(Optional.of(generatedVideo));
+        when(videoServiceDetailsClient.progress("video_provider"))
+                .thenReturn(Optional.of(new VideoServiceDetailsClient.LiveProgress(30, "Rendering")));
+
+        assertThat(generatedVideoService.metadata(VIDEO_ID).progress()).isEqualTo(50);
+    }
+
+    @Test
+    void thePolledStatusOfAFinishedVideoAsksTheVideoServiceNothing() {
+        GeneratedVideo generatedVideo = video(OWNER_ID);
+        generatedVideo.setStatus(VideoStatus.COMPLETED);
+        generatedVideo.setProviderVideoId("video_provider");
+        when(userRequestContext.getUserId()).thenReturn(OWNER_ID);
+        when(generatedVideoRepository.findByIdAndUserId(VIDEO_ID, OWNER_ID)).thenReturn(Optional.of(generatedVideo));
+
+        assertThat(generatedVideoService.metadata(VIDEO_ID).progressMessage()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(videoServiceDetailsClient);
     }
 
     @Test

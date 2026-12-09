@@ -13,6 +13,15 @@ import com.solesonic.service.ingestion.DocumentEntitlementService;
 import com.solesonic.service.ingestion.IngestedDocumentService;
 import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.rag.VectorStoreService;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSFloat;
+import org.apache.pdfbox.cos.COSInteger;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSStream;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +33,10 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -458,6 +471,100 @@ class DocumentServiceTest {
 
         verifyNoInteractions(userLlmKeyService);
         verify(ingestedDocumentService).update(ingestedDocument, DocumentStatus.COMPLETED);
+    }
+
+    /**
+     * A PDF whose font has no height used to fail the whole document: Spring AI's layout reader
+     * divided the gap between lines by the glyph height and rejected the infinite line count. PDFs
+     * are read with Tika, which has no such computation, and which does not pad the text out to the
+     * page's layout with runs of spaces.
+     */
+    @Test
+    void test_read_pdf_reads_a_pdf_whose_font_has_no_height_without_padding() throws IOException {
+        DocumentService unstubbed = new DocumentService(vectorStoreService, etlService, ingestedDocumentService,
+                uriContentFetcher, chatAttachmentRepository, documentEntitlementService, userLlmKeyService);
+
+        Resource pdf = new ByteArrayResource(zeroHeightFontPdf("First line", "Second line"));
+
+        List<Document> documents = unstubbed.read(pdf, MediaType.APPLICATION_PDF_VALUE);
+
+        assertThat(documents)
+                .extracting(Document::getText)
+                .anySatisfy(text -> assertThat(text)
+                        .contains("First line")
+                        .contains("Second line")
+                        .doesNotContainPattern(" {10,}"));
+    }
+
+    /**
+     * Two lines of text, 40pt apart, in a Type3 font whose {@code FontBBox} is all zeros, which is
+     * what PDFBox reports as every glyph's height.
+     */
+    private static byte[] zeroHeightFontPdf(String firstLine, String secondLine) throws IOException {
+        try (PDDocument pdDocument = new PDDocument()) {
+            PDPage pdPage = new PDPage();
+            pdDocument.addPage(pdPage);
+
+            COSDictionary font = new COSDictionary();
+            font.setItem(COSName.TYPE, COSName.FONT);
+            font.setItem(COSName.SUBTYPE, COSName.TYPE3);
+            font.setItem(COSName.FONT_BBOX, new COSArray(List.of(
+                    COSInteger.ZERO, COSInteger.ZERO, COSInteger.ZERO, COSInteger.ZERO)));
+            font.setItem(COSName.FONT_MATRIX, new COSArray(List.of(
+                    new COSFloat(0.001f), COSInteger.ZERO, COSInteger.ZERO,
+                    new COSFloat(0.001f), COSInteger.ZERO, COSInteger.ZERO)));
+
+            COSDictionary charProcs = new COSDictionary();
+            COSArray differences = new COSArray();
+            differences.add(COSInteger.get(' '));
+            COSArray widths = new COSArray();
+
+            for (char character = ' '; character <= '~'; character++) {
+                String glyphName = "g" + (int) character;
+                differences.add(COSName.getPDFName(glyphName));
+                charProcs.setItem(glyphName, stream(pdDocument, "500 0 d0"));
+                widths.add(COSInteger.get(500));
+            }
+
+            COSDictionary encoding = new COSDictionary();
+            encoding.setItem(COSName.TYPE, COSName.ENCODING);
+            encoding.setItem(COSName.DIFFERENCES, differences);
+
+            font.setItem(COSName.CHAR_PROCS, charProcs);
+            font.setItem(COSName.ENCODING, encoding);
+            font.setInt(COSName.FIRST_CHAR, ' ');
+            font.setInt(COSName.LAST_CHAR, '~');
+            font.setItem(COSName.WIDTHS, widths);
+            font.setItem(COSName.TO_UNICODE, stream(pdDocument,
+                    "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Identity def "
+                            + "1 begincodespacerange <20> <7E> endcodespacerange "
+                            + "1 beginbfrange <20> <7E> <0020> endbfrange "
+                            + "endcmap CMapName currentdict /CMap defineresource pop end end"));
+
+            COSDictionary fonts = new COSDictionary();
+            fonts.setItem(COSName.getPDFName("F1"), font);
+            PDResources pdResources = new PDResources();
+            pdResources.getCOSObject().setItem(COSName.FONT, fonts);
+            pdPage.setResources(pdResources);
+
+            pdPage.getCOSObject().setItem(COSName.CONTENTS, stream(pdDocument,
+                    "BT /F1 12 Tf 72 700 Td (" + firstLine + ") Tj 0 -40 Td (" + secondLine + ") Tj ET"));
+
+            ByteArrayOutputStream pdfBytes = new ByteArrayOutputStream();
+            pdDocument.save(pdfBytes);
+
+            return pdfBytes.toByteArray();
+        }
+    }
+
+    private static COSStream stream(PDDocument pdDocument, String content) throws IOException {
+        COSStream cosStream = pdDocument.getDocument().createCOSStream();
+
+        try (OutputStream outputStream = cosStream.createOutputStream()) {
+            outputStream.write(content.getBytes(StandardCharsets.US_ASCII));
+        }
+
+        return cosStream;
     }
 
     private void managedBy(UUID ingestedDocumentId, DocumentPrincipal principal) {

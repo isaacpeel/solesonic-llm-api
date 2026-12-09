@@ -75,6 +75,18 @@ class UserProfileRepositorySearchTest {
     }
 
     @Test
+    void neverListsOrResolvesAKeycloakServiceAccount() {
+        profile(UUID.randomUUID(), "service-account-solesonic-mcp-token-broker", null, false);
+        profile(UUID.randomUUID(), "Service-Account-Other", "Other", false);
+        profile(UUID.randomUUID(), "serviceman", "Sam", false);
+
+        assertThat(usernames("", 20)).containsExactly("serviceman");
+        assertThat(usernames("service-account", 20)).isEmpty();
+        assertThat(repository.findActiveUserIdByUsername("service-account-solesonic-mcp-token-broker")).isEmpty();
+        assertThat(repository.findActiveUserIdByUsername("serviceman")).isPresent();
+    }
+
+    @Test
     void matchesUsernamePrefixOrDisplayNameSubstringCaseInsensitively() {
         profile(UUID.randomUUID(), "Diana", "Di R.", false);
         profile(UUID.randomUUID(), "dave", "Dave Peel", false);

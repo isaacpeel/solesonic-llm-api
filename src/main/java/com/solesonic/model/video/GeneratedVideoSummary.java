@@ -19,6 +19,8 @@ import java.util.UUID;
  * @param contentType   MIME type of the clip; null until completed
  * @param thumbnailUrl  context-relative path of a still of the clip; null until completed
  * @param thumbnailContentType MIME type of the thumbnail; null until it has first been fetched
+ * @param progressMessage what the render is doing now, e.g. "Segment 2 of 6: Rendering, step 12 of 30";
+ *                        only on the status the client polls, while the video is pending
  */
 public record GeneratedVideoSummary(UUID videoId,
                                     UUID userId,
@@ -43,7 +45,8 @@ public record GeneratedVideoSummary(UUID videoId,
                                     String username,
                                     String contentType,
                                     String thumbnailUrl,
-                                    String thumbnailContentType) {
+                                    String thumbnailContentType,
+                                    String progressMessage) {
 
     public GeneratedVideoSummary(UUID videoId, UUID userId, UUID chatId, UUID chatMessageId, String contentUrl,
                                  String prompt, String revisedPrompt, String model, VideoStatus status, int progress,
@@ -52,12 +55,20 @@ public record GeneratedVideoSummary(UUID videoId,
                                  ZonedDateTime created, ZonedDateTime completed) {
         this(videoId, userId, chatId, chatMessageId, contentUrl, prompt, revisedPrompt, model, status, progress,
                 errorCode, errorMessage, seconds, size, fileSizeBytes, referenceAttachmentId, referenceImageId,
-                created, completed, null, null, null, null, null);
+                created, completed, null, null, null, null, null, null);
     }
 
     public GeneratedVideoSummary withUsername(String username) {
         return new GeneratedVideoSummary(videoId, userId, chatId, chatMessageId, contentUrl, prompt, revisedPrompt,
                 model, status, progress, errorCode, errorMessage, seconds, size, fileSizeBytes, referenceAttachmentId,
-                referenceImageId, created, completed, name, username, contentType, thumbnailUrl, thumbnailContentType);
+                referenceImageId, created, completed, name, username, contentType, thumbnailUrl, thumbnailContentType,
+                progressMessage);
+    }
+
+    public GeneratedVideoSummary withLiveProgress(int liveProgress, String liveProgressMessage) {
+        return new GeneratedVideoSummary(videoId, userId, chatId, chatMessageId, contentUrl, prompt, revisedPrompt,
+                model, status, liveProgress, errorCode, errorMessage, seconds, size, fileSizeBytes, referenceAttachmentId,
+                referenceImageId, created, completed, name, username, contentType, thumbnailUrl, thumbnailContentType,
+                liveProgressMessage);
     }
 }

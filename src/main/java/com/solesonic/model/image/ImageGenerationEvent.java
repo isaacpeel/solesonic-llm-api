@@ -1,11 +1,12 @@
 package com.solesonic.model.image;
 
 /**
- * The terminal frame of an image generation, as it reaches the client over SSE: {@code complete} with
- * the image, or {@code error}. The image service reports no progress, so nothing precedes it.
+ * A frame of an image generation, as it reaches the client over SSE: any number of {@code progress}
+ * frames, then one terminal frame, {@code complete} with the image or {@code error}.
  */
-public sealed interface ImageGenerationEvent permits GeneratedImageSummary, ImageGenerationFailure {
+public sealed interface ImageGenerationEvent permits GeneratedImageSummary, ImageGenerationFailure, ImageGenerationProgress {
 
+    String PROGRESS = "progress";
     String COMPLETE = "complete";
     String ERROR = "error";
 

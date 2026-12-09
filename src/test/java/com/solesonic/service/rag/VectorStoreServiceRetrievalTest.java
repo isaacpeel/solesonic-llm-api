@@ -2,6 +2,9 @@ package com.solesonic.service.rag;
 
 import com.solesonic.model.ingestion.DocumentStatus;
 import com.solesonic.model.ingestion.IngestedDocument;
+import com.solesonic.model.ingestion.VectorDocument;
+import com.solesonic.model.rag.DocumentPrincipal;
+import com.solesonic.model.rag.RetrievalMetadata;
 import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.model.user.UserPreferences;
 import com.solesonic.repository.ingestion.IngestedDocumentRepository;
@@ -221,10 +224,10 @@ class VectorStoreServiceRetrievalTest {
         askShared("Does it cover labor?");
 
         assertThat(lastUserTextSeenByModel())
-                .startsWith("Does it cover labor?")
+                .endsWith("Does it cover labor?\n")
                 .contains("\"alice-notes.pdf\"")
                 .contains("\"bob-warranty.pdf\"")
-                .contains("No passage from them matched");
+                .contains("Their text is NOT included with this message");
     }
 
     @Test
@@ -289,9 +292,9 @@ class VectorStoreServiceRetrievalTest {
         verify(taskChatModel, never()).call(any(Prompt.class));
         assertThat(searches()).hasSize(3);
         assertThat(lastUserTextSeenByModel())
-                .startsWith("Does it cover labor?")
+                .endsWith("Does it cover labor?\n")
                 .contains("\"warranty.pdf\"")
-                .contains("No passage from them matched");
+                .contains("Their text is NOT included with this message");
     }
 
     @Test
@@ -320,7 +323,7 @@ class VectorStoreServiceRetrievalTest {
                 assertThat(search.getQuery()).isEqualTo("Does the warranty cover labor?"));
 
         // The model still answers the question as the user asked it.
-        assertThat(lastUserTextSeenByModel()).startsWith("Does it cover labor?");
+        assertThat(lastUserTextSeenByModel()).endsWith("Does it cover labor?\n");
     }
 
     @Test
@@ -373,5 +376,118 @@ class VectorStoreServiceRetrievalTest {
 
         assertThat(advisor).isNotNull();
         verify(ingestedDocumentRepository, never()).findAllChatDocumentsManagedBy(any(), any(), any(), any());
+    }
+
+    private void chatChunksTotal(long totalChars, String fileName, String... texts) {
+        String chatKey = DocumentPrincipal.chat(chatId).key();
+        List<VectorDocument> chunks = new ArrayList<>();
+
+        for (int index = 0; index < texts.length; index++) {
+            VectorDocument vectorDocument = new VectorDocument();
+            vectorDocument.setId(UUID.randomUUID());
+            vectorDocument.setContent(texts[index]);
+            vectorDocument.setMetadata(new java.util.HashMap<>(java.util.Map.of(
+                    RetrievalMetadata.FILE_NAME, fileName,
+                    "chunk_index", index,
+                    ENTITLEMENTS, List.of(chatKey))));
+            chunks.add(vectorDocument);
+        }
+
+        when(vectorStoreRepository.totalContentLength(chatKey)).thenReturn(totalChars);
+        when(vectorStoreRepository.findAllByEntitlementInReadingOrder(chatKey)).thenReturn(chunks);
+    }
+
+    private List<SearchRequest> searchesIfAny() {
+        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore, org.mockito.Mockito.atLeast(0)).similaritySearch(captor.capture());
+        return captor.getAllValues();
+    }
+
+    /**
+     * The chat from the bug report: "Explain this guide" resembles nothing in the guide, so a search
+     * found no passage and the model guessed. A chat whose documents fit under the cap is not searched;
+     * the model gets every chunk, in order, under the file's name.
+     */
+    @Test
+    void aSmallChatDocumentReachesTheModelInFullWithoutAChatSearch() {
+        configure(false, 0);
+        ReflectionTestUtils.setField(vectorStoreService, "chatWholeDocumentMaxChars", 60_000L);
+        chatHasDocuments("REPLICATION-GUIDE.md");
+        String[] sections = java.util.stream.IntStream.range(0, 8)
+                .mapToObj(index -> "Section " + index + " of the guide.")
+                .toArray(String[]::new);
+        chatChunksTotal(200, "REPLICATION-GUIDE.md", sections);
+
+        askFollowUp("Explain this guide");
+
+        String seen = lastUserTextSeenByModel();
+
+        assertThat(seen)
+                .contains("full text of the documents attached to this conversation")
+                .contains("--- Document: \"REPLICATION-GUIDE.md\" ---")
+                .doesNotContain("NOT included");
+
+        // In reading order, although Spring AI's joiner re-sorts the chunks through a hash map.
+        for (int index = 0; index < sections.length; index++) {
+            assertThat(seen).contains(sections[index]);
+
+            if (index > 0) {
+                assertThat(seen.indexOf(sections[index - 1])).isLessThan(seen.indexOf(sections[index]));
+            }
+        }
+
+        assertThat(searchesIfAny())
+                .extracting(searchRequest -> searchRequest.getFilterExpression().toString())
+                .noneMatch(filter -> filter.contains(DocumentPrincipal.chat(chatId).key()));
+    }
+
+    /**
+     * Over the cap, the documents are searched exactly as before and nothing is loaded in full.
+     */
+    @Test
+    void aLargeChatDocumentIsSearchedAsBefore() {
+        configure(false, 0);
+        ReflectionTestUtils.setField(vectorStoreService, "chatWholeDocumentMaxChars", 100L);
+        chatHasDocuments("big.csv");
+        when(vectorStoreRepository.totalContentLength(DocumentPrincipal.chat(chatId).key())).thenReturn(5_000_000L);
+
+        askFollowUp("Explain this file");
+
+        assertThat(searches())
+                .extracting(searchRequest -> searchRequest.getFilterExpression().toString())
+                .anyMatch(filter -> filter.contains(DocumentPrincipal.chat(chatId).key()));
+        verify(vectorStoreRepository, never()).findAllByEntitlementInReadingOrder(any());
+        assertThat(lastUserTextSeenByModel()).contains("Their text is NOT included with this message");
+    }
+
+    /**
+     * A shared conversation gets the same treatment for its own documents.
+     */
+    @Test
+    void aSharedChatsSmallDocumentAlsoReachesTheModelInFull() {
+        configure(false, 0);
+        ReflectionTestUtils.setField(vectorStoreService, "chatWholeDocumentMaxChars", 60_000L);
+        sharedChatHasDocuments("agenda.md");
+        chatChunksTotal(20, "agenda.md", "Item one: budget.");
+
+        askShared("What's on the agenda?");
+
+        assertThat(lastUserTextSeenByModel())
+                .contains("--- Document: \"agenda.md\" ---")
+                .contains("Item one: budget.");
+    }
+
+    /**
+     * A chat with no documents of its own never asks for them in full.
+     */
+    @Test
+    void aChatWithoutDocumentsNeverLoadsThemInFull() {
+        configure(false, 0);
+        ReflectionTestUtils.setField(vectorStoreService, "chatWholeDocumentMaxChars", 60_000L);
+        chatHasDocuments();
+
+        askFollowUp("Hello");
+
+        verify(vectorStoreRepository, never()).totalContentLength(any());
     }
 }

@@ -2,6 +2,8 @@ package com.solesonic.tools;
 
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.image.ImageGenerationProgress;
+import com.solesonic.service.chat.events.NotificationEventMessage;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.image.ImageGenerationService;
 import org.slf4j.Logger;
@@ -35,6 +37,8 @@ public class ImageGenerationTool implements LocalTool {
 
     public static final String GENERATE_IMAGE = "generate_image";
 
+    private static final String PERCENT_TOTAL = "100";
+
     private static final String NO_IMAGE = "The image could not be generated. Tell the user it failed and offer to try again.";
 
     private final ImageGenerationService imageGenerationService;
@@ -66,8 +70,13 @@ public class ImageGenerationTool implements LocalTool {
         log.debug("generate_image prompt for chat {}: {}", chatId, prompt);
 
         try {
-            GeneratedImageSummary generatedImageSummary =
-                    imageGenerationService.generateInChat(prompt, referenceAttachmentIds, userId, chatId);
+            String progressToken = "image-generation-" + UUID.randomUUID();
+
+            GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
+                    referenceAttachmentIds, userId, chatId,
+                    chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
+                            new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),
+                                    String.valueOf(imageGenerationProgress.percent()), PERCENT_TOTAL)));
 
             if (chatId != null) {
                 notificationService.emitGeneratedImage(chatId, generatedImageSummary);
@@ -93,6 +102,22 @@ public class ImageGenerationTool implements LocalTool {
 
             return NO_IMAGE;
         }
+    }
+
+    /**
+     * One label per stage, not the image service's step-by-step text: chat collapses frames whose
+     * label is unchanged into one row that counts up, so a label per step would stack a row per step.
+     * The queue label keeps its count of jobs ahead, which changes rarely and is worth seeing.
+     */
+    static String chatLabel(ImageGenerationProgress imageGenerationProgress) {
+        return switch (imageGenerationProgress.stage()) {
+            case "WAITING" -> "Waiting for another image to finish";
+            case "PREPARING" -> "Preparing the image";
+            case "UPLOADING" -> "Uploading the reference image";
+            case "QUEUED" -> imageGenerationProgress.message() == null ? "Waiting for the GPU" : imageGenerationProgress.message();
+            case "FINISHING", "SAVING" -> "Finishing the image";
+            default -> "Generating the image";
+        };
     }
 
     private static List<UUID> referenceAttachmentIds(Map<String, Object> context) {

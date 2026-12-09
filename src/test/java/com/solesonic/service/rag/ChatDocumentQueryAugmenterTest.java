@@ -1,5 +1,6 @@
 package com.solesonic.service.rag;
 
+import com.solesonic.model.rag.RetrievalMetadata;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -19,6 +20,7 @@ import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugment
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,19 +61,73 @@ class ChatDocumentQueryAugmenterTest {
     }
 
     /**
-     * Nothing retrieved: the question is kept as asked, and the model learns the documents exist and
-     * that no passage matched, instead of being left to deny having them.
+     * Nothing retrieved: the model learns the documents exist, that their text is not in this message
+     * and must not be guessed at, and only then reads the question, kept as asked. A note after the
+     * question was ignored in practice: the model answered "explain this guide" from the file name.
      */
     @Test
-    void withNothingRetrievedKeepsTheQuestionAndSaysNoPassageMatched() {
+    void withNothingRetrievedSaysTheTextIsMissingBeforeTheQuestion() {
         ChatDocumentQueryAugmenter augmenter = new ChatDocumentQueryAugmenter(List.of("warranty.pdf"));
 
         String augmented = augmenter.augment(QUERY, List.of()).text();
 
         assertThat(augmented)
-                .startsWith("Does it cover labor?")
+                .startsWith("(Note for the assistant:")
                 .contains("\"warranty.pdf\"")
-                .contains("No passage from them matched this message");
+                .contains("Their text is NOT included with this message")
+                .contains("Do not describe, summarize, quote or guess at what they contain")
+                .endsWith("Does it cover labor?\n");
+        assertThat(augmented.indexOf("Do not describe")).isLessThan(augmented.indexOf("Does it cover labor?"));
+    }
+
+    /**
+     * Documents small enough to include in full arrive as whole-document chunks: the model is told it
+     * has their full text, each file gets a header, and passages from other tiers are kept apart and
+     * marked as possibly unrelated.
+     */
+    @Test
+    void withWholeDocumentsPresentsTheirFullTextPerFile() {
+        ChatDocumentQueryAugmenter augmenter = new ChatDocumentQueryAugmenter(List.of("guide.md", "faq.md"));
+
+        // Out of order on purpose: the advisor's joiner re-sorts by score, which these chunks lack.
+        List<Document> documents = List.of(
+                wholeChunk("f0", 2, "faq.md", "FAQ answer."),
+                Document.builder().id("u1").text("A note from the user's library.").build(),
+                wholeChunk("g1", 1, "guide.md", "Guide part two."),
+                wholeChunk("g0", 0, "guide.md", "Guide part one."));
+
+        String augmented = augmenter.augment(new Query("Explain this guide"), documents).text();
+
+        assertThat(augmented)
+                .contains("full text of the documents attached to this conversation (\"guide.md\", \"faq.md\")")
+                .contains("--- Document: \"guide.md\" ---")
+                .contains("--- Document: \"faq.md\" ---")
+                .contains("Other context from the user's knowledge base")
+                .contains("A note from the user's library.")
+                .contains("Query: Explain this guide")
+                .doesNotContain("No passage");
+        assertThat(augmented.indexOf("--- Document: \"guide.md\" ---"))
+                .isLessThan(augmented.indexOf("Guide part one."));
+        assertThat(augmented.indexOf("Guide part one.")).isLessThan(augmented.indexOf("Guide part two."));
+        assertThat(augmented.indexOf("Guide part two.")).isLessThan(augmented.indexOf("--- Document: \"faq.md\" ---"));
+        assertThat(augmented).containsOnlyOnce("--- Document: \"guide.md\" ---");
+    }
+
+    @Test
+    void withOnlyWholeDocumentsHasNoOtherContextBlock() {
+        ChatDocumentQueryAugmenter augmenter = new ChatDocumentQueryAugmenter(List.of("guide.md"));
+
+        String augmented = augmenter.augment(QUERY, List.of(wholeChunk("g0", 0, "guide.md", "Guide text."))).text();
+
+        assertThat(augmented).contains("Guide text.").doesNotContain("Other context");
+    }
+
+    private static Document wholeChunk(String id, int position, String fileName, String text) {
+        return Document.builder()
+                .id(id)
+                .text(text)
+                .metadata(Map.of(RetrievalMetadata.FILE_NAME, fileName, RetrievalMetadata.WHOLE_DOCUMENT, position))
+                .build();
     }
 
     /**
@@ -85,7 +141,7 @@ class ChatDocumentQueryAugmenterTest {
 
         assertThat(augmented)
                 .contains("\"{query} notes.pdf\"")
-                .startsWith("what about {context}?");
+                .endsWith("what about {context}?\n");
     }
 
     /**

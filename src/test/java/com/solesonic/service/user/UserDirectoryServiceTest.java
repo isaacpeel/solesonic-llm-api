@@ -27,8 +27,11 @@ class UserDirectoryServiceTest {
     @Mock
     private UserProfileRepository userProfileRepository;
 
+    @Mock
+    private UserAvatarService userAvatarService;
+
     private UserDirectoryService service(boolean enabled, int maxResults) {
-        return new UserDirectoryService(userProfileRepository, new UserDirectorySettings(enabled, maxResults));
+        return new UserDirectoryService(userProfileRepository, new UserDirectorySettings(enabled, maxResults), userAvatarService);
     }
 
     @Test
@@ -42,7 +45,7 @@ class UserDirectoryServiceTest {
     @Test
     void entryHasNoEmailField() {
         assertThat(Arrays.stream(UserDirectoryEntry.class.getRecordComponents()).map(component -> component.getName()))
-                .containsExactly("userId", "username", "displayName");
+                .containsExactly("userId", "username", "displayName", "avatar");
     }
 
     @Test
@@ -93,5 +96,16 @@ class UserDirectoryServiceTest {
         when(userProfileRepository.searchActive(any(), any(), anyInt())).thenReturn(List.of(first, second));
 
         assertThat(service(true, 20).search(CALLER, "", 20)).containsExactly(first);
+    }
+
+    @Test
+    void enrichesEntriesWithAvatarsFromKeycloak() {
+        UUID daveId = UUID.randomUUID();
+        UserDirectoryEntry dave = new UserDirectoryEntry(daveId, "dave", "Dave");
+        when(userProfileRepository.searchActive("dav", CALLER, 20)).thenReturn(List.of(dave));
+        when(userAvatarService.pictures(any())).thenReturn(java.util.Map.of(daveId, "data:image/webp;base64,AAA="));
+
+        assertThat(service(true, 20).search(CALLER, "dav", 20))
+                .containsExactly(new UserDirectoryEntry(daveId, "dave", "Dave", "data:image/webp;base64,AAA="));
     }
 }

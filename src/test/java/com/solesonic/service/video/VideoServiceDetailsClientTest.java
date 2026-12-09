@@ -78,6 +78,28 @@ class VideoServiceDetailsClientTest {
     }
 
     @Test
+    void readsTheLiveProgressAndItsMessageFromTheServiceDirectly() {
+        responseContentType.set("application/json");
+        responseBody.set("""
+                {"id": "%s", "status": "in_progress", "progress": 37,
+                 "progress_message": "Segment 2 of 3: Rendering, step 8 of 20"}""".formatted(SERVICE_ID).getBytes(StandardCharsets.UTF_8));
+
+        assertThat(videoServiceDetailsClient.progress(WRAPPED))
+                .contains(new VideoServiceDetailsClient.LiveProgress(37, "Segment 2 of 3: Rendering, step 8 of 20"));
+        assertThat(requestedPath.get()).isEqualTo("/v1/videos/" + SERVICE_ID);
+    }
+
+    @Test
+    void readsNoProgressWhenTheServiceFails() {
+        responseStatus.set(503);
+        responseContentType.set("application/json");
+        responseBody.set("{}".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(videoServiceDetailsClient.progress(WRAPPED)).isEmpty();
+        assertThat(videoServiceDetailsClient.progress("abc")).isEmpty();
+    }
+
+    @Test
     void fetchesTheThumbnailVariantFromTheServiceDirectly() throws IOException {
         Path target = tempDir.resolve("video.thumbnail");
 

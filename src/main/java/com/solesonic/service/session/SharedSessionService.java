@@ -30,6 +30,7 @@ import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatModelSelection;
 import com.solesonic.service.chat.ChatService;
 import com.solesonic.service.redis.TurnOutcome;
+import com.solesonic.service.user.UserAvatarService;
 import com.solesonic.service.user.UserProfileService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,6 +80,7 @@ public class SharedSessionService {
     private final SessionRunLock sessionRunLock;
     private final SharedSessionSettings sharedSessionSettings;
     private final ChatModelSelection chatModelSelection;
+    private final UserAvatarService userAvatarService;
     private final Clock clock;
 
     private static final java.time.Duration MODEL_READ_TIMEOUT = java.time.Duration.ofSeconds(2);
@@ -95,6 +97,7 @@ public class SharedSessionService {
                                 SessionRunLock sessionRunLock,
                                 SharedSessionSettings sharedSessionSettings,
                                 ChatModelSelection chatModelSelection,
+                                UserAvatarService userAvatarService,
                                 Clock clock) {
         this.chatModelSelection = chatModelSelection;
         this.sharedSessionRepository = sharedSessionRepository;
@@ -108,6 +111,7 @@ public class SharedSessionService {
         this.redisStreamService = redisStreamService;
         this.sessionRunLock = sessionRunLock;
         this.sharedSessionSettings = sharedSessionSettings;
+        this.userAvatarService = userAvatarService;
         this.clock = clock;
     }
 
@@ -215,6 +219,11 @@ public class SharedSessionService {
                 .map(SessionParticipant::getUserId)
                 .toList());
 
+        Map<UUID, String> avatars = userAvatarService.pictures(participantsBySession.values().stream()
+                .flatMap(List::stream)
+                .map(SessionParticipant::getUserId)
+                .toList());
+
         Map<UUID, String> names = chatRepository.findAllById(sharedSessions.map(SharedSession::getChatId).toList())
                 .stream()
                 .filter(chat -> chat.getName() != null)
@@ -224,7 +233,7 @@ public class SharedSessionService {
         Map<UUID, String> models = models(sharedSessions.getContent());
 
         return sharedSessions.map(sharedSession -> summary(sharedSession,
-                participantsBySession.getOrDefault(sharedSession.getId(), List.of()), usernames,
+                participantsBySession.getOrDefault(sharedSession.getId(), List.of()), usernames, avatars,
                 names.get(sharedSession.getChatId()),
                 modelOf(models, sharedSession),
                 pendingInvitees.getOrDefault(sharedSession.getId(), List.of()),
@@ -533,13 +542,14 @@ public class SharedSessionService {
     SharedSessionSummary summary(SharedSession sharedSession, List<SessionParticipant> participants, UUID viewerUserId, boolean runActive,
                                  Map<UUID, String> models) {
         Map<UUID, String> usernames = userProfileService.usernames(participants.stream().map(SessionParticipant::getUserId).toList());
+        Map<UUID, String> avatars = userAvatarService.pictures(participants.stream().map(SessionParticipant::getUserId).toList());
 
         String name = chatRepository.findById(sharedSession.getChatId()).map(Chat::getName).orElse(null);
 
         List<SharedSessionSummary.PendingInvitee> pendingInvitees = pendingInvitees(List.of(sharedSession))
                 .getOrDefault(sharedSession.getId(), List.of());
 
-        return summary(sharedSession, participants, usernames, name, modelOf(models, sharedSession), pendingInvitees, viewerUserId, runActive);
+        return summary(sharedSession, participants, usernames, avatars, name, modelOf(models, sharedSession), pendingInvitees, viewerUserId, runActive);
     }
 
     /**
@@ -670,6 +680,7 @@ public class SharedSessionService {
     private static SharedSessionSummary summary(SharedSession sharedSession,
                                                 List<SessionParticipant> participants,
                                                 Map<UUID, String> usernames,
+                                                Map<UUID, String> avatars,
                                                 String name,
                                                 String model,
                                                 List<SharedSessionSummary.PendingInvitee> pendingInvitees,
@@ -680,7 +691,8 @@ public class SharedSessionService {
                         participant.getSeat(),
                         participant.getName(),
                         usernames.get(participant.getUserId()),
-                        participant.hasLeft()))
+                        participant.hasLeft(),
+                        avatars.get(participant.getUserId())))
                 .toList();
 
         SessionTurn turn = sharedSession.getTurnState();

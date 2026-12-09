@@ -34,10 +34,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.solesonic.config.openai.RagTaskOpenAiConfig.RAG_TASK_CHAT_MODEL;
@@ -93,6 +96,17 @@ public class VectorStoreService {
     @Value("${solesonic.llm.retrieval.chat-floor-top-k:0}")
     private int chatFloorTopK;
 
+    /**
+     * When a conversation's own documents total at most this many characters, every chunk of them is
+     * given to the model in reading order instead of being searched by similarity. Zero is off.
+     * <p>
+     * Similarity search only finds a passage that resembles the question, and "explain this guide"
+     * resembles nothing in the guide. 60,000 characters is roughly 15,000 tokens, well inside the
+     * context of every chat model the suite routes to.
+     */
+    @Value("${solesonic.llm.retrieval.chat-whole-document.max-chars:60000}")
+    private long chatWholeDocumentMaxChars;
+
     public VectorStoreService(VectorStore vectorStore,
                               VectorStoreRepository vectorStoreRepository,
                               UserPreferencesService userPreferencesService,
@@ -146,7 +160,8 @@ public class VectorStoreService {
 
         LlmDocumentReranker documentReranker = new LlmDocumentReranker(taskClientBuilder(llmApiKey).build(), RERANK_TOP_N);
 
-        return advisor(llmApiKey, tiers(userId, chatId, userPreferences, hasChatDocuments ? chatFloorTopK : 0),
+        return advisor(llmApiKey, tiers(userId, chatId, userPreferences, hasChatDocuments ? chatFloorTopK : 0,
+                        hasChatDocuments),
                 historyAwareQueryCompressor, chatDocumentNames);
     }
 
@@ -176,7 +191,8 @@ public class VectorStoreService {
 
         List<ScopedDocumentRetriever.ScopedTier> tiers = List.of(
                 new ScopedDocumentRetriever.ScopedTier(chatTier.principal(), chatTier.filterExpression(),
-                        chatTier.similarityThreshold(), hasChatDocuments ? chatFloorTopK : 0),
+                        chatTier.similarityThreshold(), hasChatDocuments ? chatFloorTopK : 0,
+                        hasChatDocuments ? wholeTier(chatTier.principal()) : null),
                 tier(DocumentPrincipal.global(), defaultGlobalSimilarityThreshold));
 
         return advisor(llmApiKey, tiers, historyAwareQueryCompressor, chatDocumentNames);
@@ -262,7 +278,8 @@ public class VectorStoreService {
     private List<ScopedDocumentRetriever.ScopedTier> tiers(UUID userId,
                                                            UUID chatId,
                                                            UserPreferences userPreferences,
-                                                           int chatFloor) {
+                                                           int chatFloor,
+                                                           boolean hasChatDocuments) {
         List<ScopedDocumentRetriever.ScopedTier> tiers = new ArrayList<>(3);
 
         if (chatId != null) {
@@ -272,7 +289,8 @@ public class VectorStoreService {
             ScopedDocumentRetriever.ScopedTier chatTier = tier(DocumentPrincipal.chat(chatId), chatSimilarityThreshold);
 
             tiers.add(new ScopedDocumentRetriever.ScopedTier(chatTier.principal(), chatTier.filterExpression(),
-                    chatTier.similarityThreshold(), chatFloor));
+                    chatTier.similarityThreshold(), chatFloor,
+                    hasChatDocuments ? wholeTier(chatTier.principal()) : null));
         }
 
         Double userSimilarityThreshold = Optional.ofNullable(userPreferences.getUserSimilarityThreshold())
@@ -286,6 +304,61 @@ public class VectorStoreService {
         tiers.add(tier(DocumentPrincipal.global(), globalSimilarityThreshold));
 
         return tiers;
+    }
+
+    /**
+     * Loads every chunk {@code principal} can retrieve, in reading order, when they total at most
+     * {@link #chatWholeDocumentMaxChars} characters; otherwise, or on any failure, nothing, which
+     * sends the tier back to similarity search. Lazy, so it runs on the advisor's thread at retrieval
+     * time like the search it replaces, and the size is checked before any content is loaded.
+     * <p>
+     * Each chunk is a copy marked {@link RetrievalMetadata#WHOLE_DOCUMENT} with its reading-order
+     * position, so the augmenter presents it as part of a whole document, in order, rather than as a
+     * matched passage.
+     */
+    private Supplier<List<Document>> wholeTier(DocumentPrincipal principal) {
+        return () -> {
+            if (chatWholeDocumentMaxChars <= 0) {
+                return List.of();
+            }
+
+            try {
+                long totalChars = vectorStoreRepository.totalContentLength(principal.key());
+
+                if (totalChars == 0 || totalChars > chatWholeDocumentMaxChars) {
+                    log.debug("Documents of {} total {} characters; searching them instead of including them in full",
+                            principal.key(), totalChars);
+
+                    return List.of();
+                }
+
+                List<VectorDocument> chunks = vectorStoreRepository.findAllByEntitlementInReadingOrder(principal.key());
+                List<Document> wholeDocuments = new ArrayList<>(chunks.size());
+
+                for (int position = 0; position < chunks.size(); position++) {
+                    wholeDocuments.add(wholeDocumentChunk(chunks.get(position), position));
+                }
+
+                return wholeDocuments;
+            } catch (RuntimeException runtimeException) {
+                log.warn("Could not load the documents of {} in full; searching them instead: {}",
+                        principal.key(), runtimeException.getMessage());
+
+                return List.of();
+            }
+        };
+    }
+
+    private static Document wholeDocumentChunk(VectorDocument vectorDocument, int position) {
+        Map<String, Object> metadata = new HashMap<>(
+                vectorDocument.getMetadata() == null ? Map.of() : vectorDocument.getMetadata());
+        metadata.put(RetrievalMetadata.WHOLE_DOCUMENT, position);
+
+        return Document.builder()
+                .id(vectorDocument.getId().toString())
+                .text(Objects.requireNonNullElse(vectorDocument.getContent(), ""))
+                .metadata(metadata)
+                .build();
     }
 
     /**

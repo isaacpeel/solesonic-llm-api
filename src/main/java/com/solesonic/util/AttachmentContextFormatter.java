@@ -48,9 +48,10 @@ public final class AttachmentContextFormatter {
      */
     private static final String DOCUMENT_HEADER =
             "The user attached %d document(s) to the message that follows: %s. "
-            + "Their contents have been indexed and the passages relevant to the question appear "
-            + "in your retrieved context; you are not being shown the documents in full. Answer "
-            + "from the retrieved passages, and say so plainly if they do not cover what was asked.";
+            + "Their text appears in the context of that message: in full when the documents are "
+            + "short, otherwise only the passages that match the question. Answer from that text. "
+            + "If it is missing or does not cover what was asked, say so plainly and do not guess "
+            + "at what the documents contain.";
 
     /**
      * Renders the attached-documents block, or {@code null} when the message carried no document

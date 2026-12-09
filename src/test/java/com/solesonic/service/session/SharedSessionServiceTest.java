@@ -25,6 +25,7 @@ import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatService;
 import com.solesonic.service.redis.TurnOutcome;
+import com.solesonic.service.user.UserAvatarService;
 import com.solesonic.service.user.UserProfileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -102,6 +103,9 @@ class SharedSessionServiceTest {
     @Mock
     private com.solesonic.service.chat.ChatModelSelection chatModelSelection;
 
+    @Mock
+    private UserAvatarService userAvatarService;
+
     private SharedSessionService sharedSessionService;
     private SharedSession sharedSession;
     private List<SessionParticipant> participants;
@@ -110,7 +114,7 @@ class SharedSessionServiceTest {
     void setUp() {
         sharedSessionService = new SharedSessionService(sharedSessionRepository, sessionParticipantRepository, sessionInviteRepository,
                 chatRepository, chatService, chatMessageService, userProfileService, a2aStickyAgentService, redisStreamService,
-                sessionRunLock, CONVERSATION_SETTINGS, chatModelSelection, Clock.fixed(NOW.toInstant(), NOW.getZone()));
+                sessionRunLock, CONVERSATION_SETTINGS, chatModelSelection, userAvatarService, Clock.fixed(NOW.toInstant(), NOW.getZone()));
 
         sharedSession = session(SessionStatus.ACTIVE);
         participants = participants();

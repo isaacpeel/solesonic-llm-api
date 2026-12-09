@@ -67,6 +67,17 @@ public final class RetrievalMetadata {
      */
     public static final String FILE_NAME = "fileName";
 
+    /**
+     * Set on a retrieved chunk that is part of a document handed to the model in full rather than
+     * matched by similarity, so the augmenter can present it as the document's text. The value is the
+     * chunk's position in reading order (0, 1, 2, ...): Spring AI's {@code ConcatenationDocumentJoiner}
+     * collects documents into a hash map and sorts them by score, and these chunks have no score, so
+     * the order they were loaded in does not survive to the augmenter, which restores it from this.
+     * <p>
+     * <strong>Never stored.</strong> It is added to the in-memory copy at retrieval time only.
+     */
+    public static final String WHOLE_DOCUMENT = "wholeDocument";
+
     private RetrievalMetadata() {
     }
 }

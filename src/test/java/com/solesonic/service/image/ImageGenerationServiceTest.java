@@ -5,6 +5,7 @@ import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.image.GeneratedImageBytes;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.image.ImageGenerationProgress;
 import com.solesonic.model.image.ImageGenerationFailure;
 import com.solesonic.model.image.ImageGenerationMetadata;
 import com.solesonic.model.llm.LlmApiKey;
@@ -69,6 +70,9 @@ class ImageGenerationServiceTest {
 
     @Mock
     private UserProfileService userProfileService;
+
+    @Mock
+    private ImageProgressClient imageProgressClient;
 
     private ImageGenerationService imageGenerationService;
     private UUID userId;
@@ -248,7 +252,7 @@ class ImageGenerationServiceTest {
         ChatAttachment usable = attachment();
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of(usable));
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), userId, chatId);
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), userId, chatId, null);
 
         verify(liteLlmImageClient).edit("p", List.of(usable), LLM_API_KEY, userId.toString());
         verify(generatedImageService).store(eq(userId), eq(chatId), eq("p"), any(), any(), any(), eq(List.of(usable.getId())));
@@ -258,7 +262,7 @@ class ImageGenerationServiceTest {
     void generateInChat_withNoUsableReferenceGeneratesFromThePromptAlone() {
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of());
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), userId, UUID.randomUUID());
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), userId, UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).generate("p", LLM_API_KEY, userId.toString());
     }
@@ -269,7 +273,7 @@ class ImageGenerationServiceTest {
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(seventeen);
 
         imageGenerationService.generateInChat("p", seventeen.stream().map(ChatAttachment::getId).toList(), userId,
-                UUID.randomUUID());
+                UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).edit("p", seventeen.subList(0, MAX_REFERENCE_IMAGES), LLM_API_KEY, userId.toString());
     }
@@ -288,13 +292,65 @@ class ImageGenerationServiceTest {
     }
 
     @Test
-    void stream_emitsOnlyTheTerminalFrame() {
+    void stream_withoutImageProgressEmitsTheSavingFrameThenTheImage() {
         GeneratedImageSummary generatedImageSummary = summary();
         when(generatedImageService.store(any(), any(), any(), any(), any(), any(), any())).thenReturn(generatedImageSummary);
 
         StepVerifier.create(imageGenerationService.stream("a lighthouse", List.of(), userId))
+                .expectNext(new ImageGenerationProgress(ImageGenerationProgress.SAVING, 99, "Saving the image"))
                 .expectNext(generatedImageSummary)
                 .verifyComplete();
+    }
+
+    @Test
+    void stream_relaysTheImageServicesProgressWhileTheCallRuns() throws Exception {
+        CountDownLatch progressRead = new CountDownLatch(2);
+        ImageGenerationProgress generating = new ImageGenerationProgress("GENERATING", 40, "Generating, step 8 of 20");
+
+        when(imageProgressClient.isEnabled()).thenReturn(true);
+        when(imageProgressClient.read(userId.toString(), "a lighthouse")).thenAnswer(_ -> {
+            progressRead.countDown();
+            return Optional.of(generating);
+        });
+        when(liteLlmImageClient.generate(anyString(), any(), any())).thenAnswer(_ -> {
+            assertThat(progressRead.await(5, TimeUnit.SECONDS)).isTrue();
+            return bytes("m");
+        });
+
+        StepVerifier.create(imageGenerationService.stream("a lighthouse", List.of(), userId))
+                .expectNext(generating)
+                .expectNext(new ImageGenerationProgress(ImageGenerationProgress.SAVING, 99, "Saving the image"))
+                .assertNext(event -> assertThat(event).isInstanceOf(GeneratedImageSummary.class))
+                .verifyComplete();
+    }
+
+    @Test
+    void generateInChat_reportsProgressToTheCaller() throws Exception {
+        CountDownLatch progressRead = new CountDownLatch(2);
+        List<ImageGenerationProgress> reported = new java.util.concurrent.CopyOnWriteArrayList<>();
+        ImageGenerationProgress queued = new ImageGenerationProgress("QUEUED", 10, "Waiting for the GPU (1 job ahead)");
+
+        when(imageProgressClient.isEnabled()).thenReturn(true);
+        when(imageProgressClient.read(any(), any())).thenAnswer(_ -> {
+            progressRead.countDown();
+            return Optional.of(queued);
+        });
+        when(liteLlmImageClient.generate(anyString(), any(), any())).thenAnswer(_ -> {
+            assertThat(progressRead.await(5, TimeUnit.SECONDS)).isTrue();
+            return bytes("m");
+        });
+
+        imageGenerationService.generateInChat("p", List.of(), userId, UUID.randomUUID(), reported::add);
+
+        assertThat(reported).first().isEqualTo(queued);
+        assertThat(reported).last().extracting(ImageGenerationProgress::stage).isEqualTo(ImageGenerationProgress.SAVING);
+    }
+
+    @Test
+    void generate_reportsNoProgressWhenNobodyListens() {
+        imageGenerationService.generate("p", List.of(), userId);
+
+        verifyNoInteractions(imageProgressClient);
     }
 
     @Test
@@ -337,7 +393,7 @@ class ImageGenerationServiceTest {
     private ImageGenerationService service(int maxConcurrent, Duration admissionTimeout, Duration readTimeout) {
         return new ImageGenerationService(liteLlmImageClient, generatedImageService,
                 new ReferenceImageResolver(chatAttachmentService), userLlmKeyService, userProfileService,
-                maxConcurrent, admissionTimeout, readTimeout, MAX_REFERENCE_IMAGES);
+                maxConcurrent, admissionTimeout, readTimeout, MAX_REFERENCE_IMAGES, imageProgressClient, Duration.ofMillis(5));
     }
 
     private ChatAttachment attachment() {

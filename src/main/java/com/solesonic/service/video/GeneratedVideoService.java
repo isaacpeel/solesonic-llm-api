@@ -46,17 +46,20 @@ public class GeneratedVideoService {
     private final GeneratedVideoRepository generatedVideoRepository;
     private final UserRequestContext userRequestContext;
     private final UserProfileService userProfileService;
+    private final VideoServiceDetailsClient videoServiceDetailsClient;
     private final Path storageDirectory;
     private final String contextPath;
 
     public GeneratedVideoService(GeneratedVideoRepository generatedVideoRepository,
                                  UserRequestContext userRequestContext,
                                  UserProfileService userProfileService,
+                                 VideoServiceDetailsClient videoServiceDetailsClient,
                                  @Value("${solesonic.llm.video.storage-directory}") Path storageDirectory,
                                  @Value("${server.servlet.context-path}") String contextPath) {
         this.generatedVideoRepository = generatedVideoRepository;
         this.userRequestContext = userRequestContext;
         this.userProfileService = userProfileService;
+        this.videoServiceDetailsClient = videoServiceDetailsClient;
         this.storageDirectory = storageDirectory.toAbsolutePath().normalize();
         this.contextPath = contextPath;
     }
@@ -151,9 +154,27 @@ public class GeneratedVideoService {
                 .orElseThrow(() -> notFound(videoId));
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * The status the client polls. A pending video carries the video service's live reading, which is
+     * finer than the poller's stored one. Deliberately not transactional: no pooled connection is held
+     * while the video service answers.
+     */
     public GeneratedVideoSummary metadata(UUID videoId) {
-        return summary(get(videoId));
+        GeneratedVideo generatedVideo = get(videoId);
+        GeneratedVideoSummary generatedVideoSummary = summary(generatedVideo);
+
+        if (!isPending(generatedVideo) || generatedVideo.getProviderVideoId() == null) {
+            return generatedVideoSummary;
+        }
+
+        return videoServiceDetailsClient.progress(generatedVideo.getProviderVideoId())
+                .map(liveProgress -> generatedVideoSummary.withLiveProgress(
+                        Math.max(generatedVideoSummary.progress(), Math.min(99, liveProgress.progress())), liveProgress.message()))
+                .orElse(generatedVideoSummary);
+    }
+
+    private static boolean isPending(GeneratedVideo generatedVideo) {
+        return generatedVideo.getStatus() == VideoStatus.QUEUED || generatedVideo.getStatus() == VideoStatus.IN_PROGRESS;
     }
 
     /**
@@ -371,7 +392,8 @@ public class GeneratedVideoService {
                 generatedVideo.getStatus() == VideoStatus.COMPLETED
                         ? contextPath + VIDEOS_PATH + generatedVideo.getId() + THUMBNAIL_SUFFIX
                         : null,
-                generatedVideo.getThumbnailContentType());
+                generatedVideo.getThumbnailContentType(),
+                null);
     }
 
     private void deleteAll(List<GeneratedVideo> generatedVideos, String owner) {

@@ -52,6 +52,31 @@ public class VideoServiceDetailsClient {
         this.restClient = restClientBuilder.clone().baseUrl(serviceUri).requestFactory(requestFactory).build();
     }
 
+    /**
+     * The render's live progress, read from the service directly because LiteLLM's video object drops
+     * {@code progress_message}. Polled often, so a failure is logged at debug.
+     */
+    public Optional<LiveProgress> progress(String providerVideoId) {
+        Optional<String> serviceId = serviceId(providerVideoId);
+
+        if (serviceId.isEmpty()) {
+            return Optional.empty();
+        }
+
+        try {
+            ServiceVideo serviceVideo = restClient.get().uri("/v1/videos/{id}", serviceId.get()).retrieve().body(ServiceVideo.class);
+
+            if (serviceVideo == null || serviceVideo.progress() == null) {
+                return Optional.empty();
+            }
+
+            return Optional.of(new LiveProgress(serviceVideo.progress(), serviceVideo.progressMessage()));
+        } catch (RestClientException restClientException) {
+            log.debug("Could not read the progress of {}: {}", serviceId.get(), restClientException.getMessage());
+            return Optional.empty();
+        }
+    }
+
     public Optional<String> revisedPrompt(String providerVideoId) {
         Optional<String> serviceId = serviceId(providerVideoId);
 
@@ -132,6 +157,15 @@ public class VideoServiceDetailsClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ServiceVideo(@JsonProperty("revised_prompt") String revisedPrompt) {
+    record ServiceVideo(@JsonProperty("revised_prompt") String revisedPrompt,
+                        Integer progress,
+                        @JsonProperty("progress_message") String progressMessage) {
+    }
+
+    /**
+     * @param progress 0 to 100
+     * @param message  what the render is doing now; null when the service does not say
+     */
+    public record LiveProgress(int progress, String message) {
     }
 }

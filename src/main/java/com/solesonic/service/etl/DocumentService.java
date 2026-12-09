@@ -16,10 +16,7 @@ import com.solesonic.service.rag.VectorStoreService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.reader.ExtractedTextFormatter;
 import org.springframework.ai.reader.TextReader;
-import org.springframework.ai.reader.pdf.PagePdfDocumentReader;
-import org.springframework.ai.reader.pdf.config.PdfDocumentReaderConfig;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
@@ -335,13 +332,15 @@ public class DocumentService {
      * Tika is the default rather than the plain text reader: it is what handles the binary office
      * formats, and running {@code TextReader} over one of those yields mojibake rather than a
      * failure — text that embeds cleanly and retrieves as nonsense.
+     * <p>
+     * PDFs go to Tika too. Spring AI's {@code PagePdfDocumentReader} laid each page out on a character
+     * grid, so about 60% of what it produced was runs of spaces, embedded and sent to the model as
+     * if it were text; and it rejected any PDF whose font reports a zero glyph height ("Unreasonable
+     * number of lines"), failing the whole document. Its one advantage, page-number metadata, was
+     * never read.
      */
     public List<Document> read(Resource resource, String contentType) {
-        return switch (contentType) {
-            case APPLICATION_PDF_VALUE -> fromPdf(resource);
-            case TEXT_PLAIN_VALUE -> fromPlain(resource);
-            default -> fromTika(resource);
-        };
+        return TEXT_PLAIN_VALUE.equals(contentType) ? fromPlain(resource) : fromTika(resource);
     }
 
     public List<Document> fromTika(Resource resource) {
@@ -354,19 +353,5 @@ public class DocumentService {
         TextReader textReader = new TextReader(textResource);
 
         return textReader.read();
-    }
-
-    public List<Document> fromPdf(Resource pdfResource) {
-        ExtractedTextFormatter extractedTextFormatter = ExtractedTextFormatter.builder()
-                .build();
-
-        var config = PdfDocumentReaderConfig.builder()
-                .withPageExtractedTextFormatter(extractedTextFormatter)
-                .withPagesPerDocument(5)
-                .build();
-
-        var pdfReader = new PagePdfDocumentReader(pdfResource, config);
-
-        return pdfReader.get();
     }
 }

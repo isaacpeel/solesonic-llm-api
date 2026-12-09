@@ -35,6 +35,42 @@ public interface VectorStoreRepository extends JpaRepository<VectorDocument, UUI
     boolean existsChunkForDocument(@Param("ingestedDocumentId") String ingestedDocumentId);
 
     /**
+     * The total text length of every chunk retrievable by one principal, so the caller can decide
+     * whether that principal's documents are small enough to give the model in full before loading
+     * any of them.
+     * <p>
+     * Containment on {@code entitlements} for the same reason as {@link #existsChunkForDocument}: it
+     * is what {@code vector_store_metadata_path_idx} can serve.
+     *
+     * @param entitlement a principal key, e.g. {@code chat:<uuid>}
+     */
+    @Query(value = """
+        SELECT COALESCE(SUM(length(v.content)), 0)
+          FROM public.vector_store v
+         WHERE v.metadata::jsonb @> jsonb_build_object('entitlements', jsonb_build_array(CAST(:entitlement AS text)))
+        """
+        , nativeQuery = true)
+    long totalContentLength(@Param("entitlement") String entitlement);
+
+    /**
+     * Every chunk retrievable by one principal in reading order: document by document, and within a
+     * document by {@code chunk_index}. A chunk without a numeric index sorts last in its document.
+     *
+     * @param entitlement a principal key, e.g. {@code chat:<uuid>}
+     */
+    @Query(value = """
+        SELECT *
+          FROM public.vector_store v
+         WHERE v.metadata::jsonb @> jsonb_build_object('entitlements', jsonb_build_array(CAST(:entitlement AS text)))
+         ORDER BY v.metadata->>'INGESTED_DOCUMENT_ID',
+                  CASE WHEN jsonb_typeof(v.metadata::jsonb -> 'chunk_index') = 'number'
+                       THEN (v.metadata->>'chunk_index')::int END NULLS LAST,
+                  v.id
+        """
+        , nativeQuery = true)
+    List<VectorDocument> findAllByEntitlementInReadingOrder(@Param("entitlement") String entitlement);
+
+    /**
      * Discards every chunk belonging to one conversation. There is no foreign key from the vector
      * store to {@code chat}, so a deleted conversation would otherwise keep answering questions
      * from the documents that were attached to it.
