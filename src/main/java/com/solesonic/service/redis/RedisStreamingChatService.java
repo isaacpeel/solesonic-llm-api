@@ -492,10 +492,14 @@ public class RedisStreamingChatService {
                         generatedVideoService.forChatSince(chatId, turn.started()),
                         chatMessageService.responseMetadata(chatId, turn.started()),
                         chatMessageService.responseMetadataCalls(chatId, turn.started()),
-                        saveToolCalls(turn)))
+                        saveToolCalls(turn),
+                        chatMessageService.assistantMessageId(chatId, turn.started())))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(completedTurn -> {
                     ChatMessage responseMessage = new ChatMessage();
+                    //The persisted row's id, so the client can address this message (Animate on its
+                    //images) without a reload. Null when no assistant row was written.
+                    responseMessage.setId(completedTurn.messageId());
                     responseMessage.setChatId(chatId);
                     responseMessage.setMessageType(ASSISTANT);
                     responseMessage.setMessage(content);
@@ -555,7 +559,8 @@ public class RedisStreamingChatService {
                                  List<GeneratedVideoSummary> generatedVideos,
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,
-                                 @Nullable List<ToolCallSummary> toolCalls) {
+                                 @Nullable List<ToolCallSummary> toolCalls,
+                                 @Nullable UUID messageId) {
     }
 
     /**

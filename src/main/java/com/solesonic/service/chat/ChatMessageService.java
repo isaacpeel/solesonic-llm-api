@@ -242,6 +242,19 @@ public class ChatMessageService {
     }
 
     /**
+     * The id of the turn's persisted assistant message, by the same lookup as {@link #responseMetadata}.
+     * The {@code RUN_FINISHED} frame carries it so a client can act on the message (e.g. animate one of
+     * its images) without reloading the chat. Null when the turn persisted no assistant message.
+     */
+    @Transactional(readOnly = true)
+    public UUID assistantMessageId(UUID chatId, ZonedDateTime since) {
+        return chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(chatId, MessageType.ASSISTANT, since)
+                .map(ChatMessage::getId)
+                .orElse(null);
+    }
+
+    /**
      * A shared session's whole transcript, as every participant reads it. The caller has already
      * checked the reader takes part; shared chats are bounded by their session, so this is not paged.
      */

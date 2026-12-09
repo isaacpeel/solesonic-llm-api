@@ -390,6 +390,22 @@ class RedisStreamingChatServiceTest {
         assertThat(finishedMessage().getResponseMetadataCalls()).isEqualTo(calls);
     }
 
+    /**
+     * The finished message carries the persisted assistant row's id, so the client can address the
+     * message (Animate on its images) without reloading the chat.
+     */
+    @Test
+    void finishedMessageCarriesThePersistedAssistantMessageId() {
+        UUID assistantMessageId = UUID.randomUUID();
+        when(chatMessageService.assistantMessageId(eq(CHAT_ID), any())).thenReturn(assistantMessageId);
+
+        modelStreams("Hello");
+
+        runTurn();
+
+        assertThat(finishedMessage().getId()).isEqualTo(assistantMessageId);
+    }
+
     @Test
     void completedTurnSavesItsToolLogAndCarriesItOnTheFinishedFrame() {
         List<ToolCallSummary> toolCalls = List.of(new ToolCallSummary("t1", "web_search", "{\"query\":\"denver\"}", "ok", 1500L));

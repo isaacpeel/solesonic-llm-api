@@ -546,6 +546,33 @@ class ChatMessageServiceTest {
         assertThat(chatMessageService.responseMetadataCalls(chatId, turnStarted)).isNull();
     }
 
+    @Test
+    void assistantMessageIdIsTheTurnsPersistedAssistantRow() {
+        ZonedDateTime turnStarted = ZonedDateTime.now();
+        ChatMessage assistantMessage = new ChatMessage();
+        UUID assistantMessageId = UUID.randomUUID();
+        assistantMessage.setId(assistantMessageId);
+
+        when(chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
+                        chatId, MessageType.ASSISTANT, turnStarted))
+                .thenReturn(Optional.of(assistantMessage));
+
+        assertThat(chatMessageService.assistantMessageId(chatId, turnStarted)).isEqualTo(assistantMessageId);
+    }
+
+    @Test
+    void assistantMessageIdIsNullWhenNoAssistantRowMatches() {
+        ZonedDateTime turnStarted = ZonedDateTime.now();
+
+        when(chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
+                        chatId, MessageType.ASSISTANT, turnStarted))
+                .thenReturn(Optional.empty());
+
+        assertThat(chatMessageService.assistantMessageId(chatId, turnStarted)).isNull();
+    }
+
     /**
      * The cascade a deleted message takes with it: its own attachments and the images generated on
      * its turn, mirroring {@link ChatService#delete(UUID)}'s whole-chat cascade at message scope.
