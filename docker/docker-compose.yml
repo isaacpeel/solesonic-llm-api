@@ -18,6 +18,8 @@ services:
       - /var/log/solesonic-llm-api:/var/log/solesonic-llm-api
       # finished video clips (solesonic.llm.video.storage-directory); a named volume, so no host directory to create
       - solesonic-llm-api-videos:/var/lib/solesonic-llm-api/videos
+      # last flags fetched from Unleash (solesonic.flags.unleash.backup-file), so a restart while it is down keeps them
+      - solesonic-llm-api-flags:/var/lib/solesonic-llm-api/flags
     depends_on:
       solesonic-llm-api-redis:
         condition: service_healthy
@@ -97,6 +99,8 @@ networks:
 volumes:
   solesonic-llm-api-videos:
     name: solesonic-llm-api-videos
+  solesonic-llm-api-flags:
+    name: solesonic-llm-api-flags
   postgres_data:
     name: docker_postgres_data
     external: true

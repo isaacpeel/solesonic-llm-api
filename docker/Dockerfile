@@ -10,5 +10,6 @@ COPY target/*.jar app.jar
 
 EXPOSE 8080
 
-# Run without SSL profile - TLS is terminated at nginx
-ENTRYPOINT ["java", "-Djava.net.preferIPv4Stack=true", "-jar", "/app/app.jar"]
+# Run without SSL profile - TLS is terminated at nginx.
+# --enable-native-access: the Unleash SDK evaluates flags in a native engine (yggdrasil) through the FFM API.
+ENTRYPOINT ["java", "-Djava.net.preferIPv4Stack=true", "--enable-native-access=ALL-UNNAMED", "-jar", "/app/app.jar"]

@@ -34,6 +34,7 @@
         <spring-ai.version>2.1.0</spring-ai.version>
         <a2a-java-sdk.version>1.4.0.Final</a2a-java-sdk.version>
         <ag-ui.version>0.1.1</ag-ui.version>
+        <unleash-client.version>12.3.3</unleash-client.version>
         <jackson-bom.version>3.2.4</jackson-bom.version>
         <logback.version>1.6.5</logback.version>
     </properties>
@@ -298,6 +299,13 @@
             <groupId>com.ag-ui.community</groupId>
             <artifactId>java-core</artifactId>
             <version>${ag-ui.version}</version>
+        </dependency>
+
+        <!-- Feature flags (solesonic-unleash); wrapped by com.solesonic.service.flags.FeatureFlags -->
+        <dependency>
+            <groupId>io.getunleash</groupId>
+            <artifactId>unleash-client-java</artifactId>
+            <version>${unleash-client.version}</version>
         </dependency>
     </dependencies>
 

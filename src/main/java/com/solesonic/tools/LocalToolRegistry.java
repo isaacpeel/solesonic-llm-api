@@ -23,6 +23,12 @@ import java.util.Map;
 public class LocalToolRegistry {
     private static final Logger log = LoggerFactory.getLogger(LocalToolRegistry.class);
 
+    /**
+     * Tools only the model calls, never offered as slash commands: {@code ask_experts} has {@code /experts}, the
+     * orchestrator's own agent command, for the user.
+     */
+    static final java.util.Set<String> MODEL_ONLY_TOOLS = java.util.Set.of(ExpertsTool.ASK_EXPERTS);
+
     private final Map<String, ToolCallback> toolCallbacksByName = new LinkedHashMap<>();
 
     public LocalToolRegistry(List<LocalTool> localTools,
@@ -50,10 +56,14 @@ public class LocalToolRegistry {
         return toolCallbacksByName.containsKey(toolName);
     }
 
+    /**
+     * Every local tool as a slash command, except the ones only the model calls ({@link #MODEL_ONLY_TOOLS}).
+     */
     public List<SlashCommand> asSlashCommands() {
         return toolCallbacksByName.values()
                 .stream()
                 .map(ToolCallback::getToolDefinition)
+                .filter(toolDefinition -> !MODEL_ONLY_TOOLS.contains(toolDefinition.name()))
                 .<SlashCommand>map(toolDefinition -> new LocalToolSlashCommand(
                         toolDefinition.name(),
                         toolDefinition.name(),

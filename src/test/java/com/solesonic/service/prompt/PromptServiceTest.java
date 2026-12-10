@@ -1,6 +1,7 @@
 package com.solesonic.service.prompt;
 
 import com.solesonic.config.session.SharedSessionSettings;
+import com.solesonic.exception.ChatException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.chat.ChatRequest;
@@ -21,6 +22,8 @@ import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
+import com.solesonic.service.flags.FlaggedCommands;
+import com.solesonic.service.flags.OverrideFeatureFlags;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.ImageGenerationTool;
 import com.solesonic.tools.VideoGenerationTool;
@@ -88,6 +91,11 @@ class PromptServiceTest {
     private static final String SERVER_REPORTED_MODEL = "qwen3-8b-instruct-q6";
 
     private static final LlmApiKey LLM_API_KEY = new LlmApiKey("sk-user-0000000001");
+
+    /**
+     * Every feature flag off, which is what production sees until a flag is turned on.
+     */
+    private static final FlaggedCommands NO_FLAGS = new FlaggedCommands(new OverrideFeatureFlags(Map.of()));
 
     private static final SharedSessionSettings SHARED_SETTINGS = new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40,
             Duration.ofSeconds(600), Duration.ofDays(7),
@@ -172,6 +180,7 @@ class PromptServiceTest {
                 localToolRegistry,
                 chatDocumentHealer,
                 SHARED_SETTINGS,
+                NO_FLAGS,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -314,6 +323,59 @@ class PromptServiceTest {
                 .verifyComplete();
 
         verifyNoInteractions(userMemoryService);
+    }
+
+    // ---- feature flags
+
+    /**
+     * A chat pinned to an agent whose flag was turned off for this user is released, and the message takes the
+     * default route instead of reaching the agent.
+     */
+    @Test
+    void stream_pinnedToAnAgentWhoseFlagIsOff_releasesTheChatAndTakesTheDefaultRoute() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("experts")));
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivateTask(chatId)).thenReturn(Mono.empty());
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).deactivate(chatId);
+        verify(a2aStickyAgentService).deactivateTask(chatId);
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString());
+    }
+
+    /**
+     * An agent no flag gates stays pinned, flags or not.
+     */
+    @Test
+    void stream_pinnedToAnAgentNoFlagGates_staysPinned() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("agent reply")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService, never()).deactivate(any());
+    }
+
+    /**
+     * A command whose flag is off for this user is refused as unknown, and never routed.
+     */
+    @Test
+    void stream_withACommandWhoseFlagIsOff_isRefusedAsUnknown() {
+        AgentSlashCommand expertsCommand = new AgentSlashCommand("experts", "experts", "Ask the experts");
+        when(slashCommandService.commands(Set.of("experts"))).thenReturn(List.of(expertsCommand));
+
+        assertThatThrownBy(() -> promptService.stream(chatId, userId,
+                new ChatRequest("who won last night?", Set.of("experts"), Set.of(), null), authentication))
+                .isInstanceOf(ChatException.class);
+
+        verifyNoInteractions(slashCommandRouter);
+        verify(a2aStickyAgentService, never()).activate(any(), anyString());
     }
 
     // ---- shared conversation route
@@ -599,7 +661,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));

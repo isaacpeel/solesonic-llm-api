@@ -1,6 +1,9 @@
 package com.solesonic.service.prompt;
 
 import com.solesonic.config.session.SharedSessionSettings;
+import com.solesonic.exception.ChatException;
+import com.solesonic.service.flags.FeatureFlag;
+import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.address.Address;
 import com.solesonic.model.chat.ChatRequest;
@@ -68,6 +71,7 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlux;
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
+import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
 import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
@@ -101,7 +105,17 @@ public class PromptService {
     /**
      * Left out of a shared conversation's prompt, where only some commands run.
      */
-    private static final String SLASH_COMMAND_HINT = "If a request needs a capability you don't have in plain chat, tell the user they "
+    /**
+     * What the model does before saying it doesn't know: the system prompt's {@code unknownAnswerRule}.
+     */
+    private static final String SEARCH_RULE = "Before responding \"I don't know\" search the web.";
+    private static final String EXPERTS_RULE = """
+            **When you don't know:**
+            - For a single quick fact, use web search.
+            - For current events, live or recent sports, or a specialised or time-sensitive question you can't answer \
+            confidently, call ask_experts with a question that stands on its own.
+            - Never answer "I don't know" without trying one of these first.""";
+    private static final String SLASH_COMMAND_HINT ="If a request needs a capability you don't have in plain chat, tell the user they "
             + "can type \"/\" to browse available slash commands, tools, and agents.";
     private static final DateTimeFormatter CURRENT_DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy 'at' h:mm a (zzz)", Locale.US);
@@ -133,6 +147,7 @@ public class PromptService {
     private final LocalToolRegistry localToolRegistry;
     private final ChatDocumentHealer chatDocumentHealer;
     private final SharedSessionSettings sharedSessionSettings;
+    private final FlaggedCommands flaggedCommands;
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -164,6 +179,7 @@ public class PromptService {
             LocalToolRegistry localToolRegistry,
             ChatDocumentHealer chatDocumentHealer,
             SharedSessionSettings sharedSessionSettings,
+            FlaggedCommands flaggedCommands,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -183,6 +199,7 @@ public class PromptService {
         this.localToolRegistry = localToolRegistry;
         this.chatDocumentHealer = chatDocumentHealer;
         this.sharedSessionSettings = sharedSessionSettings;
+        this.flaggedCommands = flaggedCommands;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -243,7 +260,7 @@ public class PromptService {
         Set<String> commands = chatMessage.commands();
 
         //Ahead of the attachment work: the route decides whether images are described at all.
-        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands);
+        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands, userId);
 
         if (shared != null && slashCommand instanceof AgentSlashCommand) {
             //Refused when the message was sent; this is the backstop for a plan that got past it.
@@ -251,7 +268,7 @@ public class PromptService {
         }
 
         //A shared conversation has no sticky agent: agents are refused there.
-        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId) : Optional.empty();
+        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId, userId) : Optional.empty();
         ImageHandling imageHandling = imageHandling(slashCommand, stickyAgent.isPresent());
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
@@ -310,10 +327,21 @@ public class PromptService {
                 attachments.attachmentContext(), contextMap, model, llmApiKey, shared);
     }
 
-    private SlashCommand slashCommand(Set<String> commands) {
-        return slashCommandService.commands(commands).stream()
+    /**
+     * A command whose feature flag is off for this user is treated as unknown, the same as a command that doesn't
+     * exist: it isn't listed for them either.
+     */
+    private SlashCommand slashCommand(Set<String> commands, UUID userId) {
+        List<SlashCommand> matched = slashCommandService.commands(commands);
+
+        if (matched.isEmpty()) {
+            throw new IllegalStateException();
+        }
+
+        return matched.stream()
+                .filter(slashCommand -> flaggedCommands.allowed(slashCommand.command(), userId))
                 .findFirst()
-                .orElseThrow(IllegalStateException::new);
+                .orElseThrow(() -> new ChatException("No commands found for commands: " + commands));
     }
 
     /**
@@ -340,10 +368,25 @@ public class PromptService {
      * Read before the attachment work, because a pinned conversation goes to a remote agent, which
      * takes a single string and so needs every image described.
      */
-    private Optional<String> stickyAgent(UUID chatId) {
-        return a2aStickyAgentService.getActiveAgent(chatId)
+    private Optional<String> stickyAgent(UUID chatId, UUID userId) {
+        Optional<String> stickyAgent = a2aStickyAgentService.getActiveAgent(chatId)
                 .blockOptional()
                 .flatMap(activeAgent -> activeAgent);
+
+        if (stickyAgent.isPresent() && !flaggedCommands.allowed(stickyAgent.get(), userId)) {
+            //The agent's flag was turned off for this user after the chat was pinned to it: release the chat, so
+            //this message and the next take the default route.
+            log.info("Chat {} was pinned to agent '{}', whose feature flag is now off for this user: releasing it",
+                    chatId, stickyAgent.get());
+
+            a2aStickyAgentService.deactivate(chatId)
+                    .then(a2aStickyAgentService.deactivateTask(chatId))
+                    .block();
+
+            return Optional.empty();
+        }
+
+        return stickyAgent;
     }
 
     /**
@@ -419,9 +462,12 @@ public class PromptService {
 
         ResponseMetadataCapture responseMetadataCapture = new ResponseMetadataCapture();
 
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message) : sharedSystemPrompt(shared);
+        //Read once, so the prompt's rule and the tool it names always agree. Never in a shared conversation.
+        boolean experts = shared == null && flaggedCommands.enabled(FeatureFlag.EXPERTS_ORCHESTRATOR, userId, chatId);
 
-        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks() : sharedToolCallbacks();
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts) : sharedSystemPrompt(shared);
+
+        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts) : sharedToolCallbacks();
 
         Advisor retrievalAdvisor = shared == null
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
@@ -447,7 +493,7 @@ public class PromptService {
                 liteLlmHeaderRegistry, chatId, since, correlationId);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
@@ -459,7 +505,8 @@ public class PromptService {
 
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and A2A agents are external.
-        return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT);
+        return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
+                experts ? EXPERTS_RULE : SEARCH_RULE);
     }
 
     /**
@@ -468,7 +515,7 @@ public class PromptService {
      */
     private Prompt sharedSystemPrompt(SharedPromptOptions shared) {
         Prompt base = systemPrompt(SharedPromptOptions.ADDRESS_WITHHELD,
-                ZonedDateTime.now(ZoneOffset.UTC).format(CURRENT_DATE_TIME_FORMATTER), "", "");
+                ZonedDateTime.now(ZoneOffset.UTC).format(CURRENT_DATE_TIME_FORMATTER), "", "", SEARCH_RULE);
 
         Prompt addendum = PromptTemplate.builder()
                 .resource(sharedSystemPromptResource)
@@ -479,13 +526,14 @@ public class PromptService {
         return new Prompt(base.getContents() + System.lineSeparator() + System.lineSeparator() + addendum.getContents());
     }
 
-    private Prompt systemPrompt(String address, String dateTime, String memory, String slashCommandHint) {
+    private Prompt systemPrompt(String address, String dateTime, String memory, String slashCommandHint, String unknownAnswerRule) {
         Map<String, Object> systemPromptContext = Map.of(
                 AGENT_NAME, agentName,
                 USER_ADDRESS, address,
                 CURRENT_DATE_TIME, dateTime,
                 USER_MEMORY, memory,
-                "slashCommandHint", slashCommandHint
+                "slashCommandHint", slashCommandHint,
+                "unknownAnswerRule", unknownAnswerRule
         );
 
         return PromptTemplate.builder()
@@ -495,10 +543,17 @@ public class PromptService {
                 .create();
     }
 
-    private List<ToolCallback> privateToolCallbacks() {
+    /**
+     * @param experts whether the {@code experts-orchestrator} flag is on for this turn, which adds {@code ask_experts}
+     */
+    private List<ToolCallback> privateToolCallbacks(boolean experts) {
         List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
+
+        if (experts) {
+            toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
+        }
 
         return toolCallbacks;
     }
