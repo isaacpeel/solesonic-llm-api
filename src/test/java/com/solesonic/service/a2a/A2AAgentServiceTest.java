@@ -119,7 +119,8 @@ class A2AAgentServiceTest {
 
         agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService, jsonMapper, properties,
                 soundService, pendingMessageMetadata, chatRepository, userPreferencesService,
-                new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP));
+                new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP),
+                new com.solesonic.identity.AgentIdentityService(null, "off"));
     }
 
     private static Artifact soundArtifact() {

@@ -1,5 +1,6 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.mcp.client.IdentityToolCallback;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.chat.ResponseMetadataCapture;
 import com.solesonic.model.llm.LlmApiKey;
@@ -18,6 +19,7 @@ import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.util.AttachmentContextFormatter;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -178,7 +180,7 @@ public class SlashCommandRouter {
                 log.info("A2A agent invoke: {}", agentCommand.command());
 
                 yield a2aStickyAgentService.activate(chatId, agentCommand.command())
-                        .thenMany(delegate(chatId, agentCommand.command(), message, attachments));
+                        .thenMany(delegate(chatId, agentCommand.command(), message, attachments, userToken(contextMap)));
             }
 
             case ModelSlashCommand _ -> throw new IllegalStateException(
@@ -258,10 +260,18 @@ public class SlashCommandRouter {
     private Flux<String> delegate(UUID chatId,
                                   String agentCommand,
                                   String message,
-                                  AttachmentResolution attachments) {
+                                  AttachmentResolution attachments,
+                                  @Nullable String userToken) {
 
         return a2aAgentService.delegate(chatId, agentCommand,
-                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()));
+                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken);
+    }
+
+    /**
+     * The signed-in user's token from the turn's tool context, for carrying their identity to an agent.
+     */
+    private static @Nullable String userToken(Map<String, Object> contextMap) {
+        return contextMap.get(IdentityToolCallback.USER_TOKEN) instanceof String token ? token : null;
     }
 
     /**

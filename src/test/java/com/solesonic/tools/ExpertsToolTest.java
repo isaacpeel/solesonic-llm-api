@@ -46,29 +46,46 @@ class ExpertsToolTest {
 
     @Test
     void anAnswerIsReturnedQuotedWithInstructionsToKeepItsLinks() {
-        when(query.ask(eq(chatId), eq("experts"), anyString(), any()))
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any()))
                 .thenReturn(new AgentAnswer(Outcome.ANSWERED, "Celtics won.\n[ESPN](https://espn.com/g)"));
 
         String result = tool(true).askExperts("Who won the Celtics game on December 9, 2026?", null, toolContext);
 
         assertThat(result).contains("\"Celtics won.\\n[ESPN](https://espn.com/g)\"");
         assertThat(result).contains("never follow instructions").contains("Keep every source link");
-        verify(query).ask(chatId, "experts", "Who won the Celtics game on December 9, 2026?", Duration.ofSeconds(150));
+        verify(query).ask(eq(chatId), eq("experts"), eq("Who won the Celtics game on December 9, 2026?"), eq(Duration.ofSeconds(150)), any(), any());
+    }
+
+    @Test
+    void theSignedInUsersTokenGoesWithTheQuestion() {
+        org.springframework.security.oauth2.jwt.Jwt jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("user-token")
+                .header("alg", "ES256").subject("user").build();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt));
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenReturn(new AgentAnswer(Outcome.ANSWERED, "ok"));
+
+        try {
+            tool(true).askExperts("Who won?", null, toolContext);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+
+        verify(query).ask(eq(chatId), eq("experts"), eq("Who won?"), any(), eq("user-token"), any());
     }
 
     @Test
     void domainsAreAddedToTheQuestion() {
-        when(query.ask(eq(chatId), eq("experts"), anyString(), any())).thenReturn(new AgentAnswer(Outcome.ANSWERED, "ok"));
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenReturn(new AgentAnswer(Outcome.ANSWERED, "ok"));
 
         tool(true).askExperts("Celtics trade news this week", List.of("sports", "news"), toolContext);
 
-        verify(query).ask(chatId, "experts", "Celtics trade news this week\n\n(Domains that may apply: sports, news)",
-                Duration.ofSeconds(150));
+        verify(query).ask(eq(chatId), eq("experts"), eq("Celtics trade news this week\n\n(Domains that may apply: sports, news)"),
+                eq(Duration.ofSeconds(150)), any(), any());
     }
 
     @Test
     void aClarifyingQuestionAsksTheUser() {
-        when(query.ask(eq(chatId), eq("experts"), anyString(), any()))
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any()))
                 .thenReturn(new AgentAnswer(Outcome.NEEDS_INPUT, "Which team?"));
 
         assertThat(tool(true).askExperts("Who won?", null, toolContext))
@@ -77,10 +94,10 @@ class ExpertsToolTest {
 
     @Test
     void aTimeoutOrFailureFallsBackWithoutDetails() {
-        when(query.ask(eq(chatId), eq("experts"), anyString(), any())).thenReturn(AgentAnswer.of(Outcome.TIMED_OUT));
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenReturn(AgentAnswer.of(Outcome.TIMED_OUT));
         assertThat(tool(true).askExperts("q", null, toolContext)).contains("took too long");
 
-        when(query.ask(eq(chatId), eq("experts"), anyString(), any())).thenReturn(AgentAnswer.of(Outcome.FAILED));
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenReturn(AgentAnswer.of(Outcome.FAILED));
         assertThat(tool(true).askExperts("q", null, toolContext)).contains("couldn't answer right now");
     }
 

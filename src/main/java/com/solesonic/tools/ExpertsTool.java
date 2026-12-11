@@ -1,5 +1,8 @@
 package com.solesonic.tools;
 
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import com.solesonic.model.a2a.AgentAnswer;
 import com.solesonic.service.a2a.A2AAgentQuery;
 import com.solesonic.service.flags.FeatureFlag;
@@ -91,7 +94,10 @@ public class ExpertsTool implements LocalTool {
         log.info("ask_experts for chat {} ({} characters, domains {})", chatId, message.length(), domains);
         log.debug("ask_experts question for chat {}: {}", chatId, message);
 
-        AgentAnswer answer = a2aAgentQuery.ask(chatId, agentName, message, timeout);
+        //LocalToolCallback takes the token out of the context and signs the call in as the user instead.
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        String userToken = caller != null && caller.getPrincipal() instanceof Jwt jwt ? jwt.getTokenValue() : null;
+        AgentAnswer answer = a2aAgentQuery.ask(chatId, agentName, message, timeout, userToken, userId);
 
         return switch (answer.outcome()) {
             case ANSWERED -> StringUtils.isBlank(answer.text())

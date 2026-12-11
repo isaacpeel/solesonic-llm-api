@@ -2,6 +2,7 @@ package com.solesonic.service.user;
 
 import com.solesonic.model.user.KeycloakAccount;
 import com.solesonic.repository.user.UserLifecycleRepository;
+import com.solesonic.service.identity.AgentDelegationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,17 +29,20 @@ public class UserLifecycleService {
     private final KeycloakUserClient keycloakUserClient;
     private final UserLifecycleRepository userLifecycleRepository;
     private final UserProfileService userProfileService;
+    private final AgentDelegationService agentDelegationService;
     private final long dormantDays;
     private final long keycloakRecheckHours;
 
     public UserLifecycleService(KeycloakUserClient keycloakUserClient,
                                 UserLifecycleRepository userLifecycleRepository,
                                 UserProfileService userProfileService,
+                                AgentDelegationService agentDelegationService,
                                 @Value("${solesonic.user.lifecycle.dormant-days}") long dormantDays,
                                 @Value("${solesonic.user.lifecycle.keycloak-recheck-hours}") long keycloakRecheckHours) {
         this.keycloakUserClient = keycloakUserClient;
         this.userLifecycleRepository = userLifecycleRepository;
         this.userProfileService = userProfileService;
+        this.agentDelegationService = agentDelegationService;
         this.dormantDays = dormantDays;
         this.keycloakRecheckHours = keycloakRecheckHours;
     }
@@ -96,6 +100,8 @@ public class UserLifecycleService {
 
         userLifecycleRepository.recordRemoved(userId);
         userProfileService.forget(userId);
+        //Agentic identity: an account Keycloak no longer has, or has disabled, keeps no agent acting for it.
+        agentDelegationService.revokeAll(userId);
 
         return true;
     }

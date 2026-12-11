@@ -24,6 +24,7 @@ public class AgentUpdateExceptionHandler {
             case UNKNOWN_AGENT -> HttpStatus.FORBIDDEN;
             case USER_NOT_FOUND -> HttpStatus.NOT_FOUND;
             case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
+            case NOT_DELEGATED -> HttpStatus.FORBIDDEN;
         };
 
         log.info("Responding {} to an agent update: {}", status.value(), agentUpdateException.getErrorCode());

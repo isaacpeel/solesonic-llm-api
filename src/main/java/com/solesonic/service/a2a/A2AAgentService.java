@@ -42,6 +42,9 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UpdateEvent;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import com.solesonic.identity.AgentIdentityService;
+import com.solesonic.exception.a2a.A2AAgentAccessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.MessageType;
@@ -65,6 +68,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Service
@@ -94,6 +98,7 @@ public class A2AAgentService {
     private final Duration timeout;
     private final A2ASoundService soundService;
     private final PendingMessageMetadata pendingMessageMetadata;
+    private final AgentIdentityService agentIdentityService;
     private final long maxSoundBytes;
 
     public A2AAgentService(A2AAgentRegistry agentRegistry,
@@ -107,8 +112,10 @@ public class A2AAgentService {
                            PendingMessageMetadata pendingMessageMetadata,
                            ChatRepository chatRepository,
                            UserPreferencesService userPreferencesService,
-                           A2ATracePropagationInterceptor tracePropagationInterceptor) {
+                           A2ATracePropagationInterceptor tracePropagationInterceptor,
+                           AgentIdentityService agentIdentityService) {
         this.agentRegistry = agentRegistry;
+        this.agentIdentityService = agentIdentityService;
         this.tracePropagationInterceptor = tracePropagationInterceptor;
         this.chatRepository = chatRepository;
         this.userPreferencesService = userPreferencesService;
@@ -128,11 +135,32 @@ public class A2AAgentService {
      * A LiteLLM agent is called with the virtual key alone, so the user's token never reaches the gateway.
      */
     public Flux<String> delegate(UUID chatId, String agentName, String message) {
+        return delegate(chatId, agentName, message, null);
+    }
+
+    /**
+     * As {@link #delegate(UUID, String, String)}, carrying the signed-in user to the agent (agentic identity):
+     * every message goes with a Keycloak token for that agent alone, exchanged from {@code userToken}, as the
+     * {@code X-Solesonic-Identity} header. The user's own token still never leaves.
+     */
+    public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken) {
         //Resolved here, on the caller's thread, not inside the reactive chain.
         Map<String, Object> callerMetadata = callerMetadata(chatId);
+        UUID owner = callerMetadata.get(USER_ID_METADATA_KEY) instanceof String id ? UUID.fromString(id) : null;
+        Function<String, @Nullable ClientCallContext> identity = name -> agentIdentityService.callContext(userToken, name, owner);
+
+        //The first token is exchanged here too, so a refusal surfaces before any agent is called and the later
+        //messages of the turn find it cached.
+        try {
+            identity.apply(agentName);
+        } catch (A2AAgentAccessException refused) {
+            return Flux.error(refused);
+        }
+
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
-                        activeTaskId -> firstMessage(chatId, message, activeTaskId, callerMetadata), null, callerMetadata))
+                        activeTaskId -> firstMessage(chatId, message, activeTaskId, callerMetadata), null, callerMetadata,
+                        () -> identity.apply(agentName)))
                 .orElseGet(() -> releaseUnavailableAgent(chatId, agentName)));
     }
 
@@ -147,10 +175,31 @@ public class A2AAgentService {
                                        String agentName,
                                        A2AParticipantMessage participantMessage,
                                        A2ASessionTurnListener listener) {
+        return delegateShared(chatId, agentName, participantMessage, listener, null);
+    }
+
+    /**
+     * As {@link #delegateShared(UUID, String, A2AParticipantMessage, A2ASessionTurnListener)}, carrying the sender
+     * of this message to the agent (agentic identity): the message is sent for them, with their identity token and
+     * their own LiteLLM key, while the participants metadata still names everyone in the session.
+     */
+    public Flux<String> delegateShared(UUID chatId,
+                                       String agentName,
+                                       A2AParticipantMessage participantMessage,
+                                       A2ASessionTurnListener listener,
+                                       @Nullable String senderToken) {
+        Supplier<@Nullable ClientCallContext> identity = () -> agentIdentityService.callContext(senderToken, agentName, null);
+
+        try {
+            identity.get();
+        } catch (A2AAgentAccessException refused) {
+            return Flux.error(refused);
+        }
+
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
                         activeTaskId -> sharedMessage(chatId, participantMessage, activeTaskId),
-                        new SharedMode(participantMessage.participants(), listener), Map.of()))
+                        new SharedMode(participantMessage.participants(), listener), Map.of(), identity))
                 .orElseGet(() -> Flux.error(new A2AAgentUnavailableException(agentName))));
     }
 
@@ -158,7 +207,8 @@ public class A2AAgentService {
                                   RegisteredAgent registeredAgent,
                                   Function<String, Message> firstMessage,
                                   @Nullable SharedMode sharedMode,
-                                  Map<String, Object> callerMetadata) {
+                                  Map<String, Object> callerMetadata,
+                                  Supplier<@Nullable ClientCallContext> identity) {
         return a2aStickyAgentService.getActiveTaskId(chatId)
                 .flatMapMany(activeTaskId -> Flux.create(sink -> {
                     DelegatedTurn turn = turn(chatId, sink, sharedMode);
@@ -182,7 +232,7 @@ public class A2AAgentService {
 
                     activeTaskId.ifPresent(s -> log.debug("Continuing A2A task '{}' for chat {}", s, chatId));
 
-                    turn.start(outgoing -> client.sendMessage(outgoing, null),
+                    turn.start(outgoing -> client.sendMessage(outgoing, identity.get()),
                             firstMessage.apply(activeTaskId.orElse(null)));
                 }));
     }

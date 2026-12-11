@@ -20,6 +20,7 @@ import com.solesonic.config.logging.TurnMdc;
 import com.solesonic.config.logging.TurnTrace;
 import io.micrometer.observation.Observation;
 import com.solesonic.exception.ChatException;
+import com.solesonic.exception.a2a.A2AAgentAccessException;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
 import com.solesonic.exception.google.GoogleApiException;
 import com.solesonic.exception.image.ImageGenerationException;
@@ -673,7 +674,8 @@ public class RedisStreamingChatService {
             return classifyStatus(webClientResponseException.getStatusCode());
         }
 
-        if (unwrapped instanceof GoogleApiException || unwrapped instanceof A2AAgentUnavailableException) {
+        if (unwrapped instanceof GoogleApiException || unwrapped instanceof A2AAgentUnavailableException
+                || unwrapped instanceof A2AAgentAccessException) {
             return TurnErrorCode.UPSTREAM_UNAVAILABLE;
         }
 
@@ -744,7 +746,7 @@ public class RedisStreamingChatService {
 
     private static String userMessage(Throwable unwrapped, TurnErrorCode code) {
         if (unwrapped instanceof ImageGenerationException || unwrapped instanceof DocumentReadException
-                || unwrapped instanceof A2AAgentUnavailableException) {
+                || unwrapped instanceof A2AAgentUnavailableException || unwrapped instanceof A2AAgentAccessException) {
             return unwrapped.getMessage();
         }
 

@@ -31,6 +31,11 @@ public class AgentUpdateException extends RuntimeException {
         return new AgentUpdateException(AgentUpdateErrorCode.RATE_LIMITED, "Too many updates for this user today.");
     }
 
+    public static AgentUpdateException notDelegated() {
+        return new AgentUpdateException(AgentUpdateErrorCode.NOT_DELEGATED,
+                "This user has not let this agent act for them.");
+    }
+
     public AgentUpdateErrorCode getErrorCode() {
         return errorCode;
     }

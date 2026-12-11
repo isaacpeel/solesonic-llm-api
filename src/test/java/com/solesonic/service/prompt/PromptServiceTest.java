@@ -22,6 +22,7 @@ import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
+import com.solesonic.service.flags.FeatureFlag;
 import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.service.flags.OverrideFeatureFlags;
 import com.solesonic.service.user.UserPreferencesService;
@@ -152,6 +153,9 @@ class PromptServiceTest {
     @Mock
     private ChatDocumentHealer chatDocumentHealer;
 
+    @Mock
+    private ExpertsHint expertsHint;
+
     private UUID chatId;
     private UUID userId;
 
@@ -181,6 +185,7 @@ class PromptServiceTest {
                 chatDocumentHealer,
                 SHARED_SETTINGS,
                 NO_FLAGS,
+                expertsHint,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -280,7 +285,7 @@ class PromptServiceTest {
     @Test
     void stream_toAStickyAgent_doesNotScheduleHealing() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any())).thenReturn(Flux.just("agent reply"));
 
         StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .expectNext("agent reply")
@@ -316,7 +321,7 @@ class PromptServiceTest {
     @Test
     void stream_toAStickyAgent_neverReadsMemory() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any())).thenReturn(Flux.just("agent reply"));
 
         StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .expectNext("agent reply")
@@ -344,7 +349,7 @@ class PromptServiceTest {
 
         verify(a2aStickyAgentService).deactivate(chatId);
         verify(a2aStickyAgentService).deactivateTask(chatId);
-        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString());
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString(), any());
     }
 
     /**
@@ -353,7 +358,7 @@ class PromptServiceTest {
     @Test
     void stream_pinnedToAnAgentNoFlagGates_staysPinned() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any())).thenReturn(Flux.just("agent reply"));
 
         StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .expectNext("agent reply")
@@ -661,7 +666,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                NO_FLAGS, "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, expertsHint, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -873,14 +878,14 @@ class PromptServiceTest {
         ChatRequest chatRequest = new ChatRequest("what is the weather?", Set.of(), Set.of(), null);
         when(a2aStickyAgentService.getActiveAgent(chatId))
                 .thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any()))
                 .thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
                 .expectNext("forecast")
                 .verifyComplete();
 
-        verify(a2aAgentService).delegate(chatId, "weather-agent", "what is the weather?");
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), eq("what is the weather?"), any());
         verifyNoInteractions(slashCommandRouter);
 
         //A remote agent has no token accounting to report, so this turn must leave the column null
@@ -1108,7 +1113,7 @@ class PromptServiceTest {
         resolvesToImage("sky.png", "an overcast sky");
         when(a2aStickyAgentService.getActiveAgent(chatId))
                 .thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any()))
                 .thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
@@ -1116,7 +1121,7 @@ class PromptServiceTest {
                 .verifyComplete();
 
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture());
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture(), any());
 
         assertThat(messageCaptor.getValue())
                 .contains("sky.png")
@@ -1215,7 +1220,7 @@ class PromptServiceTest {
         ChatRequest chatRequest = new ChatRequest("what is this?", Set.of(), Set.of(imageId), null);
 
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString())).thenReturn(Flux.just("forecast"));
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any())).thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
                 .expectNext("forecast")
@@ -1258,5 +1263,69 @@ class PromptServiceTest {
                         new ChatRequest("  ", Set.of(ImageGenerationTool.GENERATE_IMAGE), Set.of(), null), authentication))
                 .expectNext("drawn")
                 .verifyComplete();
+    }
+    private PromptService promptServiceWithExperts() {
+        PromptService service = new PromptService(chatClient, slashCommandService, slashCommandRouter, attachmentContextResolver,
+                a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
+                mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.EXPERTS_ORCHESTRATOR, true))),
+                expertsHint, "qwen3-8b", Duration.ofMinutes(30));
+
+        ReflectionTestUtils.setField(service, "agentName", "Izzy");
+        ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
+        ReflectionTestUtils.setField(service, "sharedSystemPromptResource", new ClassPathResource("prompts/shared-conversation-system.st"));
+
+        return service;
+    }
+
+    private String systemPromptWithExperts(String message) {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptServiceWithExperts().stream(chatId, userId, new ChatRequest(message, Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+
+        return system.getValue();
+    }
+
+    /**
+     * With the experts flag on, a message the decision model rates as needing experts adds the hint line to the rule.
+     */
+    @Test
+    void stream_withExpertsOn_addsTheHintWhenTheDecisionModelRatesTheMessageAsNeedingExperts() {
+        when(expertsHint.applies("Who won the Celtics game last night?")).thenReturn(true);
+
+        assertThat(systemPromptWithExperts("Who won the Celtics game last night?"))
+                .contains("call ask_experts with a question that stands on its own")
+                .contains(ExpertsHint.LINE);
+    }
+
+    @Test
+    void stream_withExpertsOn_keepsThePlainRuleWhenTheMessageDoesNotNeedThem() {
+        when(expertsHint.applies("Write a haiku about autumn")).thenReturn(false);
+
+        assertThat(systemPromptWithExperts("Write a haiku about autumn"))
+                .contains("call ask_experts")
+                .doesNotContain(ExpertsHint.LINE);
+    }
+
+    /**
+     * Without the experts flag the tool isn't offered, so the decision model isn't asked.
+     */
+    @Test
+    void stream_withExpertsOff_neverAsksTheDecisionModel() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verifyNoInteractions(expertsHint);
     }
 }

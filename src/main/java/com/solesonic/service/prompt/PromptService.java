@@ -148,6 +148,7 @@ public class PromptService {
     private final ChatDocumentHealer chatDocumentHealer;
     private final SharedSessionSettings sharedSessionSettings;
     private final FlaggedCommands flaggedCommands;
+    private final ExpertsHint expertsHint;
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -180,6 +181,7 @@ public class PromptService {
             ChatDocumentHealer chatDocumentHealer,
             SharedSessionSettings sharedSessionSettings,
             FlaggedCommands flaggedCommands,
+            ExpertsHint expertsHint,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -200,6 +202,7 @@ public class PromptService {
         this.chatDocumentHealer = chatDocumentHealer;
         this.sharedSessionSettings = sharedSessionSettings;
         this.flaggedCommands = flaggedCommands;
+        this.expertsHint = expertsHint;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -312,7 +315,7 @@ public class PromptService {
             //A remote agent takes a single string, so the block is inlined here rather than carried as a
             //message of its own.
             return a2aAgentService.delegate(chatId, stickyAgent.get(),
-                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()));
+                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken);
         }
 
         log.info("No command or sticky agent, using default system prompt.");
@@ -465,7 +468,11 @@ public class PromptService {
         //Read once, so the prompt's rule and the tool it names always agree. Never in a shared conversation.
         boolean experts = shared == null && flaggedCommands.enabled(FeatureFlag.EXPERTS_ORCHESTRATOR, userId, chatId);
 
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts) : sharedSystemPrompt(shared);
+        //The decision model's hint toward ask_experts (ExpertsHint), asked only when the tool is offered, on the user's key.
+        boolean expertsLikely = experts && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
+
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts, expertsLikely)
+                : sharedSystemPrompt(shared);
 
         List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts) : sharedToolCallbacks();
 
@@ -493,7 +500,7 @@ public class PromptService {
                 liteLlmHeaderRegistry, chatId, since, correlationId);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts, boolean expertsLikely) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
@@ -506,7 +513,7 @@ public class PromptService {
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and A2A agents are external.
         return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
-                experts ? EXPERTS_RULE : SEARCH_RULE);
+                !experts ? SEARCH_RULE : expertsLikely ? EXPERTS_RULE + System.lineSeparator() + "- " + ExpertsHint.LINE : EXPERTS_RULE);
     }
 
     /**

@@ -1,5 +1,8 @@
 package com.solesonic.service.a2a;
 
+import com.solesonic.exception.a2a.A2AAgentAccessException;
+import com.solesonic.identity.AgentIdentityService;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
 import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
@@ -63,12 +66,15 @@ public class A2AAgentQuery {
     private final NotificationService notificationService;
     private final LiteLlmA2AAuthInterceptor liteLlmAuthInterceptor;
     private final A2ATracePropagationInterceptor tracePropagationInterceptor;
+    private final AgentIdentityService agentIdentityService;
 
     public A2AAgentQuery(A2AAgentRegistry agentRegistry,
                          A2AAgentService a2aAgentService,
                          NotificationService notificationService,
                          A2AClientProperties properties,
-                         A2ATracePropagationInterceptor tracePropagationInterceptor) {
+                         A2ATracePropagationInterceptor tracePropagationInterceptor,
+                         AgentIdentityService agentIdentityService) {
+        this.agentIdentityService = agentIdentityService;
         this.agentRegistry = agentRegistry;
         this.a2aAgentService = a2aAgentService;
         this.notificationService = notificationService;
@@ -77,6 +83,25 @@ public class A2AAgentQuery {
     }
 
     public AgentAnswer ask(UUID chatId, String agentName, String question, Duration timeout) {
+        return ask(chatId, agentName, question, timeout, null, null);
+    }
+
+    /**
+     * As {@link #ask(UUID, String, String, Duration)}, for the signed-in user (agentic identity): the question goes
+     * with a Keycloak token for that agent alone and, when enabled, the user's own LiteLLM key. In enforce mode a user
+     * who can't be carried to the agent gets {@link Outcome#FAILED} and nothing is sent.
+     */
+    public AgentAnswer ask(UUID chatId, String agentName, String question, Duration timeout,
+                           @Nullable String userToken, @Nullable UUID userId) {
+        ClientCallContext callContext;
+
+        try {
+            callContext = agentIdentityService.callContext(userToken, agentName, userId);
+        } catch (A2AAgentAccessException refused) {
+            log.info("A2A agent '{}' for chat {}: not asked ({})", agentName, chatId, refused.getMessage());
+            return AgentAnswer.of(Outcome.FAILED);
+        }
+
         RegisteredAgent registeredAgent = agentRegistry.agent(agentName).orElse(null);
 
         if (registeredAgent == null) {
@@ -112,7 +137,7 @@ public class A2AAgentQuery {
                     .streamingErrorHandler(collector::fail)
                     .build();
 
-            client.sendMessage(message, null);
+            client.sendMessage(message, callContext);
 
             AgentAnswer answer = collector.result.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
 
