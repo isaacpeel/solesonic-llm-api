@@ -60,7 +60,7 @@ class SessionStreamServiceTest {
         when(sharedSessionService.requireParticipant(SESSION_ID, KIM)).thenReturn(sharedSession);
         when(sharedSessionService.participants(SESSION_ID)).thenReturn(List.of(participant(ALEX, 0, "Alex"), participant(KIM, 1, "Kim")));
         when(sessionRunLock.cursor(SESSION_ID)).thenReturn(Optional.of("1-0"));
-        when(redisStreamService.follow(any(), any(), any(), anyString())).thenReturn(Flux.never());
+        when(redisStreamService.follow(any(), any(), anyString())).thenReturn(Flux.never());
         when(sharedSessionService.requireSeated(SESSION_ID, KIM)).thenAnswer(invocation -> {
             if (left.get()) {
                 throw new SessionException(SessionErrorCode.SESSION_NOT_FOUND, "Session not found");

@@ -233,6 +233,7 @@ class UserMemoryServiceTest {
         verify(userMemoryEvidenceRepository).deleteByUserIdAndChatId(USER_ID, CHAT_ID);
         assertThat(deletedMemoryIds()).containsExactlyInAnyOrder(inferred.getId(), remembered.getId());
         verify(interestOfferWithdrawal).withdrawOrphaned(USER_ID);
+        verify(interestOfferWithdrawal).withdrawForChat(USER_ID, CHAT_ID);
     }
 
     /**

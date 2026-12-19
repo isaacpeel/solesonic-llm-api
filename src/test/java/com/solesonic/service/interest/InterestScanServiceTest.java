@@ -57,8 +57,11 @@ class InterestScanServiceTest {
 
     @BeforeEach
     void setUp() {
+        OfferBackoff offerBackoff = new OfferBackoff(interestOfferRepository, InterestSettingsFixture.settings(),
+                InChatOfferSettingsFixture.settings());
+
         interestScanService = new InterestScanService(interestScanRepository, interestOfferRepository, interestAgentRepository,
-                InterestSettingsFixture.settings(), Clock.fixed(NOW, ZoneOffset.UTC));
+                InterestSettingsFixture.settings(), offerBackoff, Clock.fixed(NOW, ZoneOffset.UTC));
 
         interestScan = new InterestScan();
         interestScan.setUserId(USER_ID);
@@ -126,6 +129,20 @@ class InterestScanServiceTest {
      * Between the claim and the apply the user may have been asked something else or gained an agent
      * for the topic: the candidate is dropped, but the cursor still moves on.
      */
+    /**
+     * An offer made in a conversation meanwhile, or the back-off after declines, holds discovery too.
+     */
+    @Test
+    void aCandidateWithinTheBackedOffCooldownIsDroppedButTheCursorAdvances() {
+        interestScan.setLastOffered(NOW_ZONED.minusDays(3));
+
+        InterestScanService.Outcome outcome = interestScanService.complete(USER_ID, NOW_ZONED, CANDIDATE);
+
+        assertThat(outcome.offerId()).isNull();
+        assertThat(interestScan.getStatus()).isEqualTo(ScanStatus.COMPLETED);
+        verify(interestOfferRepository, never()).save(any());
+    }
+
     @Test
     void aCandidateNoLongerOfferableAtApplyIsDroppedButTheCursorAdvances() {
         when(interestOfferRepository.existsByUserIdAndStatus(USER_ID, OfferStatus.PENDING)).thenReturn(true);

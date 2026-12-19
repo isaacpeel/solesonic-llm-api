@@ -36,6 +36,9 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
+import com.solesonic.config.interest.InChatOfferSettings;
+import com.solesonic.model.interest.InterestOfferEvent;
+import com.solesonic.model.interest.InterestOfferSummary;
 import com.solesonic.model.push.PushEvent;
 import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
@@ -43,6 +46,8 @@ import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.events.ElicitationService;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.chat.events.SideChannelMessage;
+import com.solesonic.service.interest.InChatInterestOffers;
+import com.solesonic.service.interest.InChatTurn;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
@@ -128,6 +133,8 @@ public class RedisStreamingChatService {
     private final PushNotificationService pushNotificationService;
     private final PendingMessageMetadata pendingMessageMetadata;
     private final TurnToolCalls turnToolCalls;
+    private final InChatInterestOffers inChatInterestOffers;
+    private final InChatOfferSettings inChatOfferSettings;
 
     public RedisStreamingChatService(ChatRepository chatRepository,
                                      PromptService promptService,
@@ -142,7 +149,9 @@ public class RedisStreamingChatService {
                                      ChatModelSelection chatModelSelection,
                                      PushNotificationService pushNotificationService,
                                      PendingMessageMetadata pendingMessageMetadata,
-                                     TurnToolCalls turnToolCalls) {
+                                     TurnToolCalls turnToolCalls,
+                                     InChatInterestOffers inChatInterestOffers,
+                                     InChatOfferSettings inChatOfferSettings) {
         this.chatRepository = chatRepository;
         this.promptService = promptService;
         this.elicitationService = elicitationService;
@@ -157,6 +166,8 @@ public class RedisStreamingChatService {
         this.pushNotificationService = pushNotificationService;
         this.pendingMessageMetadata = pendingMessageMetadata;
         this.turnToolCalls = turnToolCalls;
+        this.inChatInterestOffers = inChatInterestOffers;
+        this.inChatOfferSettings = inChatOfferSettings;
     }
 
     private Chat save(Chat chat) {
@@ -261,6 +272,8 @@ public class RedisStreamingChatService {
                         runStarted(turnPlan, savedTurn.chatMessage(), savedTurn.attachments()))
                         .thenReturn(savedTurn.chatMessage()))
                 .map(chatMessage -> {
+                    startHooks(turnPlan, chatMessage.getId());
+
                     runTurn(turnPlan)
                             .contextWrite(TurnMdc.into(turnMdc))
                             .contextWrite(TurnTrace.into(parent))
@@ -271,6 +284,18 @@ public class RedisStreamingChatService {
         });
     }
 
+    /**
+     * A hook that fails to start costs only what it adds, never the run.
+     */
+    private static void startHooks(TurnPlan turnPlan, UUID userMessageId) {
+        try {
+            turnPlan.hooks().started(turnPlan.runId(), userMessageId);
+        } catch (RuntimeException exception) {
+            log.warn("A hook failed to start for run {} of chat {}: {}", turnPlan.runId(), turnPlan.chatId(),
+                    exception.getClass().getSimpleName());
+        }
+    }
+
     private TurnPlan conversationPlan(UUID runId,
                                       UUID chatId,
                                       UUID userId,
@@ -278,7 +303,7 @@ public class RedisStreamingChatService {
                                       Authentication authentication) {
         return new TurnPlan(runId, chatId, userId, userId, null, chatRequest,
                 () -> promptService.stream(chatId, userId, chatRequest, authentication),
-                new ConversationHooks(chatId, userId));
+                new ConversationHooks(chatId, userId, authentication));
     }
 
     private record SavedTurn(ChatMessage chatMessage, List<ChatAttachmentSummary> attachments) {
@@ -309,21 +334,48 @@ public class RedisStreamingChatService {
     }
 
     /**
-     * A conversation's run is pushed to its owner when it finishes or fails, and adds nothing ahead of
-     * its terminal frame. A cancelled run is not pushed: the user asked for it, so they were looking.
+     * A conversation's run is pushed to its owner when it finishes or fails. A cancelled run is not
+     * pushed: the user asked for it, so they were looking.
+     * <p>
+     * From its start the run is also read for an interest worth offering, beside the reply. A completed
+     * run waits at most {@code delivery-wait} for that and, when it produced an offer, ends with one
+     * {@code interest_offer} CUSTOM frame ahead of {@code RUN_FINISHED}. An offer that comes later is
+     * still written, and the client finds it by chat.
      */
     private final class ConversationHooks implements TurnHooks {
         private final UUID chatId;
         private final UUID userId;
+        private final Authentication authentication;
+        private volatile Mono<InterestOfferSummary> interestOffer = Mono.empty();
 
-        private ConversationHooks(UUID chatId, UUID userId) {
+        private ConversationHooks(UUID chatId, UUID userId, Authentication authentication) {
             this.chatId = chatId;
             this.userId = userId;
+            this.authentication = authentication;
+        }
+
+        @Override
+        public void started(UUID runId, UUID userMessageId) {
+            interestOffer = inChatInterestOffers.start(new InChatTurn(userId, chatId, userMessageId, authentication));
         }
 
         @Override
         public Mono<Void> beforeTerminal(UUID runId, TurnOutcome outcome) {
-            return Mono.empty();
+            if (outcome != TurnOutcome.COMPLETED) {
+                return Mono.empty();
+            }
+
+            return interestOffer
+                    .timeout(inChatOfferSettings.deliveryWait(), Mono.empty())
+                    .flatMap(offer -> publish(chatId, userId,
+                            new CustomEvent(InterestOfferEvent.NAME, new InterestOfferEvent(offer.id(), offer.label()), null, null)))
+                    .then()
+                    .onErrorResume(exception -> {
+                        log.warn("Could not add the interest offer to run {} of chat {}: {}", runId, chatId,
+                                exception.getClass().getSimpleName());
+
+                        return Mono.empty();
+                    });
         }
 
         @Override

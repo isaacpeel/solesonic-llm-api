@@ -87,7 +87,7 @@ public class SessionStreamService {
 
         log.info("Watching shared session {}", sessionId);
 
-        Flux<ServerSentEvent<?>> follow = redisStreamService.follow(chatId, streamUserId, readerUserId,
+        Flux<ServerSentEvent<?>> follow = redisStreamService.follow(chatId, streamUserId,
                 cursor == null ? StreamEventId.BEGINNING : cursor);
 
         return SseResponse.ok(sharedSession.getMode() == SessionMode.CONVERSATION

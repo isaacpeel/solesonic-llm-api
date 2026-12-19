@@ -436,6 +436,81 @@ class A2AAgentServiceTest {
         assertThat(savedReplies()).containsExactly("Two devices are offline.");
     }
 
+    /* As it arrives over JSON-RPC from a protobuf Struct: every number a double. */
+    private static Map<String, Object> reportedCalls() {
+        return Map.of("solesonic/responseMetadata", Map.of("calls", List.of(
+                Map.of("model", "small", "completionTokens", 12.0, "tokensPerSecond", 80.5,
+                        "liteLlm", Map.of("modelName", "qwen3.5-9b-uncensored")),
+                Map.of("model", "large", "promptTokens", 812.0, "completionTokens", 240.0, "totalTokens", 1052.0,
+                        "tokensPerSecond", 40.6,
+                        "liteLlm", Map.of("modelName", "qwen4-35b-a3b", "responseDurationMillis", 6120.5)))));
+    }
+
+    private ChatMessage savedReply() {
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chatMessageService).save(saved.capture());
+        return saved.getValue();
+    }
+
+    @Test
+    void theModelCallsAnAgentReportsOnItsFinalStatusAreSavedWithTheReply() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, text("task-1", "Boston leads the East."));
+                    agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
+                            new TaskStatus(TaskState.TASK_STATE_COMPLETED), "context-1", reportedCalls())));
+                }))
+                .expectNext("Boston leads the East.")
+                .verifyComplete();
+
+        ChatMessage reply = savedReply();
+        assertThat(reply.getResponseMetadata()).isNotNull();
+        assertThat(reply.getResponseMetadata().model()).isEqualTo("large");
+        assertThat(reply.getResponseMetadata().routedModel()).isEqualTo("qwen4-35b-a3b");
+        assertThat(reply.getResponseMetadata().tokensPerSecond()).isEqualTo(40.6);
+        assertThat(reply.getResponseMetadata().modelCalls()).isEqualTo(2);
+        assertThat(reply.getResponseMetadata().completionTokens()).isEqualTo(252);
+        assertThat(reply.getResponseMetadataCalls()).hasSize(2);
+    }
+
+    @Test
+    void theModelCallsOnAFinishedTaskSnapshotAreSavedWithTheReply() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        Task finished = Task.builder()
+                .id("task-1")
+                .contextId("context-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED))
+                .artifacts(List.of(artifact("final")))
+                .metadata(reportedCalls())
+                .build();
+
+        StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(finished))))
+                .expectNext("final")
+                .verifyComplete();
+
+        assertThat(savedReply().getResponseMetadata().routedModel()).isEqualTo("qwen4-35b-a3b");
+    }
+
+    @Test
+    void aReplyWhoseAgentReportedNothingReadableIsSavedWithoutAccounting() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        Map<String, Object> unreadable = Map.of("solesonic/responseMetadata", Map.of("calls", "not a list"));
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, text("task-1", "An answer."));
+                    agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
+                            new TaskStatus(TaskState.TASK_STATE_COMPLETED), "context-1", unreadable)));
+                }))
+                .expectNext("An answer.")
+                .verifyComplete();
+
+        ChatMessage reply = savedReply();
+        assertThat(reply.getMessage()).isEqualTo("An answer.");
+        assertThat(reply.getResponseMetadata()).isNull();
+        assertThat(reply.getResponseMetadataCalls()).isNull();
+    }
+
     @Test
     void aFailedReplyIsNotSaved() {
         when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());

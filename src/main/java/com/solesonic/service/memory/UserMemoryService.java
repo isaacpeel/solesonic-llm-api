@@ -434,6 +434,8 @@ public class UserMemoryService {
             interestOfferWithdrawal.withdrawOrphaned(userId);
         }
 
+        interestOfferWithdrawal.withdrawForChat(userId, chatId);
+
         log.info("Forgot chat {} for user {}: {} memory(ies) removed", chatId, userId, forgotten);
     }
 
@@ -455,6 +457,8 @@ public class UserMemoryService {
         if (forgotten > 0) {
             interestOfferWithdrawal.withdrawOrphaned(userId);
         }
+
+        interestOfferWithdrawal.withdrawForMessage(userId, chatMessageId);
 
         log.info("Forgot message {} of chat {} for user {}: {} memory(ies) removed", chatMessageId, chatId, userId, forgotten);
     }

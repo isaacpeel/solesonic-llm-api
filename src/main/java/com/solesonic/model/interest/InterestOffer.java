@@ -15,9 +15,10 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * A topic discovery thinks one user would want news about, waiting for them to say yes. Never
- * serialized to a client: {@link InterestOfferSummary} is the only response shape, and it leaves out
- * the query, the topic key and the memories the offer came from.
+ * A topic one user would plausibly want news about, waiting for them to say yes. Made either by
+ * discovery from their memories or during a conversation ({@link OfferChannel}). Never serialized to a
+ * client: {@link InterestOfferSummary} is the only response shape, and it leaves out the query, the
+ * topic key and the memories and messages the offer came from.
  */
 @Entity
 public class InterestOffer {
@@ -26,6 +27,14 @@ public class InterestOffer {
     private UUID id;
 
     private UUID userId;
+
+    @Enumerated(EnumType.STRING)
+    private OfferChannel channel = OfferChannel.DISCOVERY;
+
+    /**
+     * The conversation a {@code CHAT} offer was made in; null for discovery.
+     */
+    private UUID chatId;
 
     @Enumerated(EnumType.STRING)
     private AgentType agentType;
@@ -41,6 +50,13 @@ public class InterestOffer {
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(columnDefinition = "uuid[]")
     private List<UUID> sourceMemoryIds;
+
+    /**
+     * The user messages a {@code CHAT} offer quoted as evidence; null for discovery.
+     */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(columnDefinition = "uuid[]")
+    private List<UUID> sourceMessageIds;
 
     private double confidence;
 
@@ -67,6 +83,22 @@ public class InterestOffer {
 
     public void setUserId(UUID userId) {
         this.userId = userId;
+    }
+
+    public OfferChannel getChannel() {
+        return channel;
+    }
+
+    public void setChannel(OfferChannel channel) {
+        this.channel = channel;
+    }
+
+    public UUID getChatId() {
+        return chatId;
+    }
+
+    public void setChatId(UUID chatId) {
+        this.chatId = chatId;
     }
 
     public AgentType getAgentType() {
@@ -115,6 +147,14 @@ public class InterestOffer {
 
     public void setSourceMemoryIds(List<UUID> sourceMemoryIds) {
         this.sourceMemoryIds = sourceMemoryIds;
+    }
+
+    public List<UUID> getSourceMessageIds() {
+        return sourceMessageIds;
+    }
+
+    public void setSourceMessageIds(List<UUID> sourceMessageIds) {
+        this.sourceMessageIds = sourceMessageIds;
     }
 
     public double getConfidence() {

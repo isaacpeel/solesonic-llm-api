@@ -242,7 +242,7 @@ public class UserControllerTest {
                 .andExpect(jsonPath("$.timeZone").value("America/Chicago"))
                 .andExpect(jsonPath("$.chatSimilarityThreshold").value(0.5));
 
-        verify(userPreferencesService).patch(userId, new com.solesonic.model.user.UserPreferencesPatch("America/Chicago"));
+        verify(userPreferencesService).patch(userId, new com.solesonic.model.user.UserPreferencesPatch("America/Chicago", null));
     }
 
     @Test

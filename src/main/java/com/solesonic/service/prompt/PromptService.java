@@ -1,6 +1,8 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.config.session.SharedSessionSettings;
+import com.solesonic.security.SecurityConfig;
 import com.solesonic.exception.ChatException;
 import com.solesonic.service.flags.FeatureFlag;
 import com.solesonic.service.flags.FlaggedCommands;
@@ -30,6 +32,7 @@ import com.solesonic.service.prompt.AttachmentContextResolver.ImageHandling;
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.LocalToolRegistry;
+import com.solesonic.tools.UndatedWebResultToolCallback;
 import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.AuthenticationTokens;
 import com.solesonic.util.SharedMessageText;
@@ -47,6 +50,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -130,6 +134,18 @@ public class PromptService {
             "web_extract_content"
     );
 
+    /**
+     * The Gmail MCP tools the default chat path offers a user who has connected Google and holds
+     * {@link #GMAIL_AUTHORITY}, the role the MCP server checks on each of them.
+     */
+    private static final Set<String> GMAIL_TOOLS = Set.of(
+            "search_gmail_messages",
+            "list_gmail_messages",
+            "list_gmail_messages_by_label",
+            "get_gmail_message_body"
+    );
+    static final String GMAIL_AUTHORITY = SecurityConfig.ROLE + "mcp-gmail-list";
+
     private final ChatClient chatClient;
     private final SlashCommandService slashCommandService;
     private final SlashCommandRouter slashCommandRouter;
@@ -149,6 +165,7 @@ public class PromptService {
     private final SharedSessionSettings sharedSessionSettings;
     private final FlaggedCommands flaggedCommands;
     private final ExpertsHint expertsHint;
+    private final NbaAgentRoute nbaAgentRoute;
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -182,6 +199,7 @@ public class PromptService {
             SharedSessionSettings sharedSessionSettings,
             FlaggedCommands flaggedCommands,
             ExpertsHint expertsHint,
+            NbaAgentRoute nbaAgentRoute,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -203,6 +221,7 @@ public class PromptService {
         this.sharedSessionSettings = sharedSessionSettings;
         this.flaggedCommands = flaggedCommands;
         this.expertsHint = expertsHint;
+        this.nbaAgentRoute = nbaAgentRoute;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -272,7 +291,17 @@ public class PromptService {
 
         //A shared conversation has no sticky agent: agents are refused there.
         Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId, userId) : Optional.empty();
-        ImageHandling imageHandling = imageHandling(slashCommand, stickyAgent.isPresent());
+
+        //A plain private message with nothing attached that asks for current NBA standings, scores or games goes to
+        //the NBA agent, which reads live data, rather than to the chat model, which searches the web (NbaAgentRoute).
+        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty()
+                && CollectionUtils.isEmpty(chatMessage.attachmentIds())
+                && flaggedCommands.allowed(nbaAgentRoute.agentName(), userId)
+                && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
+                ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
+
+        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent();
+        ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
         //is what lets the scope carry the key to them. A shared message with nothing attached has none.
@@ -283,14 +312,14 @@ public class PromptService {
                                 chatMessage.attachmentIds(), imageHandling));
 
         log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
+                chatId, nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
                 attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
         //After the send path has indexed this turn's documents, so the background run never contends
         //with it for their lease. Only the routes that retrieve: the others would not use the result.
         //In a shared chat it heals the sender's own uploads, under their key.
-        if (retrieves(slashCommand, stickyAgent.isPresent())) {
+        if (retrieves(slashCommand, agentRoute)) {
             chatDocumentHealer.schedule(chatId, userId, chatMessage.attachmentIds());
         }
 
@@ -318,6 +347,14 @@ public class PromptService {
                     AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken);
         }
 
+        if (nbaAgent.isPresent()) {
+            log.info("Routing to A2A agent '{}' for chat {}: the message asks for current NBA standings, scores or games",
+                    nbaAgent.get(), chatId);
+
+            //Not pinned: the next message takes its own route.
+            return a2aAgentService.delegate(chatId, nbaAgent.get(), chatMessage.chatMessage(), authToken);
+        }
+
         log.info("No command or sticky agent, using default system prompt.");
 
         String message = shared == null
@@ -327,7 +364,7 @@ public class PromptService {
         //Tools act as the sender in a shared chat, so generated images and tool progress belong to the
         //sender and the shared chat.
         return streamDefaultSystemPrompt(chatId, userId, message,
-                attachments.attachmentContext(), contextMap, model, llmApiKey, shared);
+                attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared);
     }
 
     /**
@@ -453,6 +490,7 @@ public class PromptService {
                                                    Map<String, Object> contextMap,
                                                    String model,
                                                    LlmApiKey llmApiKey,
+                                                   Authentication authentication,
                                                    SharedPromptOptions shared) {
 
         //Taken before the call, so the lookup that attaches the turn's accounting finds the row the
@@ -471,10 +509,13 @@ public class PromptService {
         //The decision model's hint toward ask_experts (ExpertsHint), asked only when the tool is offered, on the user's key.
         boolean expertsLikely = experts && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
 
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts, expertsLikely)
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts)
                 : sharedSystemPrompt(shared);
 
-        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts) : sharedToolCallbacks();
+        //Never in a shared conversation: the tools would read the sender's mailbox into the room.
+        boolean gmail = shared == null && gmailConnected(userId, authentication);
+
+        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts, gmail) : sharedToolCallbacks();
 
         Advisor retrievalAdvisor = shared == null
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
@@ -496,11 +537,16 @@ public class PromptService {
             promptSpec = promptSpec.messages(new UserMessage(attachmentContext));
         }
 
+        //Last thing the model reads, for this call only: in the system prompt the chat model ignored it.
+        if (expertsLikely) {
+            promptSpec = promptSpec.advisors(new TrailingUserNoteAdvisor(ExpertsHint.LINE));
+        }
+
         return capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture, chatMessageService,
                 liteLlmHeaderRegistry, chatId, since, correlationId);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts, boolean expertsLikely) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
@@ -513,7 +559,7 @@ public class PromptService {
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and A2A agents are external.
         return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
-                !experts ? SEARCH_RULE : expertsLikely ? EXPERTS_RULE + System.lineSeparator() + "- " + ExpertsHint.LINE : EXPERTS_RULE);
+                experts ? EXPERTS_RULE : SEARCH_RULE);
     }
 
     /**
@@ -551,10 +597,27 @@ public class PromptService {
     }
 
     /**
-     * @param experts whether the {@code experts-orchestrator} flag is on for this turn, which adds {@code ask_experts}
+     * Whether the Gmail tools are offered: the user has a Google grant stored and holds the role
+     * the MCP server requires, so the model never sees a tool that could only refuse.
      */
-    private List<ToolCallback> privateToolCallbacks(boolean experts) {
-        List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS));
+    private boolean gmailConnected(UUID userId, Authentication authentication) {
+        boolean hasRole = authentication != null && authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(GMAIL_AUTHORITY::equals);
+
+        return hasRole && userPreferencesService.get(userId).isGoogleAuthentication();
+    }
+
+    /**
+     * @param experts whether the {@code experts-orchestrator} flag is on for this turn, which adds {@code ask_experts}
+     * @param gmail   whether the user has Gmail connected, which adds the {@link #GMAIL_TOOLS}
+     */
+    private List<ToolCallback> privateToolCallbacks(boolean experts, boolean gmail) {
+        List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS)));
+
+        if (gmail) {
+            toolCallbacks.addAll(mcpIdentityProvider.getToolCallbacks(GMAIL_TOOLS));
+        }
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
 
@@ -576,13 +639,25 @@ public class PromptService {
                 .filter(tool -> !GENERATE_IMAGE.equals(tool))
                 .collect(Collectors.toUnmodifiableSet());
 
-        List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(mcpTools));
+        List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(mcpTools)));
 
         if (allowed.contains(GENERATE_IMAGE)) {
             toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         }
 
         return toolCallbacks;
+    }
+
+    /**
+     * The web tools' results end with a note that they are undated unless they say otherwise (see
+     * {@link UndatedWebResultToolCallback}); any other tool is left as it is.
+     */
+    private static List<ToolCallback> undated(List<ToolCallback> toolCallbacks) {
+        return toolCallbacks.stream()
+                .map(toolCallback -> DEFAULT_PROMPT_TOOLS.contains(toolCallback.getToolDefinition().name())
+                        ? new UndatedWebResultToolCallback(toolCallback)
+                        : toolCallback)
+                .toList();
     }
 
     /**

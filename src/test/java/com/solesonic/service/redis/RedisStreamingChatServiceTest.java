@@ -20,6 +20,14 @@ import com.openai.errors.OpenAIIoException;
 import com.openai.errors.RateLimitException;
 import com.openai.models.ErrorObject;
 import com.solesonic.config.JacksonConfig;
+import com.solesonic.model.interest.AgentType;
+import com.solesonic.model.interest.InterestOfferEvent;
+import com.solesonic.model.interest.InterestOfferSummary;
+import com.solesonic.model.interest.OfferChannel;
+import com.solesonic.model.interest.OfferStatus;
+import com.solesonic.service.interest.InChatInterestOffers;
+import com.solesonic.service.interest.InChatOfferSettingsFixture;
+import com.solesonic.service.interest.InChatTurn;
 import com.solesonic.exception.ChatException;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
 import com.solesonic.exception.google.GoogleApiException;
@@ -160,6 +168,9 @@ class RedisStreamingChatServiceTest {
     @Mock
     private PushNotificationService pushNotificationService;
 
+    @Mock
+    private InChatInterestOffers inChatInterestOffers;
+
     private final PendingMessageMetadata pendingMessageMetadata = spy(new PendingMessageMetadata());
 
     private final TurnToolCalls turnToolCalls = spy(new TurnToolCalls());
@@ -186,7 +197,9 @@ class RedisStreamingChatServiceTest {
                 chatModelSelection,
                 pushNotificationService,
                 pendingMessageMetadata,
-                turnToolCalls);
+                turnToolCalls,
+                inChatInterestOffers,
+                InChatOfferSettingsFixture.settings());
 
         published.clear();
 
@@ -200,6 +213,7 @@ class RedisStreamingChatServiceTest {
         when(generatedImageService.forChatSince(any(), any())).thenReturn(List.of());
         when(chatMessageService.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(elicitationService.registerChat(CHAT_ID)).thenReturn(Flux.never());
+        when(inChatInterestOffers.start(any())).thenReturn(Mono.empty());
 
         when(notificationService.recordFailure(any(), anyString(), any())).thenAnswer(invocation ->
                 Map.of("message", invocation.getArgument(1),
@@ -830,6 +844,72 @@ class RedisStreamingChatServiceTest {
         assertThat(eventsOfType(CUSTOM))
                 .extracting(event -> ((CustomEvent) event.payload()).name())
                 .containsExactly("progress");
+    }
+
+    /**
+     * Sends one conversation turn through {@code update}, the only path that starts the turn's hooks, and
+     * waits for its terminal frame.
+     */
+    private UUID conversationTurn(Flux<String> chunks) {
+        UUID userMessageId = UUID.randomUUID();
+        ChatMessage userMessage = new ChatMessage();
+        userMessage.setId(userMessageId);
+
+        when(redisStreamService.getLatestOffset(CHAT_ID, USER_ID)).thenReturn(Mono.just("0"));
+        when(chatMessageService.saveUserMessage(eq(CHAT_ID), eq(USER_ID), any())).thenReturn(userMessage);
+        when(redisStreamService.subscribe(CHAT_ID, USER_ID, "0")).thenReturn(Flux.empty());
+        when(promptService.stream(any(), any(), any(), any())).thenReturn(chunks);
+
+        StepVerifier.create(redisStreamingChatService
+                        .update(CHAT_ID, USER_ID, new ChatRequest("I follow every Formula 1 race", Set.of(), Set.of(), null), authentication))
+                .verifyComplete();
+
+        verify(activeStreamTracker, timeout(2000)).remove(any(), any());
+
+        return userMessageId;
+    }
+
+    private static InterestOfferSummary offer() {
+        return new InterestOfferSummary(UUID.randomUUID(), OfferChannel.CHAT, CHAT_ID, AgentType.NEWS, "Formula 1",
+                "You follow every race.", OfferStatus.PENDING, ZonedDateTime.now(), ZonedDateTime.now().plusDays(3));
+    }
+
+    @Test
+    void aConversationTurnEndsWithTheInterestOfferItPromptedJustBeforeRunFinished() {
+        InterestOfferSummary offer = offer();
+        when(inChatInterestOffers.start(any())).thenReturn(Mono.just(offer));
+
+        UUID userMessageId = conversationTurn(Flux.just("Good answer!"));
+
+        verify(inChatInterestOffers).start(new InChatTurn(USER_ID, CHAT_ID, userMessageId, authentication));
+        assertThat(publishedTypes()).containsExactly(RUN_STARTED, TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT, TEXT_MESSAGE_END,
+                CUSTOM, RUN_FINISHED);
+
+        CustomEvent customEvent = (CustomEvent) eventsOfType(CUSTOM).getFirst().payload();
+        assertThat(customEvent.name()).isEqualTo(InterestOfferEvent.NAME);
+        assertThat(customEvent.value()).isEqualTo(new InterestOfferEvent(offer.id(), "Formula 1"));
+    }
+
+    @Test
+    void anOfferStillBeingReadNeverHoldsTheTurnPastTheDeliveryWait() {
+        when(inChatInterestOffers.start(any())).thenReturn(Mono.never());
+
+        conversationTurn(Flux.just("Good answer!"));
+
+        assertThat(publishedTypes()).containsExactly(RUN_STARTED, TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT, TEXT_MESSAGE_END,
+                RUN_FINISHED);
+    }
+
+    @Test
+    void aFailedTurnCarriesNoInterestOffer() {
+        when(inChatInterestOffers.start(any())).thenReturn(Mono.just(offer()));
+
+        conversationTurn(Flux.error(new TimeoutException("slow")));
+
+        assertThat(eventsOfType(CUSTOM))
+                .extracting(event -> ((CustomEvent) event.payload()).name())
+                .doesNotContain(InterestOfferEvent.NAME);
+        assertThat(publishedTypes()).contains(RUN_ERROR);
     }
 
     /**

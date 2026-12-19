@@ -12,4 +12,6 @@ public interface AgentUpdateRepository extends JpaRepository<AgentUpdate, UUID> 
     Optional<AgentUpdate> findByAgentAndIdempotencyKey(String agent, String idempotencyKey);
 
     long countByUserIdAndCreatedAfter(UUID userId, ZonedDateTime since);
+
+    boolean existsByChatIdAndUserId(UUID chatId, UUID userId);
 }

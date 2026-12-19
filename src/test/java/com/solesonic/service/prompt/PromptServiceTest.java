@@ -1,5 +1,8 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.config.chat.TrailingUserNoteAdvisor;
+import com.solesonic.tools.UndatedWebResultToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.exception.ChatException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
@@ -52,6 +55,9 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.core.Authentication;
+import static org.mockito.Mockito.doReturn;
+import com.solesonic.model.user.UserPreferences;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
@@ -156,6 +162,9 @@ class PromptServiceTest {
     @Mock
     private ExpertsHint expertsHint;
 
+    @Mock
+    private NbaAgentRoute nbaAgentRoute;
+
     private UUID chatId;
     private UUID userId;
 
@@ -186,6 +195,7 @@ class PromptServiceTest {
                 SHARED_SETTINGS,
                 NO_FLAGS,
                 expertsHint,
+                nbaAgentRoute,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -197,6 +207,7 @@ class PromptServiceTest {
 
         lenient().when(authentication.getPrincipal()).thenReturn(jwt);
         lenient().when(jwt.getTokenValue()).thenReturn("token-abc");
+        lenient().when(nbaAgentRoute.agentName()).thenReturn("nba");
 
         //Nothing attached in most tests.
         lenient().when(attachmentContextResolver.resolve(any(), any(), any(), any(), any()))
@@ -467,8 +478,8 @@ class PromptServiceTest {
 
     @Test
     void streamShared_offersExactlyTheConfiguredToolAllowlist() {
-        ToolCallback webSearch = mock(ToolCallback.class);
-        ToolCallback webExtract = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
+        ToolCallback webExtract = webTool("web_extract_content");
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search", "web_extract_content"))).thenReturn(List.of(webSearch, webExtract));
 
@@ -476,13 +487,14 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch, webExtract, imageToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, webExtract, imageToolCallback);
+        assertThat(tools.getValue().subList(0, 2)).allMatch(UndatedWebResultToolCallback.class::isInstance);
     }
 
     @Test
     void streamShared_leavesOutImageGenerationWhenItIsNotAllowlisted() {
         PromptService withoutImages = promptServiceWithSharedTools(Set.of("web_search"));
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search"))).thenReturn(List.of(webSearch));
 
@@ -491,7 +503,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch);
         verify(localToolRegistry, never()).callback(any());
     }
 
@@ -630,11 +642,66 @@ class PromptServiceTest {
     }
 
     @Test
+    void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
+        List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
+
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback);
+        assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
+    }
+
+    @Test
+    void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
+        List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
+
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback);
+        verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
+    }
+
+    @Test
+    void stream_onTheDefaultRoute_leavesOutGmailWithoutTheRole_evenWhenGoogleIsConnected() {
+        stubBasicPromptChain(Flux.just("hello"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(mcpIdentityProvider.getToolCallbacks(DEFAULT_TOOLS)).thenReturn(List.of(webTool));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
+        verify(userPreferencesService, never()).get(userId);
+    }
+
+    private static final Set<String> DEFAULT_TOOLS = Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content");
+    private static final Set<String> GMAIL_TOOLS = Set.of(
+            "search_gmail_messages", "list_gmail_messages", "list_gmail_messages_by_label", "get_gmail_message_body");
+    private final ToolCallback webTool = webTool("web_search");
+    private final ToolCallback gmailSearch = webTool("search_gmail_messages");
+
+    private List<ToolCallback> defaultRouteToolsWithGmailRole(boolean googleConnected) {
+        stubBasicPromptChain(Flux.just("hello"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        doReturn(List.of(new SimpleGrantedAuthority(PromptService.GMAIL_AUTHORITY))).when(authentication).getAuthorities();
+        UserPreferences preferences = new UserPreferences();
+        preferences.setGoogleAuthentication(googleConnected);
+        when(userPreferencesService.get(userId)).thenReturn(preferences);
+        when(mcpIdentityProvider.getToolCallbacks(DEFAULT_TOOLS)).thenReturn(List.of(webTool));
+        lenient().when(mcpIdentityProvider.getToolCallbacks(GMAIL_TOOLS)).thenReturn(List.of(gmailSearch));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
+        verify(requestSpec).tools(tools.capture());
+        return tools.getValue();
+    }
+
+    @Test
     void stream_onTheDefaultRoute_isNotSharedAndKeepsItsOwnToolsAddressAndRetrieval() {
         stubBasicPromptChain(Flux.just("hello"));
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         when(userPreferencesService.getAddress(userId)).thenReturn(null);
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content")))
                 .thenReturn(List.of(webSearch));
 
@@ -648,7 +715,8 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch, imageToolCallback, videoToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback);
+        assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
@@ -666,7 +734,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                NO_FLAGS, expertsHint, "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, expertsHint, nbaAgentRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -766,6 +834,22 @@ class PromptServiceTest {
         when(requestSpec.options(any())).thenReturn(requestSpec);
         when(requestSpec.stream()).thenReturn(streamResponseSpec);
         when(streamResponseSpec.chatResponse()).thenReturn(chatResponses);
+    }
+
+    private static ToolCallback webTool(String name) {
+        ToolCallback toolCallback = mock(ToolCallback.class);
+        lenient().when(toolCallback.getToolDefinition())
+                .thenReturn(ToolDefinition.builder().name(name).description(name).inputSchema("{}").build());
+        return toolCallback;
+    }
+
+    /**
+     * The tools as offered, with each web tool's undated-result wrapper taken off.
+     */
+    private static List<ToolCallback> unwrapped(List<ToolCallback> toolCallbacks) {
+        return toolCallbacks.stream()
+                .map(toolCallback -> toolCallback instanceof UndatedWebResultToolCallback undated ? undated.delegate() : toolCallback)
+                .toList();
     }
 
     private static Flux<ChatResponse> chatResponsesOf(Flux<String> emissions) {
@@ -1000,7 +1084,7 @@ class PromptServiceTest {
      */
     @Test
     void stream_offersTheModelTheLocalGenerateImageTool() {
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of(webSearch));
@@ -1016,10 +1100,10 @@ class PromptServiceTest {
                 .contains("web_search")
                 .doesNotContain(ImageGenerationTool.GENERATE_IMAGE);
 
-        ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
+        ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback));
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback));
     }
 
     /**
@@ -1270,7 +1354,7 @@ class PromptServiceTest {
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.EXPERTS_ORCHESTRATOR, true))),
-                expertsHint, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, nbaAgentRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1294,24 +1378,78 @@ class PromptServiceTest {
     }
 
     /**
-     * With the experts flag on, a message the decision model rates as needing experts adds the hint line to the rule.
+     * With the experts flag on, a message the decision model rates as needing experts ends with the hint for the model
+     * call: the system prompt keeps the plain rule.
      */
     @Test
-    void stream_withExpertsOn_addsTheHintWhenTheDecisionModelRatesTheMessageAsNeedingExperts() {
+    void stream_withExpertsOn_endsTheMessageWithTheHintWhenTheDecisionModelRatesItAsNeedingExperts() {
         when(expertsHint.applies("Who won the Celtics game last night?")).thenReturn(true);
 
         assertThat(systemPromptWithExperts("Who won the Celtics game last night?"))
                 .contains("call ask_experts with a question that stands on its own")
-                .contains(ExpertsHint.LINE);
+                .doesNotContain(ExpertsHint.LINE);
+
+        verify(requestSpec).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof TrailingUserNoteAdvisor));
     }
 
     @Test
-    void stream_withExpertsOn_keepsThePlainRuleWhenTheMessageDoesNotNeedThem() {
+    void stream_withExpertsOn_addsNoHintWhenTheMessageDoesNotNeedThem() {
         when(expertsHint.applies("Write a haiku about autumn")).thenReturn(false);
 
         assertThat(systemPromptWithExperts("Write a haiku about autumn"))
                 .contains("call ask_experts")
                 .doesNotContain(ExpertsHint.LINE);
+
+        verify(requestSpec, never()).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof TrailingUserNoteAdvisor));
+    }
+
+    /**
+     * A plain message asking for current NBA standings goes to the NBA agent, unpinned, and never reaches the chat model.
+     */
+    @Test
+    void stream_aCurrentNbaQuestionGoesToTheNbaAgent() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(nbaAgentRoute.applies("Tell me the NBA standings")).thenReturn(true);
+        when(a2aAgentService.delegate(eq(chatId), eq("nba"), anyString(), any())).thenReturn(Flux.just("standings"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Tell me the NBA standings", Set.of(), Set.of(), null), authentication))
+                .expectNext("standings")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(chatId, "nba", "Tell me the NBA standings", "token-abc");
+        verify(a2aStickyAgentService, never()).activate(any(), any());
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void stream_anyOtherMessageTakesTheDefaultRoute() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(nbaAgentRoute.applies("Who has the most NBA titles?")).thenReturn(false);
+        stubBasicPromptChain(Flux.just("Celtics"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Who has the most NBA titles?", Set.of(), Set.of(), null), authentication))
+                .expectNext("Celtics")
+                .verifyComplete();
+
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString(), any());
+    }
+
+    /**
+     * A chat pinned to an agent stays with it: the decision model isn't asked.
+     */
+    @Test
+    void stream_aPinnedChatIsNeverRoutedToTheNbaAgent() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("weather-agent")));
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any())).thenReturn(Flux.just("forecast"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Tell me the NBA standings", Set.of(), Set.of(), null), authentication))
+                .expectNext("forecast")
+                .verifyComplete();
+
+        verify(nbaAgentRoute, never()).applies(anyString());
     }
 
     /**

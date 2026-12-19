@@ -65,6 +65,7 @@ public class UserPreferencesService {
         newPreferences.setChatSimilarityThreshold(chatSimilarityThreshold);
         newPreferences.setUserSimilarityThreshold(userSimilarityThreshold);
         newPreferences.setGlobalSimilarityThreshold(globalSimilarityThreshold);
+        newPreferences.setInterestSuggestionsInChat(true);
         newPreferences.setCreated(ZonedDateTime.now());
         newPreferences.setUpdated(ZonedDateTime.now());
 
@@ -119,12 +120,20 @@ public class UserPreferencesService {
     public UserPreferences patch(UUID userId, UserPreferencesPatch patch) {
         log.info("Patching user preferences");
 
-        if (patch.timeZone() == null) {
+        if (patch.timeZone() == null && patch.interestSuggestionsInChat() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No recognised preference fields in patch");
         }
 
         UserPreferences userPreferences = get(userId);
-        userPreferences.setTimeZone(validTimeZone(patch.timeZone()));
+
+        if (patch.timeZone() != null) {
+            userPreferences.setTimeZone(validTimeZone(patch.timeZone()));
+        }
+
+        if (patch.interestSuggestionsInChat() != null) {
+            userPreferences.setInterestSuggestionsInChat(patch.interestSuggestionsInChat());
+        }
+
         userPreferences.setUpdated(ZonedDateTime.now());
 
         return applyAuthenticationFlags(userPreferencesRepository.save(userPreferences));
@@ -217,6 +226,7 @@ public class UserPreferencesService {
     private void preserveExistingTokens(UUID userId, UserPreferences userPreferences) {
         boolean missingAtlassianToken = userPreferences.getAtlassianAccessToken() == null;
         boolean missingGoogleToken = userPreferences.getGoogleAccessToken() == null;
+        boolean missingInterestSuggestions = userPreferences.getInterestSuggestionsInChat() == null;
 
         userPreferencesRepository.findByUserId(userId).ifPresent(existingPreferences -> {
             if (missingAtlassianToken) {
@@ -226,7 +236,16 @@ public class UserPreferencesService {
             if (missingGoogleToken) {
                 userPreferences.setGoogleAccessToken(existingPreferences.getGoogleAccessToken());
             }
+
+            if (missingInterestSuggestions) {
+                userPreferences.setInterestSuggestionsInChat(existingPreferences.getInterestSuggestionsInChat());
+            }
         });
+
+        // The column is not null: a first save without the field takes the default.
+        if (userPreferences.getInterestSuggestionsInChat() == null) {
+            userPreferences.setInterestSuggestionsInChat(true);
+        }
     }
 
     public void save(UUID userId, AtlassianAccessToken atlassianAccessToken) {

@@ -17,13 +17,17 @@ import java.util.Map;
  * {@code small} called {@code ask_experts} for 17 of 20, and sent no more of the other 20 there. It is a hint, not a
  * route: the chat model still chooses, so a wrong guess costs little.
  * <p>
+ * Qwen4 ({@code large}, which {@code auto} routes to) ignored that hint in the system prompt for all 16 expert questions
+ * of a 26-message set (2026-12-14). The firmer {@link #LINE}, appended to the user message for the model call only
+ * ({@code TrailingUserNoteAdvisor}), got 16 of 16 (32 of 32 over two runs), the other 10 unchanged.
+ * <p>
  * Blocking; call it inside the turn's credential scope, which carries the user's key. No answer is no hint.
  */
 @Service
 public class ExpertsHint {
 
-    static final String LINE = "This message likely needs current or specialist information: call ask_experts with a "
-            + "question that stands on its own.";
+    static final String LINE = "**This message needs current or specialist information. Call ask_experts first, with a "
+            + "question that stands on its own, before any web search. Use web search only if the experts can't answer.**";
 
     static final Noul NEEDS_EXPERTS = Noul.builder()
             .instructions("Does answering this message well need current or specialist information that an assistant "

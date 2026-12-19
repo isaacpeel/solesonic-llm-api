@@ -20,6 +20,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
            """)
     List<ChatMessage> findByChatId(UUID chatId);
 
+    long countByChatIdAndMessageType(UUID chatId, MessageType messageType);
+
     Optional<ChatMessage> findByChatIdAndElicitationId(UUID chatId, UUID elicitationId);
 
     /**

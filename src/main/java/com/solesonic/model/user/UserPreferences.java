@@ -31,6 +31,12 @@ public class UserPreferences {
 
     private String timeZone;
 
+    /**
+     * Whether conversations may offer news about something the user follows. A body without it, from a
+     * client that predates it, keeps the stored value: see {@code UserPreferencesService}.
+     */
+    private Boolean interestSuggestionsInChat;
+
     @Transient
     private boolean atlassianAuthentication;
 
@@ -131,6 +137,14 @@ public class UserPreferences {
 
     public void setTimeZone(String timeZone) {
         this.timeZone = timeZone;
+    }
+
+    public Boolean getInterestSuggestionsInChat() {
+        return interestSuggestionsInChat;
+    }
+
+    public void setInterestSuggestionsInChat(Boolean interestSuggestionsInChat) {
+        this.interestSuggestionsInChat = interestSuggestionsInChat;
     }
 
     public AtlassianAccessToken getAtlassianAccessToken() {

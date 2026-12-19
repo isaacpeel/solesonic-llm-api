@@ -39,6 +39,27 @@ public class InterestOfferWithdrawal {
         }
     }
 
+    /**
+     * Takes back the question a conversation prompted when the conversation is deleted. Joins the
+     * caller's transaction.
+     */
+    @Transactional
+    public void withdrawForChat(UUID userId, UUID chatId) {
+        if (interestOfferRepository.withdrawForChat(userId, chatId, ZonedDateTime.now(clock)) > 0) {
+            log.info("Withdrew the offer of chat {} for user {}: the chat is gone", chatId, userId);
+        }
+    }
+
+    /**
+     * Takes back a question that quoted a message the user deleted. Joins the caller's transaction.
+     */
+    @Transactional
+    public void withdrawForMessage(UUID userId, UUID chatMessageId) {
+        if (interestOfferRepository.withdrawForMessage(userId, chatMessageId, ZonedDateTime.now(clock)) > 0) {
+            log.info("Withdrew an offer for user {}: message {} it quoted is gone", userId, chatMessageId);
+        }
+    }
+
     @Transactional
     public int withdrawAllOrphaned() {
         return interestOfferRepository.withdrawAllOrphaned(ZonedDateTime.now(clock));

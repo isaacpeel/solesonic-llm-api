@@ -198,7 +198,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserPreferences result = userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch("America/Chicago"));
+                new com.solesonic.model.user.UserPreferencesPatch("America/Chicago", null));
 
         assertThat(result.getTimeZone()).isEqualTo("America/Chicago");
         assertThat(result.getChatSimilarityThreshold()).isEqualTo(defaultChatSimilarityThreshold);
@@ -210,7 +210,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
 
         assertThatThrownBy(() -> userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch("Not/AZone")))
+                new com.solesonic.model.user.UserPreferencesPatch("Not/AZone", null)))
                 .isInstanceOf(ResponseStatusException.class);
 
         verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
@@ -219,10 +219,50 @@ public class UserPreferencesServiceTest {
     @Test
     void testPatchRejectsEmptyPatch() {
         assertThatThrownBy(() -> userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch(null)))
+                new com.solesonic.model.user.UserPreferencesPatch(null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("400");
 
         verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void patchTurnsInChatInterestSuggestionsOffAndLeavesTheTimeZoneAlone() {
+        userPreferences.setTimeZone("Europe/Paris");
+        userPreferences.setInterestSuggestionsInChat(true);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, false));
+
+        assertThat(result.getInterestSuggestionsInChat()).isFalse();
+        assertThat(result.getTimeZone()).isEqualTo("Europe/Paris");
+    }
+
+    @Test
+    void aFullUpdateWithoutTheSuggestionsFlagKeepsTheStoredValue() {
+        UserPreferences stored = new UserPreferences();
+        stored.setUserId(userId);
+        stored.setInterestSuggestionsInChat(false);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(stored));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences fromAnOlderClient = new UserPreferences();
+        fromAnOlderClient.setTimeZone("America/Chicago");
+
+        UserPreferences result = userPreferencesService.update(userId, fromAnOlderClient);
+
+        assertThat(result.getInterestSuggestionsInChat()).isFalse();
+    }
+
+    @Test
+    void aFirstSaveWithoutTheSuggestionsFlagTurnsThemOn() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(userPreferencesRepository.saveAndFlush(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.save(userId, new UserPreferences());
+
+        assertThat(result.getInterestSuggestionsInChat()).isTrue();
     }
 }

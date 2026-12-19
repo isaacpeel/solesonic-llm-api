@@ -45,17 +45,20 @@ public class InterestScanService {
     private final InterestOfferRepository interestOfferRepository;
     private final InterestAgentRepository interestAgentRepository;
     private final InterestSettings interestSettings;
+    private final OfferBackoff offerBackoff;
     private final Clock clock;
 
     public InterestScanService(InterestScanRepository interestScanRepository,
                                InterestOfferRepository interestOfferRepository,
                                InterestAgentRepository interestAgentRepository,
                                InterestSettings interestSettings,
+                               OfferBackoff offerBackoff,
                                Clock clock) {
         this.interestScanRepository = interestScanRepository;
         this.interestOfferRepository = interestOfferRepository;
         this.interestAgentRepository = interestAgentRepository;
         this.interestSettings = interestSettings;
+        this.offerBackoff = offerBackoff;
         this.clock = clock;
     }
 
@@ -83,7 +86,8 @@ public class InterestScanService {
      * Writes the result of one user's discovery and advances the cursor, in one transaction that first
      * re-locks the scan row. The result is discarded when the row is no longer the claim it was read
      * under — gone, or no longer in progress — and the candidate alone is dropped when the user has
-     * since been asked something else or gained an agent for that topic: the cursor still advances.
+     * since been asked something else (in a conversation too), is still within the backed-off cooldown,
+     * or gained an agent for that topic: the cursor still advances.
      *
      * @param candidate the best valid candidate, or null when there was none
      * @return the offer created, which is the caller's to push once this has committed
@@ -99,7 +103,9 @@ public class InterestScanService {
 
         InterestScan interestScan = locked.get();
         ZonedDateTime now = ZonedDateTime.now(clock);
-        UUID offerId = candidate != null && stillOfferable(userId, candidate, now) ? offer(userId, candidate, now) : null;
+        UUID offerId = candidate != null && stillOfferable(userId, candidate, interestScan.getLastOffered(), now)
+                ? offer(userId, candidate, now)
+                : null;
 
         if (offerId != null) {
             interestScan.setLastOffered(now);
@@ -131,8 +137,12 @@ public class InterestScanService {
         });
     }
 
-    private boolean stillOfferable(UUID userId, ValidCandidate candidate, ZonedDateTime now) {
+    private boolean stillOfferable(UUID userId, ValidCandidate candidate, ZonedDateTime lastOffered, ZonedDateTime now) {
         if (interestOfferRepository.existsByUserIdAndStatus(userId, OfferStatus.PENDING)) {
+            return false;
+        }
+
+        if (!offerBackoff.allows(userId, lastOffered, now)) {
             return false;
         }
 

@@ -9,10 +9,12 @@ import com.solesonic.model.a2a.A2AElicitationExtension;
 import com.solesonic.model.a2a.A2AParticipantMessage;
 import com.solesonic.model.a2a.A2AParticipantsExtension;
 import com.solesonic.model.a2a.A2APrompt;
+import com.solesonic.model.a2a.A2AResponseMetadataExtension;
 import com.solesonic.model.a2a.A2ASound;
 import com.solesonic.model.a2a.A2ASoundExtension;
 import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.model.chat.ElicitationEvent;
+import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.SoundCue;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.repository.chat.ChatRepository;
@@ -384,6 +386,7 @@ public class A2AAgentService {
                 } else if (state.isFinal()) {
                     a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
                     emitArtifactsIfAny(turn, task.artifacts());
+                    turn.modelCalls(A2AResponseMetadataExtension.calls(task.metadata(), jsonMapper));
                     complete(turn, state);
                 }
             }
@@ -429,6 +432,7 @@ public class A2AAgentService {
 
                     if (statusEvent.isFinal() || state.isFinal()) {
                         a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
+                        turn.modelCalls(A2AResponseMetadataExtension.calls(statusEvent.metadata(), jsonMapper));
                         complete(turn, state);
                     }
                 }
@@ -536,7 +540,11 @@ public class A2AAgentService {
         }
     }
 
-    private void saveReply(UUID chatId, String reply) {
+    /**
+     * The model calls the agent reported, when it reported any, are saved with the reply like a chat
+     * model's own, so the reply shows its model and speed.
+     */
+    private void saveReply(UUID chatId, String reply, List<ModelCallMetadata> modelCalls) {
         if (StringUtils.isBlank(reply)) {
             return;
         }
@@ -545,6 +553,11 @@ public class A2AAgentService {
         chatMessage.setChatId(chatId);
         chatMessage.setMessageType(MessageType.ASSISTANT);
         chatMessage.setMessage(reply.trim());
+
+        if (!modelCalls.isEmpty()) {
+            chatMessage.setResponseMetadata(A2AResponseMetadataExtension.responseMetadata(modelCalls));
+            chatMessage.setResponseMetadataCalls(modelCalls);
+        }
 
         chatMessageService.save(chatMessage);
     }
@@ -571,6 +584,8 @@ public class A2AAgentService {
         private volatile Consumer<Message> sender = _ -> {
         };
         private volatile Map<String, Object> callerMetadata = Map.of();
+        /* Reported on the task's final status, so only the reply's last segment carries them. */
+        private volatile List<ModelCallMetadata> modelCalls = List.of();
 
         private DelegatedTurn(UUID chatId, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
             this.chatId = chatId;
@@ -583,6 +598,10 @@ public class A2AAgentService {
          * Sent again with every answer to a prompt, so the agent knows the caller on each message of
          * the task, not only the first.
          */
+        void modelCalls(List<ModelCallMetadata> modelCalls) {
+            this.modelCalls = modelCalls;
+        }
+
         void callerMetadata(Map<String, Object> callerMetadata) {
             this.callerMetadata = callerMetadata;
         }
@@ -774,7 +793,7 @@ public class A2AAgentService {
                 segment.setLength(0);
             }
 
-            saveReply(chatId, reply);
+            saveReply(chatId, reply, modelCalls);
         }
     }
 }
