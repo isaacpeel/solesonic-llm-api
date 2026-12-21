@@ -17,7 +17,13 @@ public enum FeatureFlag {
      * The expert orchestrator: the {@code ask_experts} tool, the {@code /experts} agent command and the experts rule
      * in the system prompt.
      */
-    EXPERTS_ORCHESTRATOR("experts-orchestrator", Set.of("experts", "ask_experts"));
+    EXPERTS_ORCHESTRATOR("experts-orchestrator", Set.of("experts", "ask_experts")),
+
+    /**
+     * The Jira expert: the pre-turn Jira route ({@code JiraRoute}), the jira agent as a handoff target and as a
+     * pinned agent. While it is off for a user, a chat pinned to the jira agent is released.
+     */
+    JIRA_EXPERT("jira-expert", Set.of("jira"));
 
     private final String flagName;
     private final Set<String> commands;

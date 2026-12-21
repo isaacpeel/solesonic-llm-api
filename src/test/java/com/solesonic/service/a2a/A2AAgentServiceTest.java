@@ -675,6 +675,43 @@ class A2AAgentServiceTest {
     }
 
     /**
+     * The A2A client reports the first exchange's stream ending (when the answer is sent) as a null error. The turn
+     * goes on: the reply to the answer streams into it and it finishes normally.
+     */
+    @Test
+    void theFirstStreamEndingWhenTheAnswerIsSentDoesNotEndTheTurn() {
+        promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("decision", "approve"))));
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+
+        List<Message> sent = new ArrayList<>();
+
+        StepVerifier.create(turnOf(turn -> {
+                    turn.start(outgoing -> {
+                        sent.add(outgoing);
+
+                        if (sent.size() == 2) {
+                            agentService.streamError(turn, null);
+                            agentService.handleEvent(turn, text("task-3", "Moved 5 issues to Cancelled"));
+                            agentService.handleEvent(turn, status("task-3", TaskState.TASK_STATE_COMPLETED));
+                        }
+                    }, agentService.firstMessage(CHAT_ID, "close xero issues", "task-3"));
+
+                    agentService.handleEvent(turn, prompt("task-3"));
+                }))
+                .expectNext("Moved 5 issues to Cancelled")
+                .verifyComplete();
+
+        assertThat(savedReplies()).containsExactly("Moved 5 issues to Cancelled");
+    }
+
+    @Test
+    void aRealStreamErrorStillFailsTheTurn() {
+        StepVerifier.create(turnOf(turn -> agentService.streamError(turn, new IllegalStateException("connection lost"))))
+                .expectErrorMessage("connection lost")
+                .verify();
+    }
+
+    /**
      * The continued task's snapshot carries the reply shown before the prompt as well as the new one;
      * the user sees each once.
      */

@@ -18,6 +18,7 @@ import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
 import com.solesonic.service.a2a.A2AAgentService;
+import com.solesonic.service.a2a.A2AHandoffService;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.address.AddressService;
 import com.solesonic.service.chat.ChatMessageService;
@@ -166,6 +167,12 @@ public class PromptService {
     private final FlaggedCommands flaggedCommands;
     private final ExpertsHint expertsHint;
     private final NbaAgentRoute nbaAgentRoute;
+    private final JiraRoute jiraRoute;
+    private final A2AHandoffService a2aHandoffService;
+
+    /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
+    static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
+    static final String INTENT_KEY = "solesonic/intent";
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -200,6 +207,8 @@ public class PromptService {
             FlaggedCommands flaggedCommands,
             ExpertsHint expertsHint,
             NbaAgentRoute nbaAgentRoute,
+            JiraRoute jiraRoute,
+            A2AHandoffService a2aHandoffService,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -222,6 +231,8 @@ public class PromptService {
         this.flaggedCommands = flaggedCommands;
         this.expertsHint = expertsHint;
         this.nbaAgentRoute = nbaAgentRoute;
+        this.jiraRoute = jiraRoute;
+        this.a2aHandoffService = a2aHandoffService;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -294,13 +305,19 @@ public class PromptService {
 
         //A plain private message with nothing attached that asks for current NBA standings, scores or games goes to
         //the NBA agent, which reads live data, rather than to the chat model, which searches the web (NbaAgentRoute).
-        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty()
+        //A plain private message that asks to read or change something in Jira goes to the experts orchestrator with the
+        //Jira intent, which hands the conversation to the jira agent (JiraRoute, A2AHandoffService).
+        boolean jira = slashCommand == null && shared == null && stickyAgent.isEmpty()
+                && flaggedCommands.enabled(FeatureFlag.JIRA_EXPERT, userId, chatId)
+                && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
+
+        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira
                 && CollectionUtils.isEmpty(chatMessage.attachmentIds())
                 && flaggedCommands.allowed(nbaAgentRoute.agentName(), userId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
                 ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
 
-        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent();
+        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira;
         ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
@@ -312,7 +329,7 @@ public class PromptService {
                                 chatMessage.attachmentIds(), imageHandling));
 
         log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
+                chatId, jira ? "Jira route" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
                 attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
@@ -342,9 +359,22 @@ public class PromptService {
             log.info("Routing to sticky A2A agent '{}' for chat {}", stickyAgent.get(), chatId);
 
             //A remote agent takes a single string, so the block is inlined here rather than carried as a
-            //message of its own.
-            return a2aAgentService.delegate(chatId, stickyAgent.get(),
-                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken);
+            //message of its own. When the agent releases the chat, the message is answered on the default route.
+            return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
+                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                    Map.of(), () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
+        }
+
+        if (jira) {
+            log.info("Routing chat {} to '{}' with the Jira intent: the message asks to read or change something in Jira",
+                    chatId, jiraRoute.orchestratorName());
+
+            return a2aHandoffService.delegate(chatId, userId, jiraRoute.orchestratorName(),
+                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                    Map.of(HANDOFF_ALLOWED_KEY, true, INTENT_KEY, jiraRoute.agentName()),
+                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
         }
 
         if (nbaAgent.isPresent()) {

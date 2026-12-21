@@ -6,6 +6,8 @@ import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
 import com.solesonic.model.a2a.A2AElicitationExtension;
+import com.solesonic.model.a2a.A2AHandoff;
+import com.solesonic.model.a2a.A2AHandoffExtension;
 import com.solesonic.model.a2a.A2AParticipantMessage;
 import com.solesonic.model.a2a.A2AParticipantsExtension;
 import com.solesonic.model.a2a.A2APrompt;
@@ -146,8 +148,20 @@ public class A2AAgentService {
      * {@code X-Solesonic-Identity} header. The user's own token still never leaves.
      */
     public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken) {
+        return delegate(chatId, agentName, message, userToken, Map.of(), _ -> {
+        });
+    }
+
+    /**
+     * As {@link #delegate(UUID, String, String, String)}, with {@code extraMetadata} added to the message's metadata
+     * (the delegated route's {@code solesonic/handoff} and {@code solesonic/intent}) and every handoff the agent asks
+     * for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. Acting on it is {@code A2AHandoffService}'s.
+     */
+    public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken,
+                                 Map<String, Object> extraMetadata, Consumer<A2AHandoff> onHandoff) {
         //Resolved here, on the caller's thread, not inside the reactive chain.
-        Map<String, Object> callerMetadata = callerMetadata(chatId);
+        Map<String, Object> callerMetadata = new java.util.LinkedHashMap<>(callerMetadata(chatId));
+        callerMetadata.putAll(extraMetadata);
         UUID owner = callerMetadata.get(USER_ID_METADATA_KEY) instanceof String id ? UUID.fromString(id) : null;
         Function<String, @Nullable ClientCallContext> identity = name -> agentIdentityService.callContext(userToken, name, owner);
 
@@ -162,7 +176,7 @@ public class A2AAgentService {
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
                         activeTaskId -> firstMessage(chatId, message, activeTaskId, callerMetadata), null, callerMetadata,
-                        () -> identity.apply(agentName)))
+                        () -> identity.apply(agentName), onHandoff))
                 .orElseGet(() -> releaseUnavailableAgent(chatId, agentName)));
     }
 
@@ -201,7 +215,8 @@ public class A2AAgentService {
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
                         activeTaskId -> sharedMessage(chatId, participantMessage, activeTaskId),
-                        new SharedMode(participantMessage.participants(), listener), Map.of(), identity))
+                        new SharedMode(participantMessage.participants(), listener), Map.of(), identity, _ -> {
+                        }))
                 .orElseGet(() -> Flux.error(new A2AAgentUnavailableException(agentName))));
     }
 
@@ -210,11 +225,13 @@ public class A2AAgentService {
                                   Function<String, Message> firstMessage,
                                   @Nullable SharedMode sharedMode,
                                   Map<String, Object> callerMetadata,
-                                  Supplier<@Nullable ClientCallContext> identity) {
+                                  Supplier<@Nullable ClientCallContext> identity,
+                                  Consumer<A2AHandoff> onHandoff) {
         return a2aStickyAgentService.getActiveTaskId(chatId)
                 .flatMapMany(activeTaskId -> Flux.create(sink -> {
                     DelegatedTurn turn = turn(chatId, sink, sharedMode);
                     turn.callerMetadata(callerMetadata);
+                    turn.onHandoff(onHandoff);
                     BiConsumer<ClientEvent, AgentCard> consumer = (event, _) -> handleEvent(turn, event);
 
                     JSONRPCTransportConfigBuilder jsonrpcTransportConfigBuilder = new JSONRPCTransportConfigBuilder()
@@ -224,7 +241,7 @@ public class A2AAgentService {
                     Client client = Client.builder(registeredAgent.agentCard())
                             .withTransport(JSONRPCTransport.class, jsonrpcTransportConfigBuilder)
                             .addConsumer(consumer)
-                            .streamingErrorHandler(turn::fail)
+                            .streamingErrorHandler(error -> streamError(turn, error))
                             .build();
 
                     sink.onDispose(() -> {
@@ -237,6 +254,21 @@ public class A2AAgentService {
                     turn.start(outgoing -> client.sendMessage(outgoing, identity.get()),
                             firstMessage.apply(activeTaskId.orElse(null)));
                 }));
+    }
+
+    /**
+     * The A2A client reports the end of a stream to its error handler as a {@code null} error: it does so for the
+     * first exchange's stream as soon as the answer to a prompt is sent on the same task. That is not a failure and
+     * must not end the turn, or the agent's reply to the answer (which arrives on the new stream) is dropped and the
+     * turn never finishes. A stream that really ends without a final state is still caught by the watchdog.
+     */
+    void streamError(DelegatedTurn turn, @Nullable Throwable error) {
+        if (error == null) {
+            log.debug("A2A stream for chat {} ended", turn.chatId);
+            return;
+        }
+
+        turn.fail(error);
     }
 
     Message firstMessage(UUID chatId, String message, @Nullable String activeTaskId) {
@@ -459,6 +491,11 @@ public class A2AAgentService {
 
     private void emitArtifactUpdate(DelegatedTurn turn, TaskArtifactUpdateEvent artifactEvent) {
         Artifact artifact = artifactEvent.artifact();
+
+        if (handoff(turn, artifact)) {
+            return;
+        }
+
         Optional<A2ASound> sound = A2ASoundExtension.sound(artifact, maxSoundBytes);
 
         if (sound.isPresent()) {
@@ -484,7 +521,7 @@ public class A2AAgentService {
         }
 
         for (Artifact artifact : artifacts) {
-            if (turn.soundCued(artifact.artifactId())) {
+            if (turn.soundCued(artifact.artifactId()) || handoff(turn, artifact)) {
                 continue;
             }
 
@@ -506,6 +543,15 @@ public class A2AAgentService {
             turn.recordArtifact(artifact.artifactId(), text, false);
             emitParts(turn, artifact.parts());
         }
+    }
+
+    /**
+     * Whether the artifact is a handoff (reported to the turn, never shown).
+     */
+    private boolean handoff(DelegatedTurn turn, Artifact artifact) {
+        Optional<A2AHandoff> handoff = A2AHandoffExtension.handoff(artifact);
+        handoff.ifPresent(turn::handoff);
+        return handoff.isPresent();
     }
 
     private void emitParts(DelegatedTurn turn, List<Part<?>> parts) {
@@ -584,6 +630,8 @@ public class A2AAgentService {
         private volatile Consumer<Message> sender = _ -> {
         };
         private volatile Map<String, Object> callerMetadata = Map.of();
+        private volatile Consumer<A2AHandoff> onHandoff = _ -> {
+        };
         /* Reported on the task's final status, so only the reply's last segment carries them. */
         private volatile List<ModelCallMetadata> modelCalls = List.of();
 
@@ -604,6 +652,16 @@ public class A2AAgentService {
 
         void callerMetadata(Map<String, Object> callerMetadata) {
             this.callerMetadata = callerMetadata;
+        }
+
+        void onHandoff(Consumer<A2AHandoff> onHandoff) {
+            this.onHandoff = onHandoff;
+        }
+
+        void handoff(A2AHandoff handoff) {
+            log.info("A2A agent asked to {} the conversation in chat {}{}", handoff.action(), chatId,
+                    handoff.isTransfer() ? " to '" + handoff.agent() + "'" : "");
+            onHandoff.accept(handoff);
         }
 
         /**
