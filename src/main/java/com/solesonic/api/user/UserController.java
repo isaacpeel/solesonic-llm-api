@@ -2,12 +2,14 @@ package com.solesonic.api.user;
 
 import com.solesonic.model.user.AvatarFramingError;
 import com.solesonic.model.user.AvatarFramingRequest;
+import com.solesonic.model.user.Passkey;
 import com.solesonic.model.user.UserAvatarRequest;
 import com.solesonic.model.user.UserPreferences;
 import com.solesonic.model.user.UserPreferencesPatch;
 import com.solesonic.service.security.ResourceOwnershipService;
 import com.solesonic.service.user.AvatarFramingService;
 import com.solesonic.service.user.AvatarRejectedException;
+import com.solesonic.service.user.KeycloakUserClient;
 import com.solesonic.service.user.UserAvatarService;
 import com.solesonic.service.user.UserPreferencesService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -34,15 +37,18 @@ public class UserController {
     private final ResourceOwnershipService resourceOwnershipService;
     private final UserAvatarService userAvatarService;
     private final AvatarFramingService avatarFramingService;
+    private final KeycloakUserClient keycloakUserClient;
 
     public UserController(UserPreferencesService userPreferencesService,
                           ResourceOwnershipService resourceOwnershipService,
                           UserAvatarService userAvatarService,
-                          AvatarFramingService avatarFramingService) {
+                          AvatarFramingService avatarFramingService,
+                          KeycloakUserClient keycloakUserClient) {
         this.userPreferencesService = userPreferencesService;
         this.resourceOwnershipService = resourceOwnershipService;
         this.userAvatarService = userAvatarService;
         this.avatarFramingService = avatarFramingService;
+        this.keycloakUserClient = keycloakUserClient;
     }
 
     @GetMapping("/{userId}/preferences")
@@ -160,5 +166,17 @@ public class UserController {
         }
 
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Lists the caller's passkeys. Adding and removing them happens on Keycloak's own pages.
+     */
+    @GetMapping("/{userId}/passkeys")
+    public ResponseEntity<List<Passkey>> passkeys(@PathVariable UUID userId, HttpServletRequest request) {
+        if (!resourceOwnershipService.isOwner(userId, request)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        return ResponseEntity.ok(keycloakUserClient.findPasskeys(userId));
     }
 }

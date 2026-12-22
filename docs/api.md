@@ -1465,6 +1465,23 @@ the stored tokens are preserved. Disconnecting is an explicit action
 
 ---
 
+## User Passkeys
+
+### List Passkeys
+
+- **Endpoint**: `GET /users/{userId}/passkeys`
+- **Path Parameters**:
+  - `userId` (UUID): Must be the authenticated subject
+- **Response**: `200` with an array of `{id, label, createdAt}`, empty when the user has none. Key
+  material is never returned.
+- **Errors**: `403` for another user's id. If Keycloak cannot be read the request fails; an outage is
+  never reported as an empty list.
+
+Passkeys are added and removed on Keycloak's own pages, through the application-initiated actions
+`webauthn-register-passwordless` and `delete_credential:<id>`. This API does neither.
+
+---
+
 ## User Memory
 
 Durable facts, preferences and standing instructions learned about a user from their own

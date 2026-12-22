@@ -1,6 +1,7 @@
 package com.solesonic.service.user;
 
 import com.solesonic.model.user.KeycloakAccount;
+import com.solesonic.model.user.Passkey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -8,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -147,5 +149,36 @@ class KeycloakUserClientTest {
 
         assertThat(keycloakUserClient.findPicture(USER_ID)).isEmpty();
         assertThat(keycloakUserClient.findPicture(USER_ID)).isEmpty();
+    }
+
+    @Test
+    void findPasskeysKeepsOnlyPasswordlessCredentials() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withSuccess("""
+                        [
+                          {"id":"password-1","type":"password","createdDate":1,"credentialData":"{}"},
+                          {"id":"second-factor-1","type":"webauthn","userLabel":"Key","createdDate":2,"credentialData":"{}"},
+                          {"id":"passkey-1","type":"webauthn-passwordless","userLabel":"Phone","createdDate":1766361600000,"credentialData":"{}"}
+                        ]
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(keycloakUserClient.findPasskeys(USER_ID))
+                .containsExactly(new Passkey("passkey-1", "Phone", Instant.ofEpochMilli(1766361600000L)));
+    }
+
+    @Test
+    void findPasskeysIsEmptyForAMissingUser() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(keycloakUserClient.findPasskeys(USER_ID)).isEmpty();
+    }
+
+    @Test
+    void findPasskeysThrowsOnAnyOtherFailure() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> keycloakUserClient.findPasskeys(USER_ID)).isInstanceOf(IllegalStateException.class);
     }
 }

@@ -1,12 +1,15 @@
 package com.solesonic.service.user;
 
 import com.solesonic.model.user.KeycloakAccount;
+import com.solesonic.model.user.KeycloakCredential;
+import com.solesonic.model.user.Passkey;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +32,12 @@ public class KeycloakUserClient {
     static final String PICTURE_ATTRIBUTE = "picture";
 
     private static final ParameterizedTypeReference<Map<String, Object>> USER_REPRESENTATION =
+            new ParameterizedTypeReference<>() {
+            };
+
+    private static final String PASSKEY_CREDENTIAL_TYPE = "webauthn-passwordless";
+
+    private static final ParameterizedTypeReference<List<KeycloakCredential>> CREDENTIALS =
             new ParameterizedTypeReference<>() {
             };
 
@@ -127,6 +136,40 @@ public class KeycloakUserClient {
 
                     return Optional.empty();
                 });
+    }
+
+    /**
+     * @return the user's passkeys, or an empty list when they have none or Keycloak has no such user
+     */
+    public List<Passkey> findPasskeys(UUID userId) {
+        return keycloakAdminRestClient.get()
+                .uri("/users/{userId}/credentials", userId)
+                .exchange((_, response) -> {
+                    if (response.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)) {
+                        return List.of();
+                    }
+
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new IllegalStateException("Keycloak answered " + response.getStatusCode().value() + " for a credential lookup");
+                    }
+
+                    List<KeycloakCredential> credentials = response.bodyTo(CREDENTIALS);
+
+                    if (credentials == null) {
+                        return List.of();
+                    }
+
+                    return credentials.stream()
+                            .filter(credential -> PASSKEY_CREDENTIAL_TYPE.equals(credential.type()))
+                            .map(KeycloakUserClient::toPasskey)
+                            .toList();
+                });
+    }
+
+    private static Passkey toPasskey(KeycloakCredential credential) {
+        Instant createdAt = credential.createdDate() == null ? null : Instant.ofEpochMilli(credential.createdDate());
+
+        return new Passkey(credential.id(), credential.userLabel(), createdAt);
     }
 
     private Map<String, Object> fetchUserRepresentation(UUID userId) {
