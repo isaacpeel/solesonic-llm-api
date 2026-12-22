@@ -592,6 +592,23 @@ class ChatMessageServiceTest {
     }
 
     /**
+     * The buffer still holds the deleted reply's frames, and a chat left ending in a user message is
+     * one a client tries to resume, which would replay the reply.
+     */
+    @Test
+    void deleteDiscardsTheFinishedStreamThatCouldReplayTheMessage() {
+        UUID ownerId = UUID.randomUUID();
+        ChatMessage message = chatMessage(MessageType.ASSISTANT, "the answer");
+
+        when(chatService.requireOwned(chatId)).thenReturn(ownerId);
+        when(chatMessageRepository.findById(message.getId())).thenReturn(Optional.of(message));
+
+        chatMessageService.delete(chatId, message.getId());
+
+        verify(chatService).discardFinishedStream(chatId, ownerId);
+    }
+
+    /**
      * The owner comes from the ownership check, never from anything the caller sent, so the forget
      * cannot be pointed at another user's memories.
      */
@@ -657,6 +674,29 @@ class ChatMessageServiceTest {
                 .extracting(exception -> ((ResponseStatusException) exception).getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);
 
+        verify(chatMessageRepository, never()).delete(any(ChatMessage.class));
+    }
+
+    /**
+     * A {@code SYSTEM} row records what happened in the chat (progress, a failure, a cancellation, a
+     * prompt), so it is refused before the cascade touches anything.
+     */
+    @Test
+    void deleteRefusesASystemMessageAndDeletesNothing() {
+        ChatMessage systemMessage = chatMessage(MessageType.SYSTEM, "Chat canceled");
+
+        when(chatMessageRepository.findById(systemMessage.getId())).thenReturn(Optional.of(systemMessage));
+
+        assertThatThrownBy(() -> chatMessageService.delete(chatId, systemMessage.getId()))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(exception -> ((ResponseStatusException) exception).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+
+        verify(chatAttachmentService, never()).deleteForChatMessage(any());
+        verify(generatedImageService, never()).deleteForChatMessage(any());
+        verify(generatedVideoService, never()).deleteForChatMessage(any());
+        verify(userMemoryService, never()).forgetChatMessage(any(), any(), any());
+        verify(chatService, never()).discardFinishedStream(any(), any());
         verify(chatMessageRepository, never()).delete(any(ChatMessage.class));
     }
 

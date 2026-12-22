@@ -823,6 +823,9 @@ forgotten with it, the same way deleting a whole chat forgets it.
 A chat that does not exist, or is not owned by the caller, is `404`. A `messageId` that does not
 belong to `chatId` is also `404`, the same as one that does not exist at all.
 
+A `SYSTEM` message (progress, a failure, a cancellation or an elicitation prompt) can't be deleted on
+its own: it is `409`, and nothing is deleted.
+
 Deleting the in-flight `USER` message of a turn that is still streaming is not guarded against, the
 same as [Delete a Chat](#delete-a-chat): wait for `RUN_FINISHED` first, or send
 [Cancel a Streaming Turn](#cancel-a-streaming-turn).

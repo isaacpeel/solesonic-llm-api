@@ -154,6 +154,10 @@ public class ChatMessageService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Chat message not found: " + messageId));
 
+        if (chatMessage.getMessageType() == MessageType.SYSTEM) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "System messages cannot be deleted");
+        }
+
         log.info("Deleting chat message {} from chat {}", messageId, chatId);
 
         chatAttachmentService.deleteForChatMessage(messageId);
@@ -162,6 +166,8 @@ public class ChatMessageService {
         userMemoryService.forgetChatMessage(chatId, messageId, userId);
 
         chatMessageRepository.delete(chatMessage);
+
+        chatService.discardFinishedStream(chatId, userId);
     }
 
     public void updateElicitationResponse(UUID chatId, UUID elicitationId, Map<String, Object> elicitationResponse) {

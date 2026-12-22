@@ -548,4 +548,35 @@ class ChatServiceTest {
                 org.springframework.data.domain.Limit.of(ChatService.MAX_SHARED_CHATS_IN_HISTORY));
         assertThat(ChatService.MAX_SHARED_CHATS_IN_HISTORY).isEqualTo(500);
     }
+
+    @Test
+    void discardFinishedStreamDropsTheBufferOfAFinishedTurn() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.just(new RedisStreamService.StreamTail("22-0", "RUN_FINISHED")));
+        when(redisStreamService.deleteStream(CHAT_ID, USER_ID)).thenReturn(Mono.just(true));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService).deleteStream(CHAT_ID, USER_ID);
+    }
+
+    @Test
+    void discardFinishedStreamLeavesARunningTurnAlone() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.just(new RedisStreamService.StreamTail("21-0", "TEXT_MESSAGE_CONTENT")));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService, never()).deleteStream(CHAT_ID, USER_ID);
+    }
+
+    @Test
+    void discardFinishedStreamSwallowsARedisFailure() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.error(new IllegalStateException("redis is down")));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService, never()).deleteStream(CHAT_ID, USER_ID);
+    }
 }

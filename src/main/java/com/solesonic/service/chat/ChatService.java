@@ -14,6 +14,7 @@ import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
+import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.scope.UserRequestContext;
@@ -479,6 +480,21 @@ public class ChatService {
                 .then(redisStreamService.deleteStream(chatId, userId).then())
                 .then(chatModelSelection.clear(chatId))
                 .doOnError(error -> log.warn("Could not discard Redis state for deleted chat {}: {}",
+                        chatId, error.getMessage()))
+                .onErrorComplete()
+                .subscribe();
+    }
+
+    /**
+     * Drops a chat's stream buffer once its last turn is over, so a resume cannot replay a message
+     * that has since been deleted. The buffer of a turn still running is left alone, because that turn
+     * needs it. Best effort: a buffer left behind expires on its own.
+     */
+    public void discardFinishedStream(UUID chatId, UUID userId) {
+        redisStreamService.tail(chatId, userId)
+                .filter(tail -> TerminalEvents.isTerminal(tail.type()))
+                .flatMap(_ -> redisStreamService.deleteStream(chatId, userId))
+                .doOnError(error -> log.warn("Could not discard the finished stream of chat {}: {}",
                         chatId, error.getMessage()))
                 .onErrorComplete()
                 .subscribe();
