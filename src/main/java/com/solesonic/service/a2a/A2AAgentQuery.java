@@ -1,5 +1,6 @@
 package com.solesonic.service.a2a;
 
+import java.util.function.Consumer;
 import com.solesonic.exception.a2a.A2AAgentAccessException;
 import com.solesonic.identity.AgentIdentityService;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
@@ -48,8 +49,8 @@ import java.util.stream.Collectors;
 
 /**
  * Asks a registered A2A agent one question and returns its answer to the caller, for a tool that uses the answer
- * itself. Unlike {@link A2AAgentService#delegate}, nothing reaches the chat but the agent's working statuses (shown as
- * progress): the reply isn't streamed into the chat or saved to its memory, and the chat isn't pinned to the agent.
+ * itself. Unlike {@link A2AAgentService#delegate}, nothing here reaches the chat but the agent's working statuses (shown
+ * as progress): the text goes to the caller, as it arrives when it asks for that, and the chat isn't pinned to the agent.
  * <p>
  * The caller's metadata is the same as on the delegated route (the chat owner's id and time zone), plus
  * {@code solesonic/deadlineSeconds}, so the agent finishes before this call gives up. Blocks until the answer, a
@@ -93,6 +94,16 @@ public class A2AAgentQuery {
      */
     public AgentAnswer ask(UUID chatId, String agentName, String question, Duration timeout,
                            @Nullable String userToken, @Nullable UUID userId) {
+        return ask(chatId, agentName, question, timeout, userToken, userId, _ -> {
+        });
+    }
+
+    /**
+     * As {@link #ask(UUID, String, String, Duration, String, UUID)}, with the answer's text also given to
+     * {@code onText} as it arrives, whatever the outcome turns out to be.
+     */
+    public AgentAnswer ask(UUID chatId, String agentName, String question, Duration timeout,
+                           @Nullable String userToken, @Nullable UUID userId, Consumer<String> onText) {
         ClientCallContext callContext;
 
         try {
@@ -120,7 +131,7 @@ public class A2AAgentQuery {
                 .metadata(Map.copyOf(metadata))
                 .build();
 
-        Collector collector = new Collector(chatId);
+        Collector collector = new Collector(chatId, onText);
         BiConsumer<ClientEvent, AgentCard> consumer = (event, _) -> collector.accept(event);
 
         JSONRPCTransportConfigBuilder transport = new JSONRPCTransportConfigBuilder()
@@ -168,13 +179,17 @@ public class A2AAgentQuery {
      * Gathers one turn's events: artifact text (appended chunks joined), working statuses as progress, and the
      * outcome when the task ends or asks a question.
      */
-    private final class Collector {
+    final class Collector {
         private final UUID chatId;
         private final Map<String, StringBuilder> artifacts = new LinkedHashMap<>();
-        private final CompletableFuture<AgentAnswer> result = new CompletableFuture<>();
+        final CompletableFuture<AgentAnswer> result = new CompletableFuture<>();
 
-        private Collector(UUID chatId) {
+        private final Consumer<String> onText;
+        private String reported = "";
+
+        Collector(UUID chatId, Consumer<String> onText) {
             this.chatId = chatId;
+            this.onText = onText;
         }
 
         synchronized void accept(ClientEvent clientEvent) {
@@ -210,6 +225,19 @@ public class A2AAgentQuery {
                 text.setLength(0);
             }
             text.append(text(artifact.parts()));
+            report();
+        }
+
+        /**
+         * Only what is new: a final snapshot repeats the whole text. Text the agent replaced can't be taken back.
+         */
+        private void report() {
+            String whole = String.join("", artifacts.values());
+
+            if (whole.length() > reported.length() && whole.startsWith(reported)) {
+                onText.accept(whole.substring(reported.length()));
+                reported = whole;
+            }
         }
 
         private void status(TaskStatus status, boolean isFinal) {

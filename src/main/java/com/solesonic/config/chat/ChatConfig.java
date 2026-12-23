@@ -1,5 +1,11 @@
 package com.solesonic.config.chat;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.ai.model.tool.ToolExecutionEligibilityChecker;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.chat.client.autoconfigure.ChatClientBuilderProperties;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import com.solesonic.tools.LiveAnswerToolCallingManager;
 import com.solesonic.config.observability.StreamingTraceCorrelationAdvisor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.ai.chat.client.ChatClient;
@@ -26,6 +32,22 @@ public class ChatConfig {
     @Bean
     public ChatMemory chatMemory(DatabaseChatMemory databaseChatMemory) {
         return databaseChatMemory;
+    }
+
+    /**
+     * Spring AI's own builder, with a tool allowed to write the reply itself ({@link LiveAnswerToolCallingManager}).
+     */
+    @Bean
+    public ToolCallingAdvisor.Builder<?> toolCallingAdvisorBuilder(ChatClientBuilderProperties properties,
+                                                                   ToolCallingManager toolCallingManager,
+                                                                   ObjectProvider<ToolExecutionEligibilityChecker> eligibilityChecker) {
+        ToolCallingAdvisor.Builder<?> builder = ToolCallingAdvisor.builder()
+                .toolCallingManager(new LiveAnswerToolCallingManager(toolCallingManager))
+                .advisorOrder(properties.getToolCalling().getAdvisorOrder());
+
+        eligibilityChecker.ifAvailable(builder::toolExecutionEligibilityChecker);
+
+        return builder;
     }
 
     /**

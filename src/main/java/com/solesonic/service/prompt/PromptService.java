@@ -1,5 +1,7 @@
 package com.solesonic.service.prompt;
 
+import java.util.HashMap;
+import com.solesonic.tools.LiveAnswer;
 import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.security.SecurityConfig;
@@ -579,6 +581,14 @@ public class PromptService {
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
                 : vectorStoreService.sharedRetrievalAugmentationAdvisor(chatId, llmApiKey);
 
+        //Lets ask_experts write the reply itself, as its answer arrives.
+        LiveAnswer liveAnswer = experts ? new LiveAnswer() : null;
+        Map<String, Object> toolContext = new HashMap<>(contextMap);
+
+        if (liveAnswer != null) {
+            toolContext.put(LiveAnswer.LIVE_ANSWER, liveAnswer);
+        }
+
         var promptSpec = chatClient.prompt()
                 .system(defaultSystemPrompt.getContents())
                 .user(message)
@@ -588,7 +598,7 @@ public class PromptService {
                         .param(CONVERSATION_ID, chatId)
                         .param(RESPONSE_METADATA_CAPTURE, responseMetadataCapture)
                 )
-                .toolContext(contextMap)
+                .toolContext(toolContext)
                 .options(chatOptions(model, chatTimeout, correlationId, llmApiKey));
 
         if (StringUtils.isNotEmpty(attachmentContext)) {
@@ -600,8 +610,10 @@ public class PromptService {
             promptSpec = promptSpec.advisors(new TrailingUserNoteAdvisor(ExpertsHint.LINE));
         }
 
-        return capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture, chatMessageService,
-                liteLlmHeaderRegistry, chatId, since, correlationId);
+        Flux<String> content = capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture,
+                chatMessageService, liteLlmHeaderRegistry, chatId, since, correlationId);
+
+        return liveAnswer == null ? content : liveAnswer.mergedInto(content);
     }
 
     private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts) {

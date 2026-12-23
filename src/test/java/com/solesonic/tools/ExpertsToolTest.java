@@ -1,5 +1,6 @@
 package com.solesonic.tools;
 
+import java.util.function.Consumer;
 import com.solesonic.model.a2a.AgentAnswer;
 import com.solesonic.model.a2a.AgentAnswer.Outcome;
 import com.solesonic.service.a2a.A2AAgentQuery;
@@ -63,7 +64,7 @@ class ExpertsToolTest {
 
         String result = tool(true).askExperts("Where can I watch X?", null, toolContext);
 
-        assertThat(result).contains("\"Where to watch\" section").contains("nothing was found").contains("credit line");
+        assertThat(result).contains("where-to-watch line").contains("nothing was found");
     }
 
     @Test
@@ -117,5 +118,57 @@ class ExpertsToolTest {
 
         assertThat(result).contains("aren't available");
         verifyNoInteractions(query);
+    }
+
+    // --- the experts' answer as the reply ---
+
+    private final LiveAnswer liveAnswer = new LiveAnswer();
+    private final ToolContext liveContext = new ToolContext(Map.of(USER_ID, userId, CHAT_ID, chatId, LiveAnswer.LIVE_ANSWER, liveAnswer));
+
+    private void answers(AgentAnswer answer, String... pieces) {
+        liveAnswer.open();
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            Consumer<String> onText = invocation.getArgument(6);
+            List.of(pieces).forEach(onText);
+            return answer;
+        });
+    }
+
+    @Test
+    void theAnswerIsWrittenIntoTheChatAsItArrives() {
+        answers(new AgentAnswer(Outcome.ANSWERED, "Celtics won."), "Celtics ", "won.");
+
+        tool(true).askExperts("Who won?", null, liveContext);
+
+        assertThat(liveAnswer.finished()).isTrue();
+        assertThat(liveAnswer.text()).isEqualTo("Celtics won.");
+    }
+
+    @Test
+    void anAnswerThatNeverStreamedIsWrittenWhole() {
+        answers(new AgentAnswer(Outcome.ANSWERED, "Celtics won."));
+
+        tool(true).askExperts("Who won?", null, liveContext);
+
+        assertThat(liveAnswer.finished()).isTrue();
+        assertThat(liveAnswer.text()).isEqualTo("Celtics won.");
+    }
+
+    @Test
+    void anAnswerThatBreaksOffSaysSo() {
+        answers(AgentAnswer.of(Outcome.TIMED_OUT), "Celtics ");
+
+        tool(true).askExperts("Who won?", null, liveContext);
+
+        assertThat(liveAnswer.finished()).isTrue();
+        assertThat(liveAnswer.text()).isEqualTo("Celtics " + ExpertsTool.CUT_SHORT);
+    }
+
+    @Test
+    void withNothingWrittenTheModelStillHandlesTheOutcome() {
+        answers(new AgentAnswer(Outcome.NEEDS_INPUT, "Which team?"));
+
+        assertThat(tool(true).askExperts("Who won?", null, liveContext)).contains("Which team?").contains("Ask the user");
+        assertThat(liveAnswer.finished()).isFalse();
     }
 }

@@ -1,5 +1,6 @@
 package com.solesonic.mcp.client;
 
+import com.solesonic.tools.LiveAnswer;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -119,6 +120,7 @@ public class IdentityToolCallback implements ToolCallback {
         filteredContextMap.remove(USER_TOKEN);
         filteredContextMap.remove(USER_ID);
         filteredContextMap.remove(REFERENCE_ATTACHMENT_IDS);
+        filteredContextMap.remove(LiveAnswer.LIVE_ANSWER);
 
         ToolContext filteredToolContext = new ToolContext(filteredContextMap);
 

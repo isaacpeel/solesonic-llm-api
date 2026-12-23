@@ -29,8 +29,8 @@ import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 /**
  * {@code ask_experts}: the chat model asking the expert orchestrator (the {@code experts} A2A agent) a question it
  * can't answer well on its own. The orchestrator asks news, sports and research agents and returns one answer with
- * sources; the model then presents it. Nothing is streamed into the chat but the experts' progress, and the chat is
- * not pinned to the orchestrator ({@code /experts} is the route that does that).
+ * sources, which is the turn's reply as it is written ({@link LiveAnswer}); the model presents it only when it called
+ * other tools beside this one. The chat is not pinned to the orchestrator ({@code /experts} is the route that does that).
  * <p>
  * Behind the {@code experts-orchestrator} feature flag: {@code PromptService} offers the tool only while it is on for
  * the user, and the tool checks again. Never offered as a slash command.
@@ -43,6 +43,9 @@ public class ExpertsTool implements LocalTool {
 
     private static final String NOT_AVAILABLE = "The experts aren't available. Answer from what you know or search the web, "
             + "and say so if you're unsure.";
+
+    private static final String WRITTEN = "The experts' answer was given to the user.";
+    static final String CUT_SHORT = "\n\n*This answer was cut short.*";
 
     private final A2AAgentQuery a2aAgentQuery;
     private final FeatureFlags featureFlags;
@@ -64,7 +67,11 @@ public class ExpertsTool implements LocalTool {
             + "time-sensitive questions you can't answer confidently from what you know. It takes 10 to 60 seconds; for "
             + "one quick fact, use web search instead.")
     public String askExperts(@ToolParam(description = "The question on its own, because the experts can't see this "
-                                     + "conversation: resolve 'he', 'that game', 'yesterday' and include names, dates and places.")
+                                     + "conversation: resolve 'he', 'that game', 'yesterday' and include the names and places it is about, "
+                                     + "and how many suggestions they asked for, if they said. Never add the current date, month "
+                                     + "or year to a request for suggestions or recommendations: it would limit the answer to new "
+                                     + "releases. Give a date only when the user's question is about a time, as in 'last night' or "
+                                     + "'this month'.")
                              String question,
                              @ToolParam(required = false, description = "Domains you think apply: news, sports, research. "
                                      + "Leave out if unsure.") List<String> domains,
@@ -97,7 +104,38 @@ public class ExpertsTool implements LocalTool {
         //LocalToolCallback takes the token out of the context and signs the call in as the user instead.
         Authentication caller = SecurityContextHolder.getContext().getAuthentication();
         String userToken = caller != null && caller.getPrincipal() instanceof Jwt jwt ? jwt.getTokenValue() : null;
-        AgentAnswer answer = a2aAgentQuery.ask(chatId, agentName, message, timeout, userToken, userId);
+        LiveAnswer liveAnswer = LiveAnswer.openIn(toolContext);
+
+        if (liveAnswer != null) {
+            AgentAnswer answer = a2aAgentQuery.ask(chatId, agentName, message, timeout, userToken, userId, liveAnswer::add);
+
+            return written(liveAnswer, answer) ? WRITTEN : result(answer);
+        }
+
+        return result(a2aAgentQuery.ask(chatId, agentName, message, timeout, userToken, userId));
+    }
+
+    /**
+     * Whether the reply is written. What was shown can't be taken back, so an answer that broke off ends the turn too.
+     */
+    private static boolean written(LiveAnswer liveAnswer, AgentAnswer answer) {
+        if (!liveAnswer.started()) {
+            if (answer.outcome() != AgentAnswer.Outcome.ANSWERED || StringUtils.isBlank(answer.text())) {
+                return false;
+            }
+
+            liveAnswer.add(answer.text());
+        } else if (answer.outcome() == AgentAnswer.Outcome.NEEDS_INPUT) {
+            liveAnswer.add("\n\n" + answer.text());
+        } else if (answer.outcome() != AgentAnswer.Outcome.ANSWERED) {
+            liveAnswer.add(CUT_SHORT);
+        }
+
+        liveAnswer.finish();
+        return true;
+    }
+
+    private static String result(AgentAnswer answer) {
 
         return switch (answer.outcome()) {
             case ANSWERED -> StringUtils.isBlank(answer.text())
@@ -107,7 +145,7 @@ public class ExpertsTool implements LocalTool {
                     %s
 
                     Present this answer to the user in your own voice. Keep every source link exactly as written, \
-                    keep any "Where to watch" section as written, with its credit line and including titles where \
+                    keep every where-to-watch line and list as written, including titles where \
                     nothing was found, keep its final "Experts consulted" line as the last line of your reply, and don't add facts it \
                     doesn't contain."""
                     .formatted(PromptQuoting.quote(answer.text()));
