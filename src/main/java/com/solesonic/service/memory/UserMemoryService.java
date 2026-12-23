@@ -15,6 +15,7 @@ import com.solesonic.model.memory.UserMemorySummary;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.memory.ChatMemoryReflectionRepository;
+import com.solesonic.repository.memory.MemoryCategoryRepository;
 import com.solesonic.repository.memory.UserMemoryEvidenceRepository;
 import com.solesonic.repository.memory.UserMemoryRepository;
 import com.solesonic.service.interest.InterestOfferWithdrawal;
@@ -73,6 +74,7 @@ public class UserMemoryService {
     private final ChatRepository chatRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MemoryEmbeddingService memoryEmbeddingService;
+    private final MemoryCategoryRepository memoryCategoryRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final InterestOfferWithdrawal interestOfferWithdrawal;
     private final int maxMemoryCharacters;
@@ -87,6 +89,7 @@ public class UserMemoryService {
                              ChatRepository chatRepository,
                              ChatMessageRepository chatMessageRepository,
                              MemoryEmbeddingService memoryEmbeddingService,
+                             MemoryCategoryRepository memoryCategoryRepository,
                              ApplicationEventPublisher applicationEventPublisher,
                              InterestOfferWithdrawal interestOfferWithdrawal,
                              @Value("${solesonic.llm.memory.max-memory-characters}") int maxMemoryCharacters,
@@ -100,6 +103,7 @@ public class UserMemoryService {
         this.chatRepository = chatRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.memoryEmbeddingService = memoryEmbeddingService;
+        this.memoryCategoryRepository = memoryCategoryRepository;
         this.applicationEventPublisher = applicationEventPublisher;
         this.interestOfferWithdrawal = interestOfferWithdrawal;
         this.maxMemoryCharacters = maxMemoryCharacters;
@@ -128,7 +132,12 @@ public class UserMemoryService {
 
         Map<UUID, List<UUID>> chatIdsByMemoryId = chatIdsByMemoryId(userId, memories.getContent());
 
-        return memories.map(memory -> UserMemorySummary.of(memory, chatIdsByMemoryId.getOrDefault(memory.getId(), List.of())));
+        Map<UUID, List<String>> categoriesByMemoryId = memoryCategoryRepository.findPathsByMemoryId(userId,
+                memories.stream().map(UserMemory::getId).toList());
+
+        return memories.map(memory -> UserMemorySummary.of(memory,
+                chatIdsByMemoryId.getOrDefault(memory.getId(), List.of()),
+                categoriesByMemoryId.getOrDefault(memory.getId(), List.of())));
     }
 
     @Transactional(readOnly = true)
@@ -136,7 +145,9 @@ public class UserMemoryService {
         UserMemory memory = userMemoryRepository.findByIdAndUserIdAndStatusIn(memoryId, userId, LIVE_STATUSES)
                 .orElseThrow(() -> notFound(memoryId));
 
-        return UserMemorySummary.of(memory, chatIdsByMemoryId(userId, List.of(memory)).getOrDefault(memoryId, List.of()));
+        return UserMemorySummary.of(memory,
+                chatIdsByMemoryId(userId, List.of(memory)).getOrDefault(memoryId, List.of()),
+                categories(userId, memoryId));
     }
 
     /**
@@ -276,7 +287,7 @@ public class UserMemoryService {
 
         log.info("Created memory {} for user {}", saved.getId(), userId);
 
-        return UserMemorySummary.of(saved, List.of());
+        return UserMemorySummary.of(saved, List.of(), List.of());
     }
 
     /**
@@ -327,7 +338,7 @@ public class UserMemoryService {
                 issuingMessage.getId(), issuingMessage.getTimestamp()));
         applicationEventPublisher.publishEvent(new MemoriesChangedEvent(userId));
 
-        return UserMemorySummary.of(saved, List.of(chatId));
+        return UserMemorySummary.of(saved, List.of(chatId), List.of());
     }
 
     /**
@@ -385,7 +396,7 @@ public class UserMemoryService {
 
         log.info("Edited memory {} for user {}", memoryId, userId);
 
-        return UserMemorySummary.of(saved, List.of());
+        return UserMemorySummary.of(saved, List.of(), categories(userId, memoryId));
     }
 
     /**
@@ -803,6 +814,10 @@ public class UserMemoryService {
         return userMemoryRepository.findByUserIdAndMemoryKeyAndStatus(userId, memory.getMemoryKey(), MemoryStatus.ACTIVE)
                 .filter(holder -> !holder.getId().equals(memory.getId()))
                 .isPresent();
+    }
+
+    private List<String> categories(UUID userId, UUID memoryId) {
+        return memoryCategoryRepository.findPathsByMemoryId(userId, List.of(memoryId)).getOrDefault(memoryId, List.of());
     }
 
     private Map<UUID, List<UUID>> chatIdsByMemoryId(UUID userId, List<UserMemory> memories) {

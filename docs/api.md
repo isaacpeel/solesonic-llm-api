@@ -1529,6 +1529,10 @@ Deleting a conversation or a message forgets what was learned from it — see
 | `GET` | `/memories` | `izzy-bot-admin` | paged `MemorySummary` — every user's |
 | `GET` | `/memories/status` | `izzy-bot-admin` | `MemoryProcessingStatus` |
 | `GET` | `/memories/reflections` | `izzy-bot-admin` | paged `ReflectionSummary` — every user's |
+| `GET` | `/memory-categories` | `izzy-bot-admin` | list of `MemoryCategorySummary` |
+| `POST` | `/memory-categories` | `izzy-bot-admin` | `201`, `MemoryCategorySummary` |
+| `POST` | `/memory-categories/rename` | `izzy-bot-admin` | `204` |
+| `POST` | `/memory-categories/merge` | `izzy-bot-admin` | `204` |
 
 ### UserMemorySummary
 
@@ -1543,11 +1547,15 @@ Deleting a conversation or a message forgets what was learned from it — see
   "created": "2026-10-01T09:00:00Z",
   "updated": "2026-10-01T09:00:00Z",
   "lastConfirmed": "2026-10-12T17:30:00Z",
-  "chatIds": ["chat-uuid"]
+  "chatIds": ["chat-uuid"],
+  "categories": ["measurement.units"]
 }
 ```
 
 `chatIds` names the conversations a memory was learned from, so the panel can link back to them.
+`categories` is what the memory is about, chosen by the memory model in the background, so it is empty
+for a new memory until the categorising job has run. A category is stored without the memory's kind;
+see [Memory Categories](#memory-categories).
 
 ### List a User's Memories
 
@@ -1602,11 +1610,14 @@ again if the user says it again.
 
 - **Endpoint**: `GET /memories` — `izzy-bot-admin` only
 - **Query**: `userId` (optional), `username` (optional), `status` and `kind` (optional, repeatable:
-  `?status=ACTIVE&status=PENDING`), `page` (from `0`), `size` (default `50`), and `sort`
-  (repeatable, `property[,asc|desc]`)
+  `?status=ACTIVE&status=PENDING`), `category` (optional, repeatable), `page` (from `0`), `size`
+  (default `50`), and `sort` (repeatable, `property[,asc|desc]`)
 - **Response**: paged `MemorySummary`, newest change first unless `sort` says otherwise
 - **Errors**: `400` for a `sort` property outside `created`, `updated`, `lastConfirmed`,
-  `confidence`, `kind`, `status`, `origin`, `userId`
+  `confidence`, `kind`, `status`, `origin`, `userId`, or for an invalid `category`
+
+`category` takes in everything under it: `category=tv` lists memories in `tv` and `tv.favorites`, but
+not in `tvs`. A memory in several matching categories is listed once.
 
 Left out, `status` and `kind` mean all values, so `SUPERSEDED` memories are listed too. Memories are
 read-only here: one is changed through its owner's `/users/{userId}/memories/{memoryId}`.
@@ -1687,6 +1698,64 @@ GET /memories?status=ACTIVE&sort=userId,asc&sort=confidence,desc&page=0&size=25
 ```
 GET /memories/reflections?status=FAILED&sort=updated,desc
 ```
+
+### Memory Categories
+
+What memories are about, as dotted paths from general to specific, such as `tv.favorites`. The memory
+model gives every active or pending memory one to five of them, and does so again when its text
+changes. A path has 1 to 4 parts of letters, digits and hyphens, and at most 128 characters. A path and
+everything under it is a *group*.
+
+Paths are normalized before use: lower-cased, trimmed, spaces inside a part made hyphens, and a leading
+kind (`fact.`) removed, because a category is stored without the kind and applies across all three.
+
+All four endpoints are for `izzy-bot-admin` only. A refusal carries a `message` fit to show.
+
+#### List Categories
+
+- **Endpoint**: `GET /memory-categories`
+- **Response**: every category of every user's memories, and every one an administrator added, by path
+
+```json
+[
+  { "path": "tv.favorites", "kinds": ["FACT", "PREFERENCE"], "adminAdded": false },
+  { "path": "work", "kinds": [], "adminAdded": true }
+]
+```
+
+`kinds` are the kinds of the memories in exactly that category, superseded ones included. It is empty for
+a category an administrator added that no memory has yet.
+
+#### Add a Category
+
+- **Endpoint**: `POST /memory-categories`
+- **Request Body**: `{ "path": "tv.favorites" }`
+- **Response**: `201 Created` with the `MemoryCategorySummary`
+- **Errors**: `400` for an invalid path; `409` when it already exists, as a category or as a group
+
+The model is offered an added category for every user's memories. One it made up itself is only offered
+again to the user whose memory it is on.
+
+#### Rename a Category
+
+- **Endpoint**: `POST /memory-categories/rename`
+- **Request Body**: `{ "from": "tv", "to": "television" }`
+- **Response**: `204 No Content`
+- **Errors**: `400` for an invalid path, for a `to` that is `from` or under it, or when something under
+  `from` would no longer be a valid path; `404` when `from` does not exist; `409` when `to` does
+
+Everything under `from` moves with it, for every user and kind.
+
+#### Merge Categories
+
+- **Endpoint**: `POST /memory-categories/merge`
+- **Request Body**: `{ "from": "television", "to": "tv" }`
+- **Response**: `204 No Content`
+- **Errors**: `400` as for a rename; `404` when either does not exist
+
+Memories in `from` and under it move to the matching path under `to`, without duplicates. **A merge
+cannot be undone.** Categories an administrator added under `from` stay so only when `to` was itself
+added by one. Renaming and merging change nothing else about a memory, its `updated` time included.
 
 ---
 

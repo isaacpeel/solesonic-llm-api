@@ -242,6 +242,23 @@ Load-bearing details:
 - **`chat_message_timestamp` on evidence** is what lets reflection refuse to let an older statement
   replace a newer one during backfill.
 
+### Memory categories (V3_54)
+
+| Table | Holds |
+|---|---|
+| `user_memory_category` | One category of one memory: `memory_id`, `user_id`, `path` (`tv.favorites`, without the kind) |
+| `memory_category` | Only the categories an administrator added: `path`, `created` |
+
+- **The list of categories is the union of the two.** One the model made disappears with the last
+  memory that has it; one an administrator added stays.
+- **`(memory_id, user_id) → user_memory (id, user_id)` with `on delete cascade`**, as for evidence, so
+  deleting a memory or purging a user needs nothing extra.
+- **`user_memory.category_hash`** is the md5 of the text that was categorised; a memory whose text no
+  longer matches is categorised again. `category_attempts` counts failures on the text whose md5 is
+  `category_attempt_hash`. Like the embedding columns, none is mapped in the `UserMemory` entity. To
+  redo the categories, clear `category_hash` and set `category_attempts` to `0`.
+- **A group is a prefix match** on `path`, served by a `text_pattern_ops` index.
+
 ### User profile (V3_38, V3_39, V3_40)
 
 `user_profile` holds who each user id belongs to, as their identity provider last described them:

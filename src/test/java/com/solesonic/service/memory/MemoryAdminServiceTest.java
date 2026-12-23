@@ -13,6 +13,7 @@ import com.solesonic.model.memory.UserMemoryEvidence;
 import com.solesonic.model.user.UserFilter;
 import com.solesonic.repository.memory.ChatMemoryReflectionRepository;
 import com.solesonic.repository.memory.MemoryAdminRepository;
+import com.solesonic.repository.memory.MemoryCategoryRepository;
 import com.solesonic.repository.memory.MemoryEmbeddingRepository;
 import com.solesonic.repository.memory.UserMemoryAdminRepository;
 import com.solesonic.repository.memory.UserMemoryEvidenceRepository;
@@ -67,6 +68,9 @@ class MemoryAdminServiceTest {
     private MemoryEmbeddingRepository memoryEmbeddingRepository;
 
     @Mock
+    private MemoryCategoryRepository memoryCategoryRepository;
+
+    @Mock
     private UserProfileService userProfileService;
 
     private MemoryAdminService memoryAdminService;
@@ -78,6 +82,7 @@ class MemoryAdminServiceTest {
                 chatMemoryReflectionRepository,
                 memoryAdminRepository,
                 memoryEmbeddingRepository,
+                memoryCategoryRepository,
                 userProfileService,
                 true,
                 "qwen3.5-9b",
@@ -104,7 +109,7 @@ class MemoryAdminServiceTest {
         when(userMemoryAdminRepository.findByStatusInAndKindIn(EnumSet.allOf(MemoryStatus.class), EnumSet.allOf(MemoryKind.class), NEWEST_FIRST))
                 .thenReturn(new PageImpl<>(List.of(), NEWEST_FIRST, 0));
 
-        assertThat(memoryAdminService.listMemories(null, null, null, List.of(), PageRequest.of(0, 50))).isEmpty();
+        assertThat(memoryAdminService.listMemories(null, null, null, List.of(), null, PageRequest.of(0, 50))).isEmpty();
     }
 
     @Test
@@ -113,7 +118,7 @@ class MemoryAdminServiceTest {
                 EnumSet.allOf(MemoryKind.class), NEWEST_FIRST))
                 .thenReturn(new PageImpl<>(List.of(), NEWEST_FIRST, 0));
 
-        assertThat(memoryAdminService.listMemories(OWNER_ID, null, List.of(MemoryStatus.ACTIVE), null, PageRequest.of(0, 50))).isEmpty();
+        assertThat(memoryAdminService.listMemories(OWNER_ID, null, List.of(MemoryStatus.ACTIVE), null, null, PageRequest.of(0, 50))).isEmpty();
     }
 
     @Test
@@ -123,7 +128,7 @@ class MemoryAdminServiceTest {
                 EnumSet.allOf(MemoryKind.class), NEWEST_FIRST))
                 .thenReturn(new PageImpl<>(List.of(), NEWEST_FIRST, 0));
 
-        assertThat(memoryAdminService.listMemories(null, "sam", null, null, PageRequest.of(0, 50))).isEmpty();
+        assertThat(memoryAdminService.listMemories(null, "sam", null, null, null, PageRequest.of(0, 50))).isEmpty();
 
         verify(userMemoryAdminRepository).findByUserIdAndStatusInAndKindIn(OWNER_ID, EnumSet.allOf(MemoryStatus.class),
                 EnumSet.allOf(MemoryKind.class), NEWEST_FIRST);
@@ -137,7 +142,7 @@ class MemoryAdminServiceTest {
         when(userProfileService.filter(null, "nobody")).thenReturn(UserFilter.NOBODY);
         when(userProfileService.filter(OWNER_ID, "nobody")).thenReturn(UserFilter.NOBODY);
 
-        assertThat(memoryAdminService.listMemories(null, "nobody", null, null, PageRequest.of(0, 50))).isEmpty();
+        assertThat(memoryAdminService.listMemories(null, "nobody", null, null, null, PageRequest.of(0, 50))).isEmpty();
         assertThat(memoryAdminService.reflections(OWNER_ID, "nobody", null, PageRequest.of(0, 50))).isEmpty();
 
         verifyNoInteractions(userMemoryAdminRepository, chatMemoryReflectionRepository);
@@ -154,7 +159,7 @@ class MemoryAdminServiceTest {
         when(userMemoryAdminRepository.findByStatusInAndKindIn(any(), any(), any()))
                 .thenReturn(new PageImpl<>(List.of(), expected, 0));
 
-        memoryAdminService.listMemories(null, null, null, null, requested);
+        memoryAdminService.listMemories(null, null, null, null, null, requested);
 
         verify(userMemoryAdminRepository).findByStatusInAndKindIn(EnumSet.allOf(MemoryStatus.class), EnumSet.allOf(MemoryKind.class), expected);
     }
@@ -165,7 +170,7 @@ class MemoryAdminServiceTest {
      */
     @Test
     void refusesToSortByAnythingOutsideTheAllowList() {
-        assertThatThrownBy(() -> memoryAdminService.listMemories(null, null, null, null, PageRequest.of(0, 50, Sort.by("content"))))
+        assertThatThrownBy(() -> memoryAdminService.listMemories(null, null, null, null, null, PageRequest.of(0, 50, Sort.by("content"))))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
 
@@ -201,12 +206,54 @@ class MemoryAdminServiceTest {
                 .thenReturn(List.of(new UserMemoryEvidence(second.getId(), OTHER_OWNER_ID, secondChat, UUID.randomUUID(), ZonedDateTime.now())));
         when(userProfileService.usernames(List.of(OWNER_ID, OTHER_OWNER_ID))).thenReturn(Map.of(OWNER_ID, "sam"));
 
-        List<MemorySummary> summaries = memoryAdminService.listMemories(null, null, null, null, PageRequest.of(0, 50)).getContent();
+        List<MemorySummary> summaries = memoryAdminService.listMemories(null, null, null, null, null, PageRequest.of(0, 50)).getContent();
 
         assertThat(summaries).extracting(MemorySummary::chatIds)
                 .containsExactly(List.of(firstChat), List.of(secondChat));
         assertThat(summaries).extracting(MemorySummary::userId).containsExactly(OWNER_ID, OTHER_OWNER_ID);
         assertThat(summaries).extracting(MemorySummary::username).containsExactly("sam", null);
+    }
+
+    @Test
+    void readsEachOwnersCategoriesUnderThatOwner() {
+        UserMemory first = memory(OWNER_ID);
+        UserMemory second = memory(OTHER_OWNER_ID);
+
+        when(userMemoryAdminRepository.findByStatusInAndKindIn(any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(first, second), NEWEST_FIRST, 2));
+        when(memoryCategoryRepository.findPathsByMemoryId(OWNER_ID, Set.of(first.getId())))
+                .thenReturn(Map.of(first.getId(), List.of("tv.favorites")));
+        when(memoryCategoryRepository.findPathsByMemoryId(OTHER_OWNER_ID, Set.of(second.getId()))).thenReturn(Map.of());
+
+        assertThat(memoryAdminService.listMemories(null, null, null, null, null, PageRequest.of(0, 50)).getContent())
+                .extracting(MemorySummary::categories)
+                .containsExactly(List.of("tv.favorites"), List.of());
+    }
+
+    @Test
+    void narrowsToTheGroupsAsked() {
+        when(memoryCategoryRepository.findPathsIn(List.of("tv"))).thenReturn(List.of("tv", "tv.favorites"));
+        when(userMemoryAdminRepository.findInCategories(List.of("tv", "tv.favorites"), EnumSet.allOf(MemoryStatus.class),
+                EnumSet.of(MemoryKind.FACT), NEWEST_FIRST)).thenReturn(new PageImpl<>(List.of(memory(OWNER_ID)), NEWEST_FIRST, 1));
+        when(userMemoryAdminRepository.findByUserIdInCategories(OWNER_ID, List.of("tv", "tv.favorites"), EnumSet.allOf(MemoryStatus.class),
+                EnumSet.allOf(MemoryKind.class), NEWEST_FIRST)).thenReturn(new PageImpl<>(List.of(), NEWEST_FIRST, 0));
+
+        assertThat(memoryAdminService.listMemories(null, null, null, List.of(MemoryKind.FACT), List.of("TV", "tv"), PageRequest.of(0, 50))).hasSize(1);
+        assertThat(memoryAdminService.listMemories(OWNER_ID, null, null, null, List.of("tv"), PageRequest.of(0, 50))).isEmpty();
+    }
+
+    /**
+     * A group nothing is in is an empty page, never every memory.
+     */
+    @Test
+    void listsNothingForAnUnusedGroupAndRefusesAnInvalidOne() {
+        assertThat(memoryAdminService.listMemories(null, null, null, null, List.of("unused"), PageRequest.of(0, 50))).isEmpty();
+
+        assertThatThrownBy(() -> memoryAdminService.listMemories(null, null, null, null, List.of("tv%"), PageRequest.of(0, 50)))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verifyNoInteractions(userMemoryAdminRepository);
     }
 
     @Test

@@ -368,6 +368,10 @@ Every variable is optional; the Default column is what applies when it is unset.
 | `MEMORY_RETRIEVAL_QUERY_WINDOW_MESSAGES` | User messages, this one included, that relevance is judged against | `3` | No | `1` judges by the message alone |
 | `MEMORY_EMBEDDING_CRON` | Schedule for embedding memories not embedded when written | `0 * * * * *` | No | Spring cron. Covers the backfill on first deploy, failed calls and a change of `EMBEDDING_MODEL` |
 | `MEMORY_EMBEDDING_BATCH_SIZE` | Memories embedded per call | `50` | No | |
+| `MEMORY_CATEGORY_ENABLED` | Run the categorising task | `true` | No | Off, memories work as before and new ones get no categories |
+| `MEMORY_CATEGORY_CRON` | Schedule for categorising new and edited memories | `0 * * * * *` | No | Spring cron. Covers every existing memory on first deploy |
+| `MEMORY_CATEGORY_BATCH_SIZE` | Memories categorised per tick | `20` | No | One call to `MEMORY_MODEL` per user, on that user's key |
+| `MEMORY_CATEGORY_MAX_ATTEMPTS` | Failures before a memory is left uncategorised | `3` | No | Counted for the current text only, so an edit starts again |
 | `MEMORY_MAX_ACTIVE` | Active memories kept per user | `60` | No | Past it, the weakest inferred memory is evicted; one the user set never is |
 | `MEMORY_MAX_CHARACTERS` | Longest single memory | `500` | No | Applies to the panel and to reflection |
 | `MEMORY_MIN_CONFIDENCE` | Proposals below this confidence are dropped | `0.6` | No | Between 0 and 1 |
@@ -646,6 +650,10 @@ MEMORY_RETRIEVAL_SIMILARITY_THRESHOLD=0.55
 MEMORY_RETRIEVAL_QUERY_WINDOW_MESSAGES=3
 MEMORY_EMBEDDING_CRON=0 * * * * *
 MEMORY_EMBEDDING_BATCH_SIZE=50
+MEMORY_CATEGORY_ENABLED=true
+MEMORY_CATEGORY_CRON=0 * * * * *
+MEMORY_CATEGORY_BATCH_SIZE=20
+MEMORY_CATEGORY_MAX_ATTEMPTS=3
 MEMORY_MAX_ACTIVE=60
 MEMORY_MAX_CHARACTERS=500
 MEMORY_MIN_CONFIDENCE=0.6

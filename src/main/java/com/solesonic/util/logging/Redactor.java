@@ -36,7 +36,9 @@ public final class Redactor {
             "client_secret",
             "password",
             "api_key",
-            "secret");
+            "secret",
+            // Not a secret, but a memory category can say something about a person.
+            "category");
 
     /**
      * An allowlist, not a denylist. A denylist of control characters misses the next encoding;

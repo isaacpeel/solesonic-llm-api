@@ -9,6 +9,7 @@ import com.solesonic.model.memory.UserMemoryEvidence;
 import com.solesonic.model.memory.UserMemoryRequest;
 import com.solesonic.model.memory.UserMemorySummary;
 import com.solesonic.repository.memory.ChatMemoryReflectionRepository;
+import com.solesonic.repository.memory.MemoryCategoryRepository;
 import com.solesonic.repository.memory.UserMemoryEvidenceRepository;
 import com.solesonic.repository.memory.UserMemoryRepository;
 import com.solesonic.service.interest.InterestOfferWithdrawal;
@@ -29,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -60,6 +62,9 @@ class UserMemoryServiceTest {
     private ChatMemoryReflectionRepository chatMemoryReflectionRepository;
 
     @Mock
+    private MemoryCategoryRepository memoryCategoryRepository;
+
+    @Mock
     private InterestOfferWithdrawal interestOfferWithdrawal;
 
     @Captor
@@ -72,6 +77,7 @@ class UserMemoryServiceTest {
         userMemoryService = UserMemoryServiceFixture.service(userMemoryRepository,
                 userMemoryEvidenceRepository,
                 chatMemoryReflectionRepository,
+                memoryCategoryRepository,
                 interestOfferWithdrawal);
 
         lenient().when(userMemoryRepository.save(any(UserMemory.class)))
@@ -96,6 +102,28 @@ class UserMemoryServiceTest {
         assertThat(summaries.getTotalElements()).isEqualTo(11);
 
         verify(userMemoryRepository, never()).findByUserIdAndStatusInOrderByCreatedAscIdAsc(eq(OTHER_USER_ID), anyCollection(), any(Pageable.class));
+    }
+
+    /**
+     * An edited memory keeps the categories it had until it is categorised again, and says so, or the
+     * panel would blank them.
+     */
+    @Test
+    void showsTheCategoriesOfListedReadAndEditedMemories() {
+        UserMemory memory = memory(MemoryOrigin.AUTHORED, MemoryStatus.ACTIVE, null, null);
+        PageRequest pageRequest = PageRequest.of(0, 10);
+
+        when(userMemoryRepository.findByUserIdAndStatusInOrderByCreatedAscIdAsc(eq(USER_ID), anyCollection(), eq(pageRequest)))
+                .thenReturn(new PageImpl<>(List.of(memory), pageRequest, 1));
+        when(userMemoryRepository.findByIdAndUserIdAndStatusIn(eq(memory.getId()), eq(USER_ID), anyCollection()))
+                .thenReturn(Optional.of(memory));
+        when(memoryCategoryRepository.findPathsByMemoryId(USER_ID, List.of(memory.getId())))
+                .thenReturn(Map.of(memory.getId(), List.of("tv.favorites")));
+
+        assertThat(userMemoryService.list(USER_ID, pageRequest).getContent().getFirst().categories()).containsExactly("tv.favorites");
+        assertThat(userMemoryService.get(USER_ID, memory.getId()).categories()).containsExactly("tv.favorites");
+        assertThat(userMemoryService.update(USER_ID, memory.getId(), new UserMemoryRequest(null, "Changed")).categories())
+                .containsExactly("tv.favorites");
     }
 
     @Test

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -34,7 +35,7 @@ class JiraRouteTest {
 
     @BeforeEach
     void setUp() {
-        jiraRoute = new JiraRoute(decisionModel, agentRegistry, 0.7, "experts", "jira");
+        jiraRoute = new JiraRoute(decisionModel, agentRegistry, 0.7, 0.8, "experts", "jira");
         lenient().when(agentRegistry.agent("experts")).thenReturn(Optional.of(mock(RegisteredAgent.class)));
         lenient().when(agentRegistry.agent("jira")).thenReturn(Optional.of(mock(RegisteredAgent.class)));
     }
@@ -58,8 +59,23 @@ class JiraRouteTest {
         decisionModelAnswers("I hate Jira", OptionalDouble.of(0.31));
         decisionModelAnswers("What's left in this sprint?", OptionalDouble.empty());
 
+        when(decisionModel.probability(anyString(), any(), eq(JiraRoute.FEATURE_REQUEST))).thenReturn(OptionalDouble.empty());
+
         assertThat(jiraRoute.applies("I hate Jira")).isFalse();
         assertThat(jiraRoute.applies("What's left in this sprint?")).isFalse();
+    }
+
+    @Test
+    void planningAFeatureIsRoutedOnItsOwnThresholdWithoutMentioningJira() {
+        decisionModelAnswers("Help me plan a feature", OptionalDouble.of(0.2));
+        decisionModelAnswers("Help me plan a trip", OptionalDouble.of(0.1));
+        when(decisionModel.probability(anyString(), eq(Map.of("message", "Help me plan a feature")), eq(JiraRoute.FEATURE_REQUEST)))
+                .thenReturn(OptionalDouble.of(0.8));
+        when(decisionModel.probability(anyString(), eq(Map.of("message", "Help me plan a trip")), eq(JiraRoute.FEATURE_REQUEST)))
+                .thenReturn(OptionalDouble.of(0.79));
+
+        assertThat(jiraRoute.applies("Help me plan a feature")).isTrue();
+        assertThat(jiraRoute.applies("Help me plan a trip")).isFalse();
     }
 
     @Test

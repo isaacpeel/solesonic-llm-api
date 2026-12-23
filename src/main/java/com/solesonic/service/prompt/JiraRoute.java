@@ -10,7 +10,8 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 
 /**
- * Whether a plain chat message asks to read, create or change something in Jira. Such a message is delegated to the
+ * Whether a plain chat message asks to read, create or change something in Jira, or to plan a software feature, which
+ * the jira agent's features specialist does with the user before creating its issues. Such a message is delegated to the
  * experts orchestrator with the Jira intent, which hands the conversation to the jira agent (A2AHandoffService):
  * the chat model alone would miss many of them (ExpertsHint's measurement: small under-calls tools), and only the
  * delegated route carries the agents' approval step.
@@ -34,20 +35,37 @@ public class JiraRoute {
                     + "this log say', or a request about email, the calendar, the web or images")
             .build();
 
+    /**
+     * Asked on its own, and only when the first question says no: one question covering both made the decision model
+     * less sure of plain Jira requests (routing-calibration, 2026-12-23).
+     */
+    static final Noul FEATURE_REQUEST = Noul.builder()
+            .instructions("Is the user asking for help to plan, write up or break down a software feature or epic?")
+            .whenTrue("a request to work out, write up, plan or split a feature of an app or system, or to go back to one, "
+                    + "such as 'help me plan a feature for ...', 'I have an idea for a feature', 'make an epic for ...', "
+                    + "'break this into stories' or 'continue my feature'")
+            .whenFalse("anything else, such as a question about what features a product has, how to write a good story or "
+                    + "feature request, a request to write code, or planning something that isn't software, such as a trip, "
+                    + "a week or a book")
+            .build();
+
     private final DecisionModel decisionModel;
     private final A2AAgentRegistry agentRegistry;
     private final double threshold;
+    private final double featureThreshold;
     private final String orchestratorName;
     private final String agentName;
 
     public JiraRoute(DecisionModel decisionModel,
                      A2AAgentRegistry agentRegistry,
                      @Value("${solesonic.decision.jira-route-threshold}") double threshold,
+                     @Value("${solesonic.decision.feature-route-threshold}") double featureThreshold,
                      @Value("${solesonic.jira-agent.orchestrator}") String orchestratorName,
                      @Value("${solesonic.jira-agent.name}") String agentName) {
         this.decisionModel = decisionModel;
         this.agentRegistry = agentRegistry;
         this.threshold = threshold;
+        this.featureThreshold = featureThreshold;
         this.orchestratorName = orchestratorName;
         this.agentName = agentName;
     }
@@ -72,6 +90,9 @@ public class JiraRoute {
             return false;
         }
 
-        return decisionModel.probability("jira route", Map.of("message", message), JIRA_REQUEST).orElse(0.0) >= threshold;
+        Map<String, String> state = Map.of("message", message);
+
+        return decisionModel.probability("jira route", state, JIRA_REQUEST).orElse(0.0) >= threshold
+                || decisionModel.probability("feature route", state, FEATURE_REQUEST).orElse(0.0) >= featureThreshold;
     }
 }

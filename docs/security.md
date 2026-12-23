@@ -389,6 +389,15 @@ every path. This is enforced by structure rather than convention:
   controller; their unscoped reads live in their own `UserMemoryAdminRepository`, so
   `UserMemoryRepository` keeps every method `user_id`-scoped, and memory content is never a sort
   key. Nothing on these paths reaches the model.
+- **Renaming and merging categories are the only cross-user memory writes.** `/memory-categories` is
+  gated for the same group on the whole controller. A change moves memories of every user between
+  categories in one transaction and touches nothing else about them. Each is logged with the
+  administrator's id and the number of memories changed, never with the path.
+- **A category can itself say something about a person**, so the model is shown only the user's own
+  categories and those administrators added, and only administrators can list them across users. A
+  category merged into one the model made loses its administrator mark, so a name taken from one
+  user's memories is not offered to others. The prompt forbids names, diagnoses and identifiers in a
+  category, but no code can enforce that. Ids and paths in the model's reply are checked in code.
 - **Reflection works on one user at a time.** The owner comes from the chat row and nowhere else, and
   the only memories the model is shown are that owner's.
 - **The model's output is validated in code** (`ReflectionValidator`). Any memory id that is not a

@@ -77,6 +77,6 @@ class RememberToolTest {
         ZonedDateTime now = ZonedDateTime.now();
 
         return new UserMemorySummary(UUID.randomUUID(), MemoryKind.PREFERENCE, MemoryOrigin.REMEMBERED, MemoryStatus.ACTIVE,
-                "Prefers metric units", 1.0, now, now, now, List.of(chatId));
+                "Prefers metric units", 1.0, now, now, now, List.of(chatId), List.of());
     }
 }

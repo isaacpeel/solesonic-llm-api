@@ -62,12 +62,12 @@ class MemoryControllerTest {
         ZonedDateTime now = ZonedDateTime.now();
 
         return new MemorySummary(MEMORY_ID, USER_ID, USERNAME, MemoryKind.FACT, MemoryOrigin.INFERRED, MemoryStatus.ACTIVE,
-                "home-city", "Lives in Austin", 0.8, now, now, now, null, List.of());
+                "home-city", "Lives in Austin", 0.8, now, now, now, null, List.of(), List.of("home"));
     }
 
     @Test
     void listsEveryUsersMemoriesWithTheirOwner() throws Exception {
-        when(memoryAdminService.listMemories(eq(null), eq(null), eq(List.of(MemoryStatus.SUPERSEDED)), eq(null), any()))
+        when(memoryAdminService.listMemories(eq(null), eq(null), eq(List.of(MemoryStatus.SUPERSEDED)), eq(null), eq(null), any()))
                 .thenReturn(new PageImpl<>(List.of(summary()), PageRequest.of(0, 50), 1));
 
         mockMvc.perform(get("/memories").param("status", "SUPERSEDED"))
@@ -76,6 +76,7 @@ class MemoryControllerTest {
                 .andExpect(jsonPath("$.content[0].userId").value(USER_ID.toString()))
                 .andExpect(jsonPath("$.content[0].username").value(USERNAME))
                 .andExpect(jsonPath("$.content[0].memoryKey").value("home-city"))
+                .andExpect(jsonPath("$.content[0].categories[0]").value("home"))
                 .andExpect(jsonPath("$.page.totalElements").value(1));
     }
 
@@ -86,35 +87,36 @@ class MemoryControllerTest {
     void passesPagingAndSortThrough() throws Exception {
         PageRequest expected = PageRequest.of(2, 10, Sort.by(Sort.Order.asc("userId"), Sort.Order.desc("confidence")));
 
-        when(memoryAdminService.listMemories(USER_ID, null, List.of(MemoryStatus.ACTIVE, MemoryStatus.PENDING), List.of(MemoryKind.FACT), expected))
+        when(memoryAdminService.listMemories(USER_ID, null, List.of(MemoryStatus.ACTIVE, MemoryStatus.PENDING), List.of(MemoryKind.FACT), List.of("tv", "work"), expected))
                 .thenReturn(new PageImpl<>(List.of(), expected, 0));
 
         mockMvc.perform(get("/memories")
                         .param("userId", USER_ID.toString())
                         .param("status", "ACTIVE", "PENDING")
                         .param("kind", "FACT")
+                        .param("category", "tv", "work")
                         .param("page", "2")
                         .param("size", "10")
                         .param("sort", "userId,asc")
                         .param("sort", "confidence,desc"))
                 .andExpect(status().isOk());
 
-        verify(memoryAdminService).listMemories(USER_ID, null, List.of(MemoryStatus.ACTIVE, MemoryStatus.PENDING), List.of(MemoryKind.FACT), expected);
+        verify(memoryAdminService).listMemories(USER_ID, null, List.of(MemoryStatus.ACTIVE, MemoryStatus.PENDING), List.of(MemoryKind.FACT), List.of("tv", "work"), expected);
     }
 
     @Test
     void defaultsToFiftyAPage() throws Exception {
-        when(memoryAdminService.listMemories(null, null, null, null, PageRequest.of(0, 50)))
+        when(memoryAdminService.listMemories(null, null, null, null, null, PageRequest.of(0, 50)))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 50), 0));
 
         mockMvc.perform(get("/memories")).andExpect(status().isOk());
 
-        verify(memoryAdminService).listMemories(null, null, null, null, PageRequest.of(0, 50));
+        verify(memoryAdminService).listMemories(null, null, null, null, null, PageRequest.of(0, 50));
     }
 
     @Test
     void passesAUsernameFilterThrough() throws Exception {
-        when(memoryAdminService.listMemories(null, USERNAME, null, null, PageRequest.of(0, 50)))
+        when(memoryAdminService.listMemories(null, USERNAME, null, null, null, PageRequest.of(0, 50)))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 50), 0));
         when(memoryAdminService.reflections(null, USERNAME, null, PageRequest.of(0, 50)))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 50), 0));
@@ -122,7 +124,7 @@ class MemoryControllerTest {
         mockMvc.perform(get("/memories").param("username", USERNAME)).andExpect(status().isOk());
         mockMvc.perform(get("/memories/reflections").param("username", USERNAME)).andExpect(status().isOk());
 
-        verify(memoryAdminService).listMemories(null, USERNAME, null, null, PageRequest.of(0, 50));
+        verify(memoryAdminService).listMemories(null, USERNAME, null, null, null, PageRequest.of(0, 50));
         verify(memoryAdminService).reflections(null, USERNAME, null, PageRequest.of(0, 50));
     }
 
