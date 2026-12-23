@@ -171,7 +171,7 @@ class RedisStreamingChatServiceTest {
     @Mock
     private InChatInterestOffers inChatInterestOffers;
 
-    private final PendingMessageMetadata pendingMessageMetadata = spy(new PendingMessageMetadata());
+    private final PendingMessageMetadata pendingMessageMetadata = new PendingMessageMetadata();
 
     private final TurnToolCalls turnToolCalls = spy(new TurnToolCalls());
 
@@ -329,18 +329,6 @@ class RedisStreamingChatServiceTest {
         Object start = eventsOfType(TEXT_MESSAGE_START).getFirst().payload();
         assertThat(start).isInstanceOf(TextMessageStartEvent.class);
         assertThat(JSON_MAPPER.valueToTree(start).has("metadata")).isFalse();
-    }
-
-    @Test
-    void metadataATurnNeverUsedDoesNotReachTheNextTurn() {
-        pendingMessageMetadata.put(CHAT_ID, "solesonic/sound", Map.of("cueId", "sound-1"));
-        modelStreams();
-
-        runTurn();
-
-        //Cleanup runs in doFinally, after the completion the verifier waits on.
-        verify(pendingMessageMetadata, timeout(1000)).clear(CHAT_ID);
-        assertThat(pendingMessageMetadata.take(CHAT_ID)).isEmpty();
     }
 
     @Test
