@@ -57,6 +57,16 @@ class ExpertsToolTest {
     }
 
     @Test
+    void theModelIsToldToKeepTheWhereToWatchSection() {
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any()))
+                .thenReturn(new AgentAnswer(Outcome.ANSWERED, "**Where to watch** (US)\n- X: No streaming availability found in the US"));
+
+        String result = tool(true).askExperts("Where can I watch X?", null, toolContext);
+
+        assertThat(result).contains("\"Where to watch\" section").contains("nothing was found").contains("credit line");
+    }
+
+    @Test
     void theSignedInUsersTokenGoesWithTheQuestion() {
         org.springframework.security.oauth2.jwt.Jwt jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("user-token")
                 .header("alg", "ES256").subject("user").build();

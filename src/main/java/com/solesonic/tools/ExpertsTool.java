@@ -107,7 +107,8 @@ public class ExpertsTool implements LocalTool {
                     %s
 
                     Present this answer to the user in your own voice. Keep every source link exactly as written, \
-                    keep its final "Experts consulted" line as the last line of your reply, and don't add facts it \
+                    keep any "Where to watch" section as written, with its credit line and including titles where \
+                    nothing was found, keep its final "Experts consulted" line as the last line of your reply, and don't add facts it \
                     doesn't contain."""
                     .formatted(PromptQuoting.quote(answer.text()));
             case NEEDS_INPUT -> """
