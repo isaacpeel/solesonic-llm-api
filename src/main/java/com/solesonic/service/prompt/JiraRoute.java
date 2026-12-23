@@ -22,12 +22,14 @@ import java.util.Map;
 public class JiraRoute {
 
     static final Noul JIRA_REQUEST = Noul.builder()
-            .instructions("Is the user asking to read, create or change anything in Jira: issues, stories, bugs, epics, "
-                    + "boards, sprints, the backlog, statuses or transitions, assignees or comments?")
-            .whenTrue("a request to create, find, count, list, show, move, assign, comment on, link or delete Jira "
-                    + "issues, or about a board's sprints or backlog")
-            .whenFalse("anything else, including a message that only mentions Jira in passing or asks how Jira works "
-                    + "in general")
+            .instructions("Is the user asking to read, create or change anything in Jira: issues, tickets, stories, "
+                    + "bugs, epics, boards, sprints, the backlog, statuses, assignees or comments?")
+            .whenTrue("a request to create, find, count, list, show, move, assign, comment on, link, close or delete "
+                    + "Jira issues, whatever the issue is about, such as 'create a story in jira for a feature that "
+                    + "...', 'mark ABC-123 as done', 'set ABC-123 to in progress', 'who is ABC-123 assigned to', "
+                    + "'find issue 123' or 'what is left in the sprint'")
+            .whenFalse("anything else, such as a question about how Jira works, an opinion about Jira, writing or "
+                    + "debugging code that uses Jira, or a request about email, the calendar, the web or images")
             .build();
 
     private final DecisionModel decisionModel;
