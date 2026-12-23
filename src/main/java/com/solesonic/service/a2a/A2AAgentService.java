@@ -20,6 +20,7 @@ import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.SoundCue;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.repository.chat.ChatRepository;
+import com.solesonic.service.memory.ExpertMemories;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.service.chat.ChatMessageService;
@@ -104,6 +105,7 @@ public class A2AAgentService {
     private final PendingMessageMetadata pendingMessageMetadata;
     private final AgentIdentityService agentIdentityService;
     private final long maxSoundBytes;
+    private final ExpertMemories expertMemories;
 
     public A2AAgentService(A2AAgentRegistry agentRegistry,
                            NotificationService notificationService,
@@ -117,7 +119,9 @@ public class A2AAgentService {
                            ChatRepository chatRepository,
                            UserPreferencesService userPreferencesService,
                            A2ATracePropagationInterceptor tracePropagationInterceptor,
-                           AgentIdentityService agentIdentityService) {
+                           AgentIdentityService agentIdentityService,
+                           ExpertMemories expertMemories) {
+        this.expertMemories = expertMemories;
         this.agentRegistry = agentRegistry;
         this.agentIdentityService = agentIdentityService;
         this.tracePropagationInterceptor = tracePropagationInterceptor;
@@ -155,7 +159,8 @@ public class A2AAgentService {
     /**
      * As {@link #delegate(UUID, String, String, String)}, with {@code extraMetadata} added to the message's metadata
      * (the delegated route's {@code solesonic/handoff} and {@code solesonic/intent}) and every handoff the agent asks
-     * for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. Acting on it is {@code A2AHandoffService}'s.
+     * for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. An expert also gets the chat owner's memories
+     * ({@link ExpertMemories}). Acting on it is {@code A2AHandoffService}'s.
      */
     public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken,
                                  Map<String, Object> extraMetadata, Consumer<A2AHandoff> onHandoff) {
@@ -163,6 +168,7 @@ public class A2AAgentService {
         Map<String, Object> callerMetadata = new java.util.LinkedHashMap<>(callerMetadata(chatId));
         callerMetadata.putAll(extraMetadata);
         UUID owner = callerMetadata.get(USER_ID_METADATA_KEY) instanceof String id ? UUID.fromString(id) : null;
+        callerMetadata.putAll(expertMemories.metadataFor(agentName, owner));
         Function<String, @Nullable ClientCallContext> identity = name -> agentIdentityService.callContext(userToken, name, owner);
 
         //The first token is exchanged here too, so a refusal surfaces before any agent is called and the later

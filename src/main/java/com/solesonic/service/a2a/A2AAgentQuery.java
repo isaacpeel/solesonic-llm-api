@@ -8,10 +8,12 @@ import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
 import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
+import com.solesonic.model.a2a.A2AResponseMetadataExtension;
 import com.solesonic.model.a2a.AgentAnswer;
 import com.solesonic.model.a2a.AgentAnswer.Outcome;
 import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.service.chat.events.NotificationService;
+import com.solesonic.service.memory.ExpertMemories;
 import org.a2aproject.sdk.client.Client;
 import org.a2aproject.sdk.client.ClientEvent;
 import org.a2aproject.sdk.client.MessageEvent;
@@ -34,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -53,7 +56,8 @@ import java.util.stream.Collectors;
  * as progress): the text goes to the caller, as it arrives when it asks for that, and the chat isn't pinned to the agent.
  * <p>
  * The caller's metadata is the same as on the delegated route (the chat owner's id and time zone), plus
- * {@code solesonic/deadlineSeconds}, so the agent finishes before this call gives up. Blocks until the answer, a
+ * {@code solesonic/deadlineSeconds}, so the agent finishes before this call gives up, and the signed-in user's memories
+ * for an expert ({@link ExpertMemories}). Blocks until the answer, a
  * question, a failure or the timeout.
  */
 @Service
@@ -68,13 +72,19 @@ public class A2AAgentQuery {
     private final LiteLlmA2AAuthInterceptor liteLlmAuthInterceptor;
     private final A2ATracePropagationInterceptor tracePropagationInterceptor;
     private final AgentIdentityService agentIdentityService;
+    private final JsonMapper jsonMapper;
+    private final ExpertMemories expertMemories;
 
     public A2AAgentQuery(A2AAgentRegistry agentRegistry,
                          A2AAgentService a2aAgentService,
                          NotificationService notificationService,
                          A2AClientProperties properties,
                          A2ATracePropagationInterceptor tracePropagationInterceptor,
-                         AgentIdentityService agentIdentityService) {
+                         AgentIdentityService agentIdentityService,
+                         JsonMapper jsonMapper,
+                         ExpertMemories expertMemories) {
+        this.expertMemories = expertMemories;
+        this.jsonMapper = jsonMapper;
         this.agentIdentityService = agentIdentityService;
         this.agentRegistry = agentRegistry;
         this.a2aAgentService = a2aAgentService;
@@ -122,6 +132,7 @@ public class A2AAgentQuery {
 
         Map<String, Object> metadata = new LinkedHashMap<>(a2aAgentService.callerMetadata(chatId));
         metadata.put(DEADLINE_METADATA_KEY, timeout.toSeconds());
+        metadata.putAll(expertMemories.metadataFor(agentName, userId));
 
         Message message = Message.builder()
                 .role(Message.Role.ROLE_USER)
@@ -198,7 +209,8 @@ public class A2AAgentQuery {
                     switch (taskUpdateEvent.getUpdateEvent()) {
                         case TaskArtifactUpdateEvent artifactEvent -> artifact(artifactEvent.artifact(),
                                 Boolean.TRUE.equals(artifactEvent.append()));
-                        case TaskStatusUpdateEvent statusEvent -> status(statusEvent.status(), statusEvent.isFinal());
+                        case TaskStatusUpdateEvent statusEvent -> status(statusEvent.status(), statusEvent.isFinal(),
+                                statusEvent.metadata());
                         default -> log.debug("Ignoring A2A update {}", taskUpdateEvent.getUpdateEvent().getClass().getSimpleName());
                     }
                 }
@@ -207,7 +219,7 @@ public class A2AAgentQuery {
                     if (task.artifacts() != null) {
                         task.artifacts().forEach(artifact -> artifact(artifact, false));
                     }
-                    status(task.status(), task.status().state().isFinal());
+                    status(task.status(), task.status().state().isFinal(), task.metadata());
                 }
                 case MessageEvent messageEvent -> result.complete(
                         new AgentAnswer(Outcome.ANSWERED, text(messageEvent.getMessage().parts())));
@@ -240,14 +252,15 @@ public class A2AAgentQuery {
             }
         }
 
-        private void status(TaskStatus status, boolean isFinal) {
+        private void status(TaskStatus status, boolean isFinal, @Nullable Map<String, Object> metadata) {
             TaskState state = status.state();
             String statusText = status.message() == null ? "" : text(status.message().parts());
 
             if (state == TaskState.TASK_STATE_INPUT_REQUIRED) {
                 result.complete(new AgentAnswer(Outcome.NEEDS_INPUT, statusText));
             } else if (state == TaskState.TASK_STATE_COMPLETED) {
-                result.complete(new AgentAnswer(Outcome.ANSWERED, answer()));
+                result.complete(new AgentAnswer(Outcome.ANSWERED, answer(),
+                        A2AResponseMetadataExtension.calls(metadata, jsonMapper)));
             } else if (isFinal || state.isFinal()) {
                 result.complete(new AgentAnswer(Outcome.FAILED, statusText));
             } else if (state == TaskState.TASK_STATE_WORKING && status.message() != null && !statusText.isBlank()) {

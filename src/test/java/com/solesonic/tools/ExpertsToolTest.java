@@ -2,6 +2,7 @@ package com.solesonic.tools;
 
 import java.util.function.Consumer;
 import com.solesonic.model.a2a.AgentAnswer;
+import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.a2a.AgentAnswer.Outcome;
 import com.solesonic.service.a2a.A2AAgentQuery;
 import com.solesonic.service.flags.FeatureFlag;
@@ -142,6 +143,18 @@ class ExpertsToolTest {
 
         assertThat(liveAnswer.finished()).isTrue();
         assertThat(liveAnswer.text()).isEqualTo("Celtics won.");
+    }
+
+    @Test
+    void theWrittenReplyKeepsTheExpertsModelCalls() {
+        ModelCallMetadata call = new ModelCallMetadata("large", null, null, null, 10, 20, 30, 40.6, null, null, null, null,
+                null, null, null, null, null, null, null, null);
+        answers(new AgentAnswer(Outcome.ANSWERED, "Celtics won.", List.of(call)), "Celtics won.");
+
+        assertThat(liveAnswer.modelCalls()).isNull();
+        tool(true).askExperts("Who won?", null, liveContext);
+
+        assertThat(liveAnswer.modelCalls()).containsExactly(call);
     }
 
     @Test

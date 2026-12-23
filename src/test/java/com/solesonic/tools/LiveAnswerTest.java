@@ -118,7 +118,7 @@ class LiveAnswerTest {
 
         open.add("Celtics ");
         open.add("won.");
-        open.finish();
+        open.finish(List.of());
         return "written";
     }
 
@@ -144,7 +144,7 @@ class LiveAnswerTest {
             } catch (InterruptedException interrupted) {
                 throw new IllegalStateException(interrupted);
             }
-            open.finish();
+            open.finish(List.of());
             return "written";
         });
 

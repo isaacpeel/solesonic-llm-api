@@ -46,6 +46,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.tool.ToolCallback;
@@ -610,7 +611,13 @@ public class PromptService {
             promptSpec = promptSpec.advisors(new TrailingUserNoteAdvisor(ExpertsHint.LINE));
         }
 
-        Flux<String> content = capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture,
+        Flux<ChatResponse> responses = promptSpec.stream().chatResponse();
+
+        if (liveAnswer != null) {
+            responses = responses.doOnComplete(() -> responseMetadataCapture.replyWrittenBy(liveAnswer.modelCalls()));
+        }
+
+        Flux<String> content = capturingContentFlux(responses, responseMetadataCapture,
                 chatMessageService, liteLlmHeaderRegistry, chatId, since, correlationId);
 
         return liveAnswer == null ? content : liveAnswer.mergedInto(content);
@@ -627,7 +634,7 @@ public class PromptService {
         String templateDateTime = ZonedDateTime.now(zone).format(CURRENT_DATE_TIME_FORMATTER);
 
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
-        //tool arguments, and A2A agents are external.
+        //tool arguments, and experts are sent the memories with the question (ExpertMemories).
         return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
                 experts ? EXPERTS_RULE : SEARCH_RULE);
     }

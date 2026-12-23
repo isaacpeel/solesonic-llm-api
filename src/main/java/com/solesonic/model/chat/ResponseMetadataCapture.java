@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Accumulates what the model server reports across one chat turn.
@@ -80,6 +81,7 @@ public final class ResponseMetadataCapture {
     private @Nullable String id;
     private @Nullable Instant createdAt;
     private @Nullable String finishReason;
+    private @Nullable List<ModelCallMetadata> replyCalls;
 
     public void accept(ChatResponse chatResponse) {
         ChatResponseMetadata chatResponseMetadata = chatResponse.getMetadata();
@@ -144,7 +146,17 @@ public final class ResponseMetadataCapture {
     public @Nullable ResponseMetadata metadata() {
         settle();
 
-        return ResponseMetadata.of(model, id, createdAt, finishReason, List.copyOf(calls));
+        return ResponseMetadata.of(model, id, createdAt, finishReason, calls(), replyCalls == null ? calls() : replyCalls);
+    }
+
+    /**
+     * The calls of an agent that wrote the reply itself, in place of the chat model that asked it. They count towards
+     * the turn's totals, and the reply's speed is theirs alone: none of them having one leaves the reply without.
+     *
+     * @param replyCalls null when the chat model wrote the reply
+     */
+    public void replyWrittenBy(@Nullable List<ModelCallMetadata> replyCalls) {
+        this.replyCalls = replyCalls;
     }
 
     /**
@@ -154,7 +166,7 @@ public final class ResponseMetadataCapture {
     public List<ModelCallMetadata> calls() {
         settle();
 
-        return List.copyOf(calls);
+        return replyCalls == null ? List.copyOf(calls) : Stream.concat(calls.stream(), replyCalls.stream()).toList();
     }
 
     /**

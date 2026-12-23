@@ -1,9 +1,12 @@
 package com.solesonic.tools;
 
-import org.springframework.ai.chat.model.ToolContext;
+import com.solesonic.model.chat.ModelCallMetadata;
 import org.jspecify.annotations.Nullable;
+import org.springframework.ai.chat.model.ToolContext;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
+
+import java.util.List;
 
 /**
  * One turn's way for a tool to write the reply itself: what it {@link #add}s reaches the chat at once, and once it has
@@ -23,6 +26,7 @@ public final class LiveAnswer {
     private boolean open;
     private boolean finished;
     private boolean textBefore;
+    private List<ModelCallMetadata> modelCalls = List.of();
 
     /**
      * The open answer of the turn this tool call belongs to, or null when the model is to write the reply.
@@ -68,8 +72,19 @@ public final class LiveAnswer {
         return !shown.isEmpty();
     }
 
-    public synchronized void finish() {
+    /**
+     * @param modelCalls the model calls of whoever wrote it, empty when they aren't known
+     */
+    public synchronized void finish(List<ModelCallMetadata> modelCalls) {
+        this.modelCalls = modelCalls;
         finished = true;
+    }
+
+    /**
+     * The model calls behind the finished reply, or null while the chat model is the one writing it.
+     */
+    public synchronized @Nullable List<ModelCallMetadata> modelCalls() {
+        return finished ? modelCalls : null;
     }
 
     /**

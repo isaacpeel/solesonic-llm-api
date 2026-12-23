@@ -31,7 +31,9 @@ import java.util.function.Function;
  * <p>
  * {@link #tokensPerSecond()} is therefore not a sum either. It is the proxy's own
  * {@code usage.tokens_per_second} from the last call that reported one, copied verbatim — the call
- * that produced the answer the user is reading. Null when no call in the turn carried it.
+ * that produced the answer the user is reading. When an agent wrote the reply, only the agent's calls
+ * are asked for it, never the chat model's call that picked the agent. Null when none carried it, as
+ * for a reply an agent's code wrote.
  * <p>
  * The whole record is {@code null} on a message for any turn no chat model answered: an A2A agent
  * delegation, which never reaches a chat model at all, and a turn cancelled before any usage was
@@ -66,6 +68,18 @@ public record ResponseMetadata(
                                                 @Nullable Instant createdAt,
                                                 @Nullable String finishReason,
                                                 List<ModelCallMetadata> calls) {
+        return of(model, id, createdAt, finishReason, calls, calls);
+    }
+
+    /**
+     * @param replyCalls the calls among {@code calls} that may have written the reply, whose speed is the reply's
+     */
+    public static @Nullable ResponseMetadata of(@Nullable String model,
+                                                @Nullable String id,
+                                                @Nullable Instant createdAt,
+                                                @Nullable String finishReason,
+                                                List<ModelCallMetadata> calls,
+                                                List<ModelCallMetadata> replyCalls) {
         if (calls.isEmpty()) {
             return null;
         }
@@ -79,7 +93,7 @@ public record ResponseMetadata(
                 sumIntegers(calls, ModelCallMetadata::promptTokens),
                 sumIntegers(calls, ModelCallMetadata::completionTokens),
                 sumIntegers(calls, ModelCallMetadata::totalTokens),
-                lastTokensPerSecond(calls),
+                lastTokensPerSecond(replyCalls),
                 sumDoubles(calls, ModelCallMetadata::promptMillis),
                 sumDoubles(calls, ModelCallMetadata::predictedMillis),
                 sumDoubles(calls, ResponseMetadata::callTotalMillis),

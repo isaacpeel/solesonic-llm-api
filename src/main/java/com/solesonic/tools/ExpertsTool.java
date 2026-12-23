@@ -65,7 +65,8 @@ public class ExpertsTool implements LocalTool {
     @Tool(name = ASK_EXPERTS, description = "Asks a panel of expert agents (news, sports, web research) and returns their "
             + "combined answer with sources. Use it for current events, live or recent sports, and specialised or "
             + "time-sensitive questions you can't answer confidently from what you know. It takes 10 to 60 seconds; for "
-            + "one quick fact, use web search instead.")
+            + "one quick fact, use web search instead. What is saved about the user is sent along with the question, so "
+            + "don't add it yourself.")
     public String askExperts(@ToolParam(description = "The question on its own, because the experts can't see this "
                                      + "conversation: resolve 'he', 'that game', 'yesterday' and include the names and places it is about, "
                                      + "and how many suggestions they asked for, if they said. Never add the current date, month "
@@ -131,7 +132,7 @@ public class ExpertsTool implements LocalTool {
             liveAnswer.add(CUT_SHORT);
         }
 
-        liveAnswer.finish();
+        liveAnswer.finish(answer.modelCalls());
         return true;
     }
 
