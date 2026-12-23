@@ -1,5 +1,6 @@
 package com.solesonic.identity;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,10 +52,7 @@ public class BrokerAccess {
                 .anyMatch((ROLE_PREFIX + provider)::equals);
 
         Jwt jwt = authentication.getPrincipal() instanceof Jwt principal ? principal : null;
-        boolean delegated = jwt != null
-                && brokerClients.contains(jwt.getClaimAsString("azp"))
-                && subject.toString().equals(jwt.getSubject())
-                && audiences(jwt).contains(audience);
+        boolean delegated = isDelegated(jwt) && subject.toString().equals(jwt.getSubject());
 
         boolean allowed = switch (mode) {
             case OFF -> serviceRole;
@@ -67,6 +65,27 @@ public class BrokerAccess {
                 jwt == null ? "-" : jwt.getClaimAsString("azp"), subject);
 
         return allowed;
+    }
+
+    /**
+     * Whether the caller may read chat files as the user its token names. Only a delegated token will do, whatever
+     * the mode: a service account has no files of its own to read, and must not be able to name whose it wants.
+     */
+    public boolean mayReadFiles(Authentication authentication) {
+        Jwt jwt = authentication.getPrincipal() instanceof Jwt principal ? principal : null;
+        boolean allowed = isDelegated(jwt) && jwt.getSubject() != null;
+
+        log.info("identity hop=broker provider=files result={} actor={} sub={}", allowed ? "ok" : "denied",
+                jwt == null ? "-" : jwt.getClaimAsString("azp"), jwt == null ? "-" : jwt.getSubject());
+
+        return allowed;
+    }
+
+    /** A user's token as one of the broker clients exchanged it, for this service's broker. */
+    private boolean isDelegated(@Nullable Jwt jwt) {
+        String client = jwt == null ? null : jwt.getClaimAsString("azp");
+
+        return client != null && brokerClients.contains(client) && audiences(jwt).contains(audience);
     }
 
     private static List<String> audiences(Jwt jwt) {

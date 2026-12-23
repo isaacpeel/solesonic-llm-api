@@ -115,6 +115,34 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
            """)
     List<ChatAttachmentSummary> findSummariesByChatIdAndIdIn(UUID chatId, Collection<UUID> attachmentIds);
 
+    /**
+     * The user's files on the newest message of a chat that has any of theirs. Newest by when the message was sent:
+     * a file can be uploaded long before the message that carries it.
+     */
+    @Query("""
+            select new com.solesonic.model.chat.attachment.ChatAttachmentSummary(
+                       attachment.id, attachment.chatMessageId, attachment.fileName,
+                       attachment.description, attachment.contentType, attachment.fileSizeBytes,
+                       case when attachment.visionDescription is not null then true else false end,
+                       attachment.visionFailureReason,
+                       case when attachment.chunkCount is not null then true else false end,
+                       attachment.extractionFailureReason)
+              from ChatAttachment attachment
+             where attachment.chatId = :chatId
+               and attachment.userId = :userId
+               and attachment.chatMessageId = (
+                       select message.id
+                         from ChatMessage message
+                        where message.chatId = :chatId
+                          and exists (select 1 from ChatAttachment sent
+                                       where sent.chatId = :chatId
+                                         and sent.chatMessageId = message.id and sent.userId = :userId)
+                        order by message.timestamp desc
+                        limit 1)
+             order by attachment.created asc
+           """)
+    List<ChatAttachmentSummary> findLatestSummariesByChatIdAndUserId(UUID chatId, UUID userId);
+
     @Modifying
     @Query("""
             update ChatAttachment attachment

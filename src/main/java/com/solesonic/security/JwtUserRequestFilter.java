@@ -1,5 +1,6 @@
 package com.solesonic.security;
 
+import com.solesonic.api.chat.BrokerAttachmentController;
 import com.solesonic.api.agentupdate.AgentUpdateController;
 import com.solesonic.config.logging.MdcRequestFilter;
 import com.solesonic.scope.UserRequestContext;
@@ -58,6 +59,14 @@ public class JwtUserRequestFilter extends OncePerRequestFilter {
         //must not be recorded as a user profile. The chain still requires a valid token, and the
         //endpoint its role.
         if (requestPath.endsWith(AgentUpdateController.PATH)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        //The user's token as the MCP server exchanged it: it carries no profile claims to record. The endpoint
+        //requires that token, and reads the user from it. Matched from the start of the servlet path, so that no
+        //other endpoint can be reached past this filter.
+        if (request.getServletPath().startsWith(BrokerAttachmentController.PATH + "/")) {
             filterChain.doFilter(request, response);
             return;
         }

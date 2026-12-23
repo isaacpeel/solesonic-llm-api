@@ -7,6 +7,7 @@ import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.exception.ChatException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.mcp.client.McpIdentityProvider;
+import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.chat.ChatRequest;
 import com.solesonic.model.chat.attachment.ChatAttachmentDescription;
 import com.solesonic.model.chat.ResponseMetadata;
@@ -1529,5 +1530,78 @@ class PromptServiceTest {
                 .verifyComplete();
 
         verifyNoInteractions(expertsHint);
+    }
+
+    private static final UUID FILE_ID = UUID.fromString("20000000-0000-0000-0000-000000000001");
+
+    private static final Map<String, Object> FILES = Map.of("solesonic/attachments", List.of(Map.of(
+            "id", FILE_ID.toString(), "fileName", "trace.log", "contentType", "text/plain", "sizeBytes", 2048L)));
+
+    private void theChatsLatestFileIsALog() {
+        when(chatMessageService.latestAttachments(chatId, userId)).thenReturn(List.of(new ChatAttachmentSummary(FILE_ID,
+                UUID.randomUUID(), "trace.log", null, "text/plain", 2048, false, null, true, null)));
+    }
+
+    /** The message itself has no files: the latest ones in the chat are what it means ("Which issue?" "IB-42"). */
+    @Test
+    void stream_aChatPinnedToTheJiraAgentSendsItTheLatestFiles() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("IB-42", Set.of(), Set.of(), null), authentication))
+                .expectNext("Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("IB-42"), eq("token-abc"), eq(FILES), any());
+    }
+
+    @Test
+    void stream_aChatPinnedToAnotherAgentSendsNoFiles() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("news")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(a2aAgentService.delegate(eq(chatId), eq("news"), anyString(), any(), any(), any())).thenReturn(Flux.just("ok"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("ok")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("news"), anyString(), any(), eq(Map.of()), any());
+        verify(chatMessageService, never()).latestAttachments(any(), any());
+    }
+
+    /** The first message of a Jira conversation: the files go with the transfer, not to the orchestrator. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_aJiraRequestsFilesGoToTheJiraAgentAndNotTheOrchestrator() {
+        com.solesonic.config.a2a.A2AAgentRegistry registry = org.mockito.Mockito.mock(com.solesonic.config.a2a.A2AAgentRegistry.class);
+        when(registry.agent("jira")).thenReturn(Optional.of(
+                org.mockito.Mockito.mock(com.solesonic.model.a2a.RegisteredAgent.class)));
+        a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService, registry,
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))), Set.of("jira"), "experts");
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "jira")).thenReturn(Mono.empty());
+        when(jiraRoute.applies(anyString())).thenReturn(true);
+        when(jiraRoute.orchestratorName()).thenReturn("experts");
+        when(jiraRoute.agentName()).thenReturn("jira");
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenAnswer(call -> {
+            ((java.util.function.Consumer<com.solesonic.model.a2a.A2AHandoff>) call.getArgument(5)).accept(
+                    new com.solesonic.model.a2a.A2AHandoff("transfer", "jira", "Add this to IB-42", null));
+            return Flux.just("");
+        });
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("Add this to IB-42", Set.of(), Set.of(FILE_ID), null), authentication))
+                .expectNext("", "Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("experts"), anyString(), any(),
+                eq(Map.of("solesonic/handoff", true, "solesonic/intent", "jira")), any());
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("Add this to IB-42"), any(), eq(FILES), any());
     }
 }

@@ -1919,6 +1919,27 @@ alone.
 
 ---
 
+## Broker Attachments
+
+Hands one of a user's own chat attachments to the MCP server, which uploads it to Jira as that user.
+
+- **Endpoint**: `GET /broker/attachments/{attachmentId}`
+- **Authorization**: only the user's token as the MCP server's broker client exchanged it: `azp` in
+  `solesonic.identity.broker-clients` and audience `solesonic.identity.broker-audience`. This holds whatever
+  `solesonic.identity.broker` is set to; the `token-mint-*` roles don't grant it. The user is the token's `sub`.
+- **Response**: the file, with its stored `Content-Type`, `Content-Length` and its name in `Content-Disposition`.
+- **Errors**:
+  - `403`: any other token
+  - `404`: no such attachment, or someone else's, including one in a shared chat
+  - `422`: the file is empty, or its content isn't what its type says. The body is `{"message": "..."}`, written for
+    the user. Text types accept any text. A truncated file with a valid header passes.
+
+The jira agent learns the ids from the `solesonic/attachments` metadata of the A2A messages it is sent: a list of
+`{id, fileName, contentType, sizeBytes}` for the files on the message being answered, or else on the newest earlier
+message that had any. No other agent gets it, and no file content passes through one.
+
+---
+
 ## Google Token Broker
 
 The token broker provides short-lived Google access tokens to MCP servers without exposing long-lived refresh tokens. Callers must hold the `token-mint-gmail` role.

@@ -23,13 +23,15 @@ public class JiraRoute {
 
     static final Noul JIRA_REQUEST = Noul.builder()
             .instructions("Is the user asking to read, create or change anything in Jira: issues, tickets, stories, "
-                    + "bugs, epics, boards, sprints, the backlog, statuses, assignees or comments?")
+                    + "bugs, epics, boards, sprints, the backlog, statuses, assignees, comments or attachments?")
             .whenTrue("a request to create, find, count, list, show, move, assign, comment on, link, close or delete "
-                    + "Jira issues, whatever the issue is about, such as 'create a story in jira for a feature that "
-                    + "...', 'mark ABC-123 as done', 'set ABC-123 to in progress', 'who is ABC-123 assigned to', "
-                    + "'find issue 123' or 'what is left in the sprint'")
+                    + "Jira issues, or to attach files to one, list its files or remove one, whatever the issue is about, "
+                    + "such as 'create a story in jira for a feature that ...', 'mark ABC-123 as done', 'set ABC-123 to in progress', 'who is ABC-123 assigned to', "
+                    + "'find issue 123', 'add this screenshot to ABC-123', 'remove trace.log from ABC-123' or 'what is "
+                    + "left in the sprint'")
             .whenFalse("anything else, such as a question about how Jira works, an opinion about Jira, writing or "
-                    + "debugging code that uses Jira, or a request about email, the calendar, the web or images")
+                    + "debugging code that uses Jira, a question about a file that names no issue, such as 'what does "
+                    + "this log say', or a request about email, the calendar, the web or images")
             .build();
 
     private final DecisionModel decisionModel;

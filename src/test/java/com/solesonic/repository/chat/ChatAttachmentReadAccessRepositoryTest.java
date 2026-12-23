@@ -258,4 +258,39 @@ class ChatAttachmentReadAccessRepositoryTest {
             assertThat(chatAttachmentRepository.findReadableByIdAndUserId(attachmentId, uploader)).as(status + " uploader").isPresent();
         }
     }
+
+    private UUID message(UUID chatId, int minutesAgo) {
+        UUID messageId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                insert into public.chat_message (id, chat_id, message_type, message, timestamp)
+                values (?, ?, 'USER', 'm', now() - make_interval(mins => ?))
+                """, messageId, chatId, minutesAgo);
+        return messageId;
+    }
+
+    private UUID attachment(UUID userId, UUID chatId, UUID messageId, int uploadedMinutesAgo) {
+        UUID attachmentId = attachment(userId, chatId);
+        jdbcTemplate.update("update public.chat_attachment set chat_message_id = ?, created = now() - make_interval(mins => ?) where id = ?",
+                messageId, uploadedMinutesAgo, attachmentId);
+        return attachmentId;
+    }
+
+    @Test
+    void test_the_latest_files_are_those_of_the_newest_message_that_has_any() {
+        UUID chatId = chat();
+        UUID older = message(chatId, 30);
+        UUID newer = message(chatId, 20);
+        message(chatId, 10);
+        //Uploaded last but sent with the older message: the message's time decides, not the upload's.
+        attachment(uploader, chatId, older, 1);
+        UUID first = attachment(uploader, chatId, newer, 25);
+        UUID second = attachment(uploader, chatId, newer, 24);
+        UUID otherChat = chat();
+        attachment(uploader, otherChat, message(otherChat, 0), 0);
+
+        assertThat(chatAttachmentRepository.findLatestSummariesByChatIdAndUserId(chatId, uploader))
+                .extracting(com.solesonic.model.chat.attachment.ChatAttachmentSummary::id).containsExactly(first, second);
+        assertThat(chatAttachmentRepository.findLatestSummariesByChatIdAndUserId(chatId, stranger)).isEmpty();
+        assertThat(chatAttachmentRepository.findLatestSummariesByChatIdAndUserId(chat(), uploader)).isEmpty();
+    }
 }

@@ -172,6 +172,12 @@ public class PromptService {
 
     /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
     static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
+
+    /**
+     * Message metadata for the jira agent alone: the chat's latest files, by id, so it can put them on an issue.
+     * Never their content, which the MCP server fetches as the user.
+     */
+    static final String ATTACHMENTS_KEY = "solesonic/attachments";
     static final String INTENT_KEY = "solesonic/intent";
 
     @Value("${solesonic.llm.bot.name}")
@@ -362,7 +368,8 @@ public class PromptService {
             //message of its own. When the agent releases the chat, the message is answered on the default route.
             return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
                     AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
-                    Map.of(), () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                    jiraAttachments(chatMessageService, jiraRoute, chatId, userId, stickyAgent.get()),
+                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
                             attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
         }
 
@@ -373,6 +380,7 @@ public class PromptService {
             return a2aHandoffService.delegate(chatId, userId, jiraRoute.orchestratorName(),
                     AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
                     Map.of(HANDOFF_ALLOWED_KEY, true, INTENT_KEY, jiraRoute.agentName()),
+                    target -> jiraAttachments(chatMessageService, jiraRoute, chatId, userId, target),
                     () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
                             attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
         }
@@ -395,6 +403,26 @@ public class PromptService {
         //sender and the shared chat.
         return streamDefaultSystemPrompt(chatId, userId, message,
                 attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared);
+    }
+
+    /**
+     * What the jira agent is told of the chat's files; empty for any other agent, or when there are none.
+     */
+    static Map<String, Object> jiraAttachments(ChatMessageService chatMessageService, JiraRoute jiraRoute,
+                                               UUID chatId, UUID userId, String agentName) {
+        if (!agentName.equals(jiraRoute.agentName())) {
+            return Map.of();
+        }
+
+        List<Map<String, Object>> files = chatMessageService.latestAttachments(chatId, userId).stream()
+                .map(attachment -> Map.<String, Object>of(
+                        "id", attachment.id().toString(),
+                        "fileName", StringUtils.defaultIfBlank(attachment.fileName(), "attachment"),
+                        "contentType", attachment.contentType(),
+                        "sizeBytes", attachment.fileSizeBytes()))
+                .toList();
+
+        return files.isEmpty() ? Map.of() : Map.of(ATTACHMENTS_KEY, files);
     }
 
     /**

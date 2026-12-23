@@ -44,6 +44,7 @@ import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlu
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.service.prompt.PromptService.AGENT_NAME;
 import static com.solesonic.service.prompt.PromptService.USER_MESSAGE;
+import static com.solesonic.service.prompt.PromptService.jiraAttachments;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
@@ -67,6 +68,7 @@ public class SlashCommandRouter {
     private final VectorStoreService vectorStoreService;
     private final ChatMessageService chatMessageService;
     private final LiteLlmHeaderRegistry liteLlmHeaderRegistry;
+    private final JiraRoute jiraRoute;
     private final String agentName;
     private final Duration chatTimeout;
 
@@ -79,6 +81,7 @@ public class SlashCommandRouter {
                               VectorStoreService vectorStoreService,
                               ChatMessageService chatMessageService,
                               LiteLlmHeaderRegistry liteLlmHeaderRegistry,
+                              JiraRoute jiraRoute,
                               @Value("${solesonic.llm.bot.name}") String agentName,
                               @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -90,6 +93,7 @@ public class SlashCommandRouter {
         this.vectorStoreService = vectorStoreService;
         this.chatMessageService = chatMessageService;
         this.liteLlmHeaderRegistry = liteLlmHeaderRegistry;
+        this.jiraRoute = jiraRoute;
         this.agentName = agentName;
         this.chatTimeout = chatTimeout;
     }
@@ -180,7 +184,7 @@ public class SlashCommandRouter {
                 log.info("A2A agent invoke: {}", agentCommand.command());
 
                 yield a2aStickyAgentService.activate(chatId, agentCommand.command())
-                        .thenMany(delegate(chatId, agentCommand.command(), message, attachments, userToken(contextMap)));
+                        .thenMany(delegate(chatId, userId, agentCommand.command(), message, attachments, userToken(contextMap)));
             }
 
             case ModelSlashCommand _ -> throw new IllegalStateException(
@@ -258,13 +262,16 @@ public class SlashCommandRouter {
      * user's words rather than carried as a message of its own.
      */
     private Flux<String> delegate(UUID chatId,
+                                  UUID userId,
                                   String agentCommand,
                                   String message,
                                   AttachmentResolution attachments,
                                   @Nullable String userToken) {
 
         return a2aAgentService.delegate(chatId, agentCommand,
-                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken);
+                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken,
+                jiraAttachments(chatMessageService, jiraRoute, chatId, userId, agentCommand), _ -> {
+                });
     }
 
     /**

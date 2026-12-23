@@ -121,4 +121,19 @@ class A2AHandoffServiceTest {
                 .expectNext("Created PROJ-57")
                 .verifyComplete();
     }
+
+    @Test
+    void aTransferCarriesTheTargetsOwnMetadataAndTheOrchestratorNeverGetsIt() {
+        agentAnswers("experts", "", new A2AHandoff(A2AHandoff.TRANSFER, "jira", "Attach it to IB-42", null));
+        agentAnswers("jira", "Attach?", null);
+        Map<String, Object> files = Map.of("solesonic/attachments", java.util.List.of(Map.of("id", "f-1")));
+
+        StepVerifier.create(service(true).delegate(chatId, userId, "experts", "Attach it to IB-42", "token",
+                        Map.of("solesonic/handoff", true), target -> target.equals("jira") ? files : Map.of(), Flux::empty))
+                .expectNext("", "Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("experts"), anyString(), any(), eq(Map.of("solesonic/handoff", true)), any());
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), anyString(), any(), eq(files), any());
+    }
 }

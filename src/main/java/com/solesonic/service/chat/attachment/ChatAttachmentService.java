@@ -133,8 +133,15 @@ public class ChatAttachmentService {
 
     @Transactional(readOnly = true)
     public ChatAttachment get(UUID attachmentId) {
-        UUID userId = userRequestContext.getUserId();
+        return getOwned(attachmentId, userRequestContext.getUserId());
+    }
 
+    /**
+     * {@link #get} for a caller that has no request-scoped user: the broker endpoint, whose user is its token's
+     * subject.
+     */
+    @Transactional(readOnly = true)
+    public ChatAttachment getOwned(UUID attachmentId, UUID userId) {
         return chatAttachmentRepository.findByIdAndUserId(attachmentId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Attachment not found: " + attachmentId));
@@ -188,6 +195,14 @@ public class ChatAttachmentService {
     @Transactional(readOnly = true)
     public List<ChatAttachmentSummary> forChat(UUID chatId) {
         return chatAttachmentRepository.findSummariesByChatId(chatId);
+    }
+
+    /**
+     * The user's files on the newest message of a chat that has any, in upload order.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachmentSummary> latestForChat(UUID chatId, UUID userId) {
+        return chatAttachmentRepository.findLatestSummariesByChatIdAndUserId(chatId, userId);
     }
 
     /**

@@ -323,6 +323,15 @@ public class ChatMessageService {
     }
 
     /**
+     * The files a request about "this file" means: those of the message being answered, which is already saved, or
+     * else of the newest earlier one that had any.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachmentSummary> latestAttachments(UUID chatId, UUID userId) {
+        return chatAttachmentService.latestForChat(chatId, userId);
+    }
+
+    /**
      * Who sent the latest user message of a chat: in a shared conversation, the sender of the run in
      * progress.
      */

@@ -10,10 +10,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -61,6 +63,12 @@ public class A2AHandoffService {
      */
     public Flux<String> after(UUID chatId, @Nullable UUID userId, String fromAgent, A2AHandoff handoff,
                               @Nullable String userToken, Supplier<Flux<String>> afterRelease) {
+        return after(chatId, userId, fromAgent, handoff, userToken, _ -> Map.of(), afterRelease);
+    }
+
+    private Flux<String> after(UUID chatId, @Nullable UUID userId, String fromAgent, A2AHandoff handoff,
+                               @Nullable String userToken, Function<String, Map<String, Object>> targetMetadata,
+                               Supplier<Flux<String>> afterRelease) {
         if (handoff.isRelease()) {
             log.info("Agent '{}' released chat {}: answering the message on the default route", fromAgent, chatId);
 
@@ -84,7 +92,10 @@ public class A2AHandoffService {
 
         //The target's own handoffs (its release) are acted on too; it can't transfer onward (not the orchestrator).
         return a2aStickyAgentService.activate(chatId, target)
-                .thenMany(Flux.defer(() -> delegate(chatId, userId, target, handoff.message(), userToken, Map.of(), afterRelease)));
+                //The metadata may be read from the database, which must not hold up the Redis thread this resumes on.
+                .then(Mono.fromCallable(() -> targetMetadata.apply(target)).subscribeOn(Schedulers.boundedElastic()))
+                .flatMapMany(metadata -> delegate(chatId, userId, target, handoff.message(), userToken, metadata,
+                        targetMetadata, afterRelease));
     }
 
     /**
@@ -93,11 +104,22 @@ public class A2AHandoffService {
     public Flux<String> delegate(UUID chatId, @Nullable UUID userId, String agentName, String message,
                                  @Nullable String userToken, Map<String, Object> extraMetadata,
                                  Supplier<Flux<String>> afterRelease) {
+        return delegate(chatId, userId, agentName, message, userToken, extraMetadata, _ -> Map.of(), afterRelease);
+    }
+
+    /**
+     * As above, with {@code targetMetadata} giving what a transfer's target is sent, by its name. The agent that
+     * asks for the transfer doesn't get it.
+     */
+    public Flux<String> delegate(UUID chatId, @Nullable UUID userId, String agentName, String message,
+                                 @Nullable String userToken, Map<String, Object> extraMetadata,
+                                 Function<String, Map<String, Object>> targetMetadata,
+                                 Supplier<Flux<String>> afterRelease) {
         java.util.concurrent.atomic.AtomicReference<A2AHandoff> asked = new java.util.concurrent.atomic.AtomicReference<>();
 
         return a2aAgentService.delegate(chatId, agentName, message, userToken, extraMetadata, asked::set)
                 .concatWith(Flux.defer(() -> asked.get() == null
                         ? Flux.empty()
-                        : after(chatId, userId, agentName, asked.get(), userToken, afterRelease)));
+                        : after(chatId, userId, agentName, asked.get(), userToken, targetMetadata, afterRelease)));
     }
 }

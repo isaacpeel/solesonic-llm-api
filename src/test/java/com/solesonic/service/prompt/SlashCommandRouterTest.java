@@ -1,6 +1,7 @@
 package com.solesonic.service.prompt;
 
 import com.solesonic.mcp.client.McpIdentityProvider;
+import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.attachment.ChatAttachmentDescription;
 import com.solesonic.model.llm.LlmApiKey;
@@ -82,6 +83,8 @@ class SlashCommandRouterTest {
     @Mock
     private ChatMessageService chatMessageService;
     @Mock
+    private JiraRoute jiraRoute;
+    @Mock
     private ChatClient.ChatClientRequestSpec requestSpec;
     @Mock
     private ChatClient.StreamResponseSpec streamResponseSpec;
@@ -113,6 +116,7 @@ class SlashCommandRouterTest {
                 vectorStoreService,
                 chatMessageService,
                 new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                jiraRoute,
                 "Izzy",
                 Duration.ofMinutes(30));
 
@@ -273,7 +277,7 @@ class SlashCommandRouterTest {
         AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
 
         when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
                 .thenReturn(Flux.just("a2a-result"));
 
         StepVerifier.create(route(agentCommand, "what is the weather?", NO_ATTACHMENTS))
@@ -355,7 +359,7 @@ class SlashCommandRouterTest {
         AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
 
         when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
                 .thenReturn(Flux.just("a2a-result"));
 
         StepVerifier.create(route(agentCommand, "what is the weather?", NO_ATTACHMENTS))
@@ -363,7 +367,25 @@ class SlashCommandRouterTest {
                 .verifyComplete();
 
         verify(a2aStickyAgentService).activate(chatId, "weather-agent");
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), eq("what is the weather?"), any());
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), eq("what is the weather?"), any(), eq(Map.of()), any());
+    }
+
+    @Test
+    void route_theJiraCommand_sendsTheChatsLatestFiles() {
+        UUID fileId = UUID.randomUUID();
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(chatMessageService.latestAttachments(chatId, userId)).thenReturn(List.of(new ChatAttachmentSummary(fileId,
+                UUID.randomUUID(), "shot.png", null, "image/png", 2048, true, null, false, null)));
+        when(a2aStickyAgentService.activate(chatId, "jira")).thenReturn(Mono.empty());
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
+
+        StepVerifier.create(route(new AgentSlashCommand("jira", "jira", "Jira"), "attach this to IB-42", NO_ATTACHMENTS))
+                .expectNext("Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("attach this to IB-42"), any(),
+                eq(Map.of("solesonic/attachments", List.of(Map.of("id", fileId.toString(), "fileName", "shot.png",
+                        "contentType", "image/png", "sizeBytes", 2048L)))), any());
     }
 
     /**
@@ -375,7 +397,7 @@ class SlashCommandRouterTest {
         AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
 
         when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
                 .thenReturn(Flux.just("a2a-result"));
 
         StepVerifier.create(route(agentCommand, "what is this?", withImage("sky.png", "an overcast sky")))
@@ -383,7 +405,7 @@ class SlashCommandRouterTest {
                 .verifyComplete();
 
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture(), any());
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture(), any(), any(), any());
 
         assertThat(messageCaptor.getValue())
                 .contains("sky.png")
