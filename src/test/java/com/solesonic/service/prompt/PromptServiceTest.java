@@ -1559,6 +1559,23 @@ class PromptServiceTest {
     }
 
     @Test
+    void stream_aChatPinnedToTheJiraAgentSendsItTheWholeConversation() {
+        List<Map<String, String>> conversation = List.of(Map.of("role", "assistant", "text", "Created IB-217"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(chatMessageService.conversationSoFar(chatId)).thenReturn(conversation);
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Assign?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("assign it to me", Set.of(), Set.of(), null), authentication))
+                .expectNext("Assign?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("assign it to me"), eq("token-abc"),
+                eq(Map.of("solesonic/conversation", conversation)), any());
+    }
+
+    @Test
     void stream_aChatPinnedToAnotherAgentSendsNoFiles() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("news")));
         when(jiraRoute.agentName()).thenReturn("jira");
@@ -1571,6 +1588,7 @@ class PromptServiceTest {
 
         verify(a2aAgentService).delegate(eq(chatId), eq("news"), anyString(), any(), eq(Map.of()), any());
         verify(chatMessageService, never()).latestAttachments(any(), any());
+        verify(chatMessageService, never()).conversationSoFar(any());
     }
 
     /** The first message of a Jira conversation: the files go with the transfer, not to the orchestrator. */

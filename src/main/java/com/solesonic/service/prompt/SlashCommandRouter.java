@@ -44,7 +44,7 @@ import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlu
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.service.prompt.PromptService.AGENT_NAME;
 import static com.solesonic.service.prompt.PromptService.USER_MESSAGE;
-import static com.solesonic.service.prompt.PromptService.jiraAttachments;
+import static com.solesonic.service.prompt.PromptService.jiraContext;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
@@ -270,7 +270,7 @@ public class SlashCommandRouter {
 
         return a2aAgentService.delegate(chatId, agentCommand,
                 AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken,
-                jiraAttachments(chatMessageService, jiraRoute, chatId, userId, agentCommand), _ -> {
+                jiraContext(chatMessageService, jiraRoute, chatId, userId, agentCommand), _ -> {
                 });
     }
 

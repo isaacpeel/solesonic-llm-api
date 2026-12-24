@@ -126,6 +126,54 @@ class ChatMessageServiceTest {
                 "Alex: hello", "hi Alex", "Sam: and me?", "hi Sam", "Someone: who am I", "someone", "Someone: no sender", "ok");
     }
 
+    private ChatMessage card(String text, Map<String, Object> response) {
+        ChatMessage card = chatMessage(MessageType.SYSTEM, text);
+        card.setElicitationId(UUID.randomUUID());
+        card.setElicitationResponse(response);
+
+        return card;
+    }
+
+    @Test
+    void anAgentIsToldTheWholeChatBeforeTheMessageWithItsCardsAndTheirAnswers() {
+        ChatMessage picture = chatMessage(MessageType.USER, "what is this?");
+        when(chatAttachmentService.descriptions(chatId)).thenReturn(List.of(description(picture.getId(), "a red error")));
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                picture,
+                chatMessage(MessageType.ASSISTANT, "A login error."),
+                chatMessage(MessageType.USER, "assign them to me"),
+                chatMessage(MessageType.SYSTEM, "Planning…"),
+                card("Assign 4 issues? Pick who.", Map.of("action", "ACCEPT", "summary", "Reject, ")),
+                chatMessage(MessageType.ASSISTANT, "Cancelled."),
+                card("Assign 2 issues?", null),
+                chatMessage(MessageType.USER, "in flight")));
+
+        List<Map<String, String>> conversation = chatMessageService.conversationSoFar(chatId);
+
+        assertThat(conversation).extracting(entry -> entry.get("role"))
+                .containsExactly("user", "assistant", "user", "card", "assistant", "card");
+        assertThat(conversation.getFirst().get("text")).contains("a red error").endsWith("what is this?");
+        assertThat(conversation.get(3).get("text")).isEqualTo("Assign 4 issues? Pick who. Their answer: Reject");
+        assertThat(conversation.getLast().get("text")).isEqualTo("Assign 2 issues? Their answer: none");
+    }
+
+    @Test
+    void ofAChatTooLongForAnAgentItIsToldTheNewestPart() {
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                chatMessage(MessageType.USER, "x".repeat(ChatMessageService.MAX_CONVERSATION_CHARACTERS)),
+                chatMessage(MessageType.ASSISTANT, "newest"),
+                chatMessage(MessageType.USER, "in flight")));
+
+        assertThat(chatMessageService.conversationSoFar(chatId)).containsExactly(Map.of("role", "assistant", "text", "newest"));
+    }
+
+    @Test
+    void theFirstMessageOfAChatHasNoConversationBeforeIt() {
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(chatMessage(MessageType.USER, "in flight")));
+
+        assertThat(chatMessageService.conversationSoFar(chatId)).isEmpty();
+    }
+
     @Test
     void aSharedTranscriptCarriesTheImagesGeneratedInItsReplies() {
         ChatMessage reply = chatMessage(MessageType.ASSISTANT, "here it is");

@@ -21,6 +21,8 @@ import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.SharedMessageText;
 import com.solesonic.model.chat.ToolCallSummary;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -35,6 +37,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
@@ -48,6 +51,13 @@ public class ChatMessageService {
     private static final Logger log =  LoggerFactory.getLogger(ChatMessageService.class);
 
     private static final String UNKNOWN_SENDER = "Someone";
+
+    /**
+     * About a quarter of what the agents' model can read. Almost every chat is far shorter; one with whole documents
+     * pasted into it may not be.
+     */
+    static final int MAX_CONVERSATION_CHARACTERS = 1_000_000;
+
     private final ChatMessageRepository chatMessageRepository;
     private final ChatRepository chatRepository;
     private final UserPreferencesService userPreferencesService;
@@ -341,6 +351,70 @@ public class ChatMessageService {
                 .map(ChatMessage::getSenderUserId)
                 .filter(Objects::nonNull)
                 .findFirst();
+    }
+
+    /**
+     * A private chat before the message being answered, for an agent that takes part in it: what was typed and
+     * answered, what its images show, and every card the user was asked to approve, with their answer. Progress and
+     * other notices are left out. Oldest first; of a chat longer than {@link #MAX_CONVERSATION_CHARACTERS}, the
+     * newest part.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, String>> conversationSoFar(UUID chatId) {
+        List<ChatMessage> chatMessages = chatMessageRepository.findByChatId(chatId);
+        int current = chatMessages.size() - 1;
+
+        while (current >= 0 && chatMessages.get(current).getMessageType() != MessageType.USER) {
+            current--;
+        }
+
+        if (current <= 0) {
+            return List.of();
+        }
+
+        Map<UUID, List<ChatAttachmentDescription>> descriptions = chatAttachmentService.descriptions(chatId).stream()
+                .collect(Collectors.groupingBy(ChatAttachmentDescription::chatMessageId));
+        LinkedList<Map<String, String>> conversation = new LinkedList<>();
+        int characters = 0;
+
+        for (ChatMessage chatMessage : chatMessages.subList(0, current).reversed()) {
+            String role = switch (chatMessage.getMessageType()) {
+                case USER -> "user";
+                case ASSISTANT -> "assistant";
+                default -> chatMessage.getElicitationId() == null ? null : "card";
+            };
+
+            if (role == null || StringUtils.isBlank(chatMessage.getMessage())) {
+                continue;
+            }
+
+            String text = switch (role) {
+                case "user" -> AttachmentContextFormatter.prepend(chatMessage.getMessage(),
+                        descriptions.getOrDefault(chatMessage.getId(), List.of()));
+                case "card" -> chatMessage.getMessage() + " Their answer: " + cardAnswer(chatMessage.getElicitationResponse());
+                default -> chatMessage.getMessage();
+            };
+
+            characters += text.length();
+
+            if (characters > MAX_CONVERSATION_CHARACTERS) {
+                break;
+            }
+
+            conversation.addFirst(Map.of("role", role, "text", text));
+        }
+
+        return List.copyOf(conversation);
+    }
+
+    private static String cardAnswer(@Nullable Map<String, Object> response) {
+        if (response == null) {
+            return "none";
+        }
+
+        String summary = response.get("summary") instanceof String given ? StringUtils.stripEnd(given, ", ") : "";
+
+        return StringUtils.defaultIfBlank(summary, String.valueOf(response.get("action")));
     }
 
     public List<Message> findByChatId(UUID chatId) {
