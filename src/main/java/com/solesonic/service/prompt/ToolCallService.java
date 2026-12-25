@@ -11,6 +11,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.SystemPromptTemplate;
@@ -50,34 +51,40 @@ public class ToolCallService {
         this.chatMessageService = chatMessageService;
     }
 
+    /**
+     * @param timeZoneRule the block that says which zone to show times in ({@link UserTimeZoneRule})
+     */
     public Flux<String> stream(UUID chatId,
                                String message,
                                ToolSlashCommand toolCommand,
                                Map<String, Object> contextMap,
-                               LlmApiKey llmApiKey) {
+                               LlmApiKey llmApiKey,
+                               String timeZoneRule) {
 
         ChatClient taskClient = slashCommandService.taskClient(toolCommand.callback(mcpClient), llmApiKey);
 
-        return invoke(chatId, message, toolCommand.name(), taskClient, contextMap);
+        return invoke(chatId, message, toolCommand.name(), taskClient, contextMap, timeZoneRule);
     }
 
     public Flux<String> streamLocal(UUID chatId,
                                     String message,
                                     LocalToolSlashCommand localToolCommand,
                                     Map<String, Object> contextMap,
-                                    LlmApiKey llmApiKey) {
+                                    LlmApiKey llmApiKey,
+                                    String timeZoneRule) {
 
         ToolCallback toolCallback = localToolRegistry.callback(localToolCommand.name());
         ChatClient taskClient = slashCommandService.localTaskClient(toolCallback, llmApiKey);
 
-        return invoke(chatId, message, localToolCommand.name(), taskClient, contextMap);
+        return invoke(chatId, message, localToolCommand.name(), taskClient, contextMap, timeZoneRule);
     }
 
     private Flux<String> invoke(UUID chatId,
                                 String message,
                                 String toolName,
                                 ChatClient taskClient,
-                                Map<String, Object> contextMap) {
+                                Map<String, Object> contextMap,
+                                String timeZoneRule) {
 
         log.info("Tool invoke: {}", toolName);
 
@@ -86,7 +93,9 @@ public class ToolCallService {
         ZonedDateTime since = ZonedDateTime.now();
 
         SystemPromptTemplate taskSystemPromptTemplate = new SystemPromptTemplate(taskPrompt);
-        Prompt prompt = taskSystemPromptTemplate.create(Map.of(TASK_TOOL, toolName));
+        String taskSystemPrompt = taskSystemPromptTemplate.create(Map.of(TASK_TOOL, toolName)).getContents();
+        Prompt prompt = new Prompt(new SystemMessage(
+                taskSystemPrompt + "\n\n" + timeZoneRule));
 
         ChatResponse chatResponse = taskClient.prompt(prompt)
                 .user(message)

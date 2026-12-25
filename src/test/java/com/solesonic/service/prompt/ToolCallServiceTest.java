@@ -120,7 +120,7 @@ class ToolCallServiceTest {
     void streamLocalPersistsWhatTheServerReportedAboutTheTurn() {
         toolAnswers(toolResponse("invoice created", 300, 40));
 
-        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY))
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, ""))
                 .expectNext("invoice created")
                 .verifyComplete();
 
@@ -145,7 +145,7 @@ class ToolCallServiceTest {
     void streamLocalWithNoResponsePersistsNothing() {
         toolAnswers(null);
 
-        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY))
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, ""))
                 .verifyComplete();
 
         verifyNoInteractions(chatMessageService);
@@ -160,7 +160,7 @@ class ToolCallServiceTest {
     void streamLocalWithABlankAnswerStillRecordsTheModelCall() {
         toolAnswers(toolResponse("   ", 300, 40));
 
-        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY))
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, ""))
                 .verifyComplete();
 
         verify(chatMessageService).updateResponseMetadata(eq(chatId), any(ZonedDateTime.class), any(), anyList());
@@ -180,7 +180,7 @@ class ToolCallServiceTest {
                         .usage(new DefaultUsage(0, 0, 0))
                         .build()));
 
-        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY))
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, ""))
                 .expectNext("invoice created")
                 .verifyComplete();
 
@@ -198,8 +198,26 @@ class ToolCallServiceTest {
         doThrow(new IllegalStateException("the database is down"))
                 .when(chatMessageService).updateResponseMetadata(any(), any(), any(), anyList());
 
-        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY))
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, ""))
                 .expectNext("invoice created")
                 .verifyComplete();
+    }
+
+    private String systemPromptWith(String timeZoneRule) {
+        toolAnswers(toolResponse("invoice created", 300, 40));
+
+        StepVerifier.create(toolCallService.streamLocal(chatId, "invoice Acme for 200", LOCAL_TOOL_COMMAND, CONTEXT_MAP, LLM_API_KEY, timeZoneRule))
+                .expectNext("invoice created")
+                .verifyComplete();
+
+        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.captor();
+        verify(taskClient).prompt(prompt.capture());
+
+        return prompt.getValue().getContents();
+    }
+
+    @Test
+    void theTimeZoneRuleFollowsTheTaskPrompt() {
+        assertThat(systemPromptWith("**Dates and times:** rule")).contains("TASK_TOOL:").endsWith("\n\n**Dates and times:** rule");
     }
 }

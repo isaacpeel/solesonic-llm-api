@@ -297,7 +297,7 @@ public class A2AAgentService {
 
     /**
      * What a one-user conversation's messages tell the agent about the caller: the chat owner's id
-     * ({@link #USER_ID_METADATA_KEY}) and time zone ({@link #TIME_ZONE_METADATA_KEY}). Each is left
+     * ({@link #USER_ID_METADATA_KEY}) and time zone ({@link #TIME_ZONE_METADATA_KEY}). The id is left
      * out when it cannot be resolved; an agent that needs the id refuses the turn without it.
      */
     Map<String, Object> callerMetadata(UUID chatId) {
@@ -311,34 +311,31 @@ public class A2AAgentService {
             log.debug("No owner for chat {}: {}", chatId, e.getMessage());
         }
 
-        ZoneId zone = timeZone(chatId);
-
-        if (zone != null) {
-            metadata.put(TIME_ZONE_METADATA_KEY, zone.getId());
-        }
+        metadata.put(TIME_ZONE_METADATA_KEY, timeZone(chatId).getId());
 
         return Map.copyOf(metadata);
     }
 
     /**
-     * The chat owner's preferred time zone, or null when it can't be resolved (the agent then uses its default).
+     * The chat owner's time zone, or the default one when it can't be resolved. In a shared chat everyone's times
+     * are in it.
      */
-    @Nullable
-    ZoneId timeZone(UUID chatId) {
+    public ZoneId timeZone(UUID chatId) {
         try {
             return chatRepository.findById(chatId)
                     .map(Chat::getUserId)
                     .map(userPreferencesService::getZone)
-                    .orElse(null);
+                    .orElse(UserPreferencesService.DEFAULT_TIME_ZONE);
         } catch (RuntimeException e) {
             log.debug("No time zone for chat {}: {}", chatId, e.getMessage());
-            return null;
+            return UserPreferencesService.DEFAULT_TIME_ZONE;
         }
     }
 
     /**
      * Named in {@code solesonic/extensions} as well as {@code extensions}, because LiteLLM's gateway
-     * may drop the latter and the participants extension is how the agent knows who is speaking.
+     * may drop the latter and the participants extension is how the agent knows who is speaking. Carries
+     * the owner's time zone, never their user id.
      */
     Message sharedMessage(UUID chatId, A2AParticipantMessage participantMessage, @Nullable String activeTaskId) {
         List<String> extensions = List.of(A2AElicitationExtension.URI, A2ASoundExtension.URI, A2AParticipantsExtension.URI);
@@ -347,13 +344,17 @@ public class A2AAgentService {
                 ? A2AElicitationExtension.answerPart(participantMessage.answerContent())
                 : new TextPart(participantMessage.text());
 
+        Map<String, Object> metadata = new java.util.LinkedHashMap<>(
+                A2AParticipantsExtension.metadata(participantMessage.senderName(), participantMessage.participants(), extensions));
+        metadata.put(TIME_ZONE_METADATA_KEY, timeZone(chatId).getId());
+
         return Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .contextId(chatId.toString())
                 .taskId(activeTaskId)
                 .messageId(UUID.randomUUID().toString())
                 .extensions(extensions)
-                .metadata(A2AParticipantsExtension.metadata(participantMessage.senderName(), participantMessage.participants(), extensions))
+                .metadata(metadata)
                 .parts(part)
                 .build();
     }

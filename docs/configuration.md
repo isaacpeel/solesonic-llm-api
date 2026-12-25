@@ -495,8 +495,9 @@ variables: `solesonic.a2a.sound.max-bytes=5MB` (a larger clip is ignored) and
 last cued). Both are required; neither has a default.
 
 The asking user's id (`solesonic/userId`) and time zone (`solesonic/timeZone`) travel in the metadata of
-every message of a one-user conversation's task, including elicitation answers; shared sessions send
-participants instead (see `docs/api.md`).
+every message of a one-user conversation's task, including elicitation answers. Shared sessions send
+participants instead of the id (see `docs/api.md`), and the chat owner's time zone. The zone is US
+Eastern (`America/New_York`) when none, or an invalid one, is saved. It also goes to MCP tools, in the request's `_meta`.
 
 ### Agent Updates Configuration
 

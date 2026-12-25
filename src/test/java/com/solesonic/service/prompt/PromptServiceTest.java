@@ -68,7 +68,7 @@ import reactor.test.StepVerifier;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,6 +92,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -181,6 +182,8 @@ class PromptServiceTest {
     void setUp() {
         chatId = UUID.randomUUID();
         userId = UUID.randomUUID();
+        lenient().when(userPreferencesService.getZone(userId)).thenReturn(UserPreferencesService.DEFAULT_TIME_ZONE);
+        lenient().when(a2aAgentService.timeZone(chatId)).thenReturn(UserPreferencesService.DEFAULT_TIME_ZONE);
 
         //Real, over the mocked agent service: a sticky route's delegation goes through it.
         a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService,
@@ -232,8 +235,6 @@ class PromptServiceTest {
                 .thenReturn(mock(Advisor.class));
 
         lenient().when(userLlmKeyService.requireKey(any())).thenReturn(LLM_API_KEY);
-
-        lenient().when(userPreferencesService.getZone(any())).thenReturn(ZoneOffset.UTC);
 
         //No chat has picked a model in most tests.
         lenient().when(chatModelSelection.get(any())).thenReturn(Mono.empty());
@@ -443,7 +444,7 @@ class PromptServiceTest {
     }
 
     @Test
-    void streamShared_carriesNoMemoryAddressOrTimeZoneOfTheSender() {
+    void streamShared_carriesNoMemoryOrAddressOfTheSender() {
         stubBasicPromptChain(Flux.just("hello"));
 
         StepVerifier.create(sharedStream("hi")).expectNext("hello").verifyComplete();
@@ -455,6 +456,58 @@ class PromptServiceTest {
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
         assertThat(system.getValue()).contains("Not shared in a group conversation").doesNotContain("{");
+    }
+
+    private String systemPrompt() {
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+
+        return system.getValue();
+    }
+
+    private Map<String, Object> toolContext() {
+        ArgumentCaptor<Map<String, Object>> toolContext = ArgumentCaptor.captor();
+        verify(requestSpec).toolContext(toolContext.capture());
+
+        return toolContext.getValue();
+    }
+
+    @Test
+    void streamShared_usesTheOwnersZoneAndNeverReadsTheSenders() {
+        when(a2aAgentService.timeZone(chatId)).thenReturn(ZoneId.of("Asia/Tokyo"));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(sharedStream("hi")).expectNext("hello").verifyComplete();
+
+        verify(userPreferencesService, never()).getZone(any());
+        assertThat(systemPrompt()).contains("(JST)").contains("shown in Asia/Tokyo, its owner's time zone");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "Asia/Tokyo");
+    }
+
+    @Test
+    void stream_withASavedZone_putsItInTheClockTheRuleAndTheToolContext() {
+        when(userPreferencesService.getZone(userId)).thenReturn(ZoneId.of("Asia/Tokyo"));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(userPreferencesService).getZone(userId);
+        assertThat(systemPrompt()).contains("(JST)").contains("The user's time zone is Asia/Tokyo (UTC+09:00 now)");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "Asia/Tokyo");
+    }
+
+    @Test
+    void stream_withNoSavedZone_usesEasternTime() {
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        assertThat(systemPrompt()).containsPattern("\\(E[SD]T\\)").contains("The user's time zone is America/New_York");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/New_York");
     }
 
     @Test
@@ -546,8 +599,9 @@ class PromptServiceTest {
 
         verify(userLlmKeyService).requireKey(userId);
         assertThat(requestedModel()).isEqualTo("openai/gpt-4o");
-        verifyNoInteractions(slashCommandService, slashCommandRouter, attachmentContextResolver, a2aStickyAgentService,
-                a2aAgentService);
+        verifyNoInteractions(slashCommandService, slashCommandRouter, attachmentContextResolver, a2aStickyAgentService);
+        verify(a2aAgentService).timeZone(chatId);
+        verifyNoMoreInteractions(a2aAgentService);
     }
 
     @Test

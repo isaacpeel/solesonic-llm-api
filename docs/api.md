@@ -1442,7 +1442,12 @@ set only by [`PUT /users/{userId}/preferences/{addressId}`](#link-address); the 
 are read and written through `/addresses`, not through this resource.
 
 `timeZone` is a plain IANA zone id string (e.g. `"America/Chicago"`), not a fixed UTC offset — this
-is what lets it account for daylight saving time. It is optional and has no default.
+is what lets it account for daylight saving time. It is optional; without one,
+US Eastern (`America/New_York`) is used.
+
+`PATCH` refuses anything that isn't a zone name, including a bare offset such as `+05:00`, with `400`.
+`POST` and `PUT` don't check it; an unknown value counts as not saved when it is read, and a warning is
+logged. Replies, agents and tools show dates and times in the zone. A shared chat uses its owner's zone.
 
 Because tokens cannot round-trip, a `POST` or `PUT` body that omits them does **not** clear them —
 the stored tokens are preserved. Disconnecting is an explicit action

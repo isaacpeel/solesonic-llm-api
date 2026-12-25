@@ -17,6 +17,7 @@ import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.util.AttachmentContextFormatter;
+import com.solesonic.service.user.UserPreferencesService;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.jspecify.annotations.Nullable;
@@ -24,6 +25,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
@@ -33,7 +36,11 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -160,20 +167,22 @@ public class SlashCommandRouter {
                                LlmApiKey llmApiKey,
                                Set<String> sharedTools) {
 
+        String timeZoneRule = timeZoneRule(contextMap, sharedTools != null);
+
         return switch (slashCommand) {
             case PromptSlashCommand promptCommand -> releasingStickyAgent(chatId,
-                    streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools));
+                    streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools, timeZoneRule));
 
             case ToolSlashCommand toolCommand -> {
                 requireSharedTool(sharedTools, toolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey));
+                yield releasingStickyAgent(chatId, toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey, timeZoneRule));
             }
 
             case LocalToolSlashCommand localToolCommand -> {
                 requireSharedTool(sharedTools, localToolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey));
+                yield releasingStickyAgent(chatId, toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey, timeZoneRule));
             }
 
             case AgentSlashCommand agentCommand -> {
@@ -207,7 +216,8 @@ public class SlashCommandRouter {
                                          Map<String, Object> contextMap,
                                          String model,
                                          LlmApiKey llmApiKey,
-                                         Set<String> sharedTools) {
+                                         Set<String> sharedTools,
+                                         String timeZoneRule) {
 
         log.info("Prompt invoke: {}", promptCommand.name());
 
@@ -227,7 +237,7 @@ public class SlashCommandRouter {
 
         McpSchema.GetPromptResult getPromptResult = mcpClient.getPrompt(getPromptRequest);
 
-        Prompt prompt = promptCommand.buildPrompt(getPromptResult, message, attachments.attachmentContext());
+        Prompt prompt = leadingWith(timeZoneRule, promptCommand.buildPrompt(getPromptResult, message, attachments.attachmentContext()));
         ToolCallback[] toolCallbacks = sharedTools == null
                 ? mcpIdentityProvider.getToolCallbacks()
                 : mcpIdentityProvider.getToolCallbacks(sharedTools).toArray(new ToolCallback[0]);
@@ -249,6 +259,24 @@ public class SlashCommandRouter {
 
         return capturingContentFlux(promptChatResponse, responseMetadataCapture, chatMessageService,
                 liteLlmHeaderRegistry, chatId, since, correlationId);
+    }
+
+    /**
+     * The block for the zone {@code PromptService} put in the turn's tool context.
+     */
+    private static String timeZoneRule(Map<String, Object> contextMap, boolean shared) {
+        ZoneId zone = contextMap.get(A2AAgentService.TIME_ZONE_METADATA_KEY) instanceof String name ? ZoneId.of(name)
+                : UserPreferencesService.DEFAULT_TIME_ZONE;
+
+        return shared ? UserTimeZoneRule.forSharedChat(zone, Instant.now()) : UserTimeZoneRule.forUser(zone, Instant.now());
+    }
+
+    private static Prompt leadingWith(String systemText, Prompt prompt) {
+        List<Message> messages = new ArrayList<>();
+        messages.add(new SystemMessage(systemText));
+        messages.addAll(prompt.getInstructions());
+
+        return new Prompt(messages);
     }
 
     private static void requireSharedTool(Set<String> sharedTools, String tool) {

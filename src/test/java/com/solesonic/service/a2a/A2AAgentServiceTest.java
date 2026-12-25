@@ -1,5 +1,6 @@
 package com.solesonic.service.a2a;
 
+import com.solesonic.model.a2a.A2AParticipantMessage;
 import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.JacksonConfig;
 import com.solesonic.config.a2a.A2AAgentRegistry;
@@ -989,10 +990,24 @@ class A2AAgentServiceTest {
     }
 
     @Test
-    void anUnknownChatHasNoCallerMetadata() {
+    void aSharedMessageCarriesTheOwnersZoneAndNoUserId() {
+        UUID ownerId = UUID.randomUUID();
+        com.solesonic.model.chat.history.Chat chat = new com.solesonic.model.chat.history.Chat();
+        chat.setUserId(ownerId);
+        when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.of(chat));
+        when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("America/Denver"));
+
+        assertThat(agentService.sharedMessage(CHAT_ID, A2AParticipantMessage.typed("towel", "Sam", List.of("Alex", "Sam")), null).metadata())
+                .containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/Denver")
+                .doesNotContainKey(A2AAgentService.USER_ID_METADATA_KEY);
+    }
+
+    @Test
+    void anUnknownChatHasOnlyTheDefaultZone() {
         when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.empty());
 
-        assertThat(agentService.callerMetadata(CHAT_ID)).isEmpty();
+        assertThat(agentService.callerMetadata(CHAT_ID))
+                .isEqualTo(Map.of(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/New_York"));
     }
 
     @Test
@@ -1025,16 +1040,16 @@ class A2AAgentServiceTest {
     }
 
     @Test
-    void theTimeZoneIsTheChatOwnersAndAFailedLookupSendsNone() {
+    void theTimeZoneIsTheChatOwnersAndAFailedLookupSendsTheDefault() {
         UUID ownerId = UUID.randomUUID();
         com.solesonic.model.chat.history.Chat chat = new com.solesonic.model.chat.history.Chat();
         chat.setUserId(ownerId);
         org.mockito.Mockito.when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.of(chat));
-        org.mockito.Mockito.when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("America/New_York"));
+        org.mockito.Mockito.when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("Asia/Tokyo"));
 
-        assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("America/New_York"));
+        assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("Asia/Tokyo"));
 
         org.mockito.Mockito.when(chatRepository.findById(CHAT_ID)).thenThrow(new IllegalStateException("db down"));
-        assertThat(agentService.timeZone(CHAT_ID)).isNull();
+        assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("America/New_York"));
     }
 }

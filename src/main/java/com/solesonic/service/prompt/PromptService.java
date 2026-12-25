@@ -60,8 +60,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -256,7 +256,7 @@ public class PromptService {
      * calls this for every message.
      * <p>
      * It is the same turn as {@link #stream} with the private parts taken out ({@link SharedPromptOptions}):
-     * no memory, no address or time zone, no sticky agent, retrieval from the conversation's own documents
+     * no memory, no address, no sticky agent, times in the chat owner's zone (never the sender's), retrieval from the conversation's own documents
      * and the global corpus (never the sender's library), and only the tools the session's allowlist
      * names. The message may carry the sender's attachments, which are described and indexed exactly as in
      * a private chat, and any slash command {@code SharedCommandPolicy} let through, which the router runs
@@ -353,12 +353,18 @@ public class PromptService {
             chatDocumentHealer.schedule(chatId, userId, chatMessage.attachmentIds());
         }
 
+        //Read once, so the clock, the prompt's rule and the tools agree. A shared reply is read by everyone, so it
+        //has one zone, the owner's; the sender's is never read.
+        ZoneId zone = shared == null ? userPreferencesService.getZone(userId) : a2aAgentService.timeZone(chatId);
+
         Map<String, Object> contextMap = Map.of(
                 USER_TOKEN, authToken,
                 USER_ID, userId,
                 CHAT_ID, chatId,
                 PROGRESS_TOKEN, chatId,
-                REFERENCE_ATTACHMENT_IDS, attachments.imageIds());
+                REFERENCE_ATTACHMENT_IDS, attachments.imageIds(),
+                //Reaches the MCP tools as request metadata, so no model has to pass it on.
+                A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
 
         if (slashCommand != null) {
             return shared == null
@@ -377,7 +383,7 @@ public class PromptService {
                     AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
                     jiraContext(chatMessageService, jiraRoute, chatId, userId, stickyAgent.get()),
                     () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
-                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
         }
 
         if (jira) {
@@ -389,7 +395,7 @@ public class PromptService {
                     Map.of(HANDOFF_ALLOWED_KEY, true, INTENT_KEY, jiraRoute.agentName()),
                     target -> jiraContext(chatMessageService, jiraRoute, chatId, userId, target),
                     () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
-                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null));
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
         }
 
         if (nbaAgent.isPresent()) {
@@ -409,7 +415,7 @@ public class PromptService {
         //Tools act as the sender in a shared chat, so generated images and tool progress belong to the
         //sender and the shared chat.
         return streamDefaultSystemPrompt(chatId, userId, message,
-                attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared);
+                attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared, zone);
     }
 
     /**
@@ -559,6 +565,7 @@ public class PromptService {
      * @param llmApiKey    the user's own key, which every model call of the turn carries
      * @param shared       null for a private chat; for a shared conversation, what is left out of the
      *                     prompt and who is in the room
+     * @param zone         the zone times are shown in
      */
     private Flux<String> streamDefaultSystemPrompt(UUID chatId,
                                                    UUID userId,
@@ -568,7 +575,8 @@ public class PromptService {
                                                    String model,
                                                    LlmApiKey llmApiKey,
                                                    Authentication authentication,
-                                                   SharedPromptOptions shared) {
+                                                   SharedPromptOptions shared,
+                                                   ZoneId zone) {
 
         //Taken before the call, so the lookup that attaches the turn's accounting finds the row the
         //chat memory advisor is about to write rather than the previous turn's.
@@ -586,8 +594,8 @@ public class PromptService {
         //The decision model's hint toward ask_experts (ExpertsHint), asked only when the tool is offered, on the user's key.
         boolean expertsLikely = experts && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
 
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts)
-                : sharedSystemPrompt(shared);
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts, zone)
+                : sharedSystemPrompt(shared, zone);
 
         //Never in a shared conversation: the tools would read the sender's mailbox into the room.
         boolean gmail = shared == null && gmailConnected(userId, authentication);
@@ -639,29 +647,26 @@ public class PromptService {
         return liveAnswer == null ? content : liveAnswer.mergedInto(content);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts, ZoneId zone) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
                 .map(Object::toString)
                 .orElse(AddressService.TEMPLATE_ADDRESS_NOT_FOUND);
 
-        ZoneId zone = userPreferencesService.getZone(userId);
-        String templateDateTime = ZonedDateTime.now(zone).format(CURRENT_DATE_TIME_FORMATTER);
-
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and experts are sent the memories with the question (ExpertMemories).
-        return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
+        return systemPrompt(templateAddress, currentDateTime(zone), UserTimeZoneRule.forUser(zone, Instant.now()), userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
                 experts ? EXPERTS_RULE : SEARCH_RULE);
     }
 
     /**
-     * The default prompt without the sender's address, time zone or memory, which the whole room would
-     * read in the reply, followed by the group-conversation addendum.
+     * The default prompt without the sender's address or memory, which the whole room would read in the
+     * reply, followed by the group-conversation addendum. Its clock and times are in the chat owner's zone.
      */
-    private Prompt sharedSystemPrompt(SharedPromptOptions shared) {
+    private Prompt sharedSystemPrompt(SharedPromptOptions shared, ZoneId zone) {
         Prompt base = systemPrompt(SharedPromptOptions.ADDRESS_WITHHELD,
-                ZonedDateTime.now(ZoneOffset.UTC).format(CURRENT_DATE_TIME_FORMATTER), "", "", SEARCH_RULE);
+                currentDateTime(zone), UserTimeZoneRule.forSharedChat(zone, Instant.now()), "", "", SEARCH_RULE);
 
         Prompt addendum = PromptTemplate.builder()
                 .resource(sharedSystemPromptResource)
@@ -672,11 +677,20 @@ public class PromptService {
         return new Prompt(base.getContents() + System.lineSeparator() + System.lineSeparator() + addendum.getContents());
     }
 
-    private Prompt systemPrompt(String address, String dateTime, String memory, String slashCommandHint, String unknownAnswerRule) {
+    /**
+     * The date and time in {@code zone}, or in UTC, labelled as such, with none: without today's date a model
+     * can't tell what "today" or "latest" means.
+     */
+    private static String currentDateTime(ZoneId zone) {
+        return ZonedDateTime.now(zone).format(CURRENT_DATE_TIME_FORMATTER);
+    }
+
+    private Prompt systemPrompt(String address, String dateTime, String timeZoneRule, String memory, String slashCommandHint, String unknownAnswerRule) {
         Map<String, Object> systemPromptContext = Map.of(
                 AGENT_NAME, agentName,
                 USER_ADDRESS, address,
                 CURRENT_DATE_TIME, dateTime,
+                "timeZoneRule", timeZoneRule,
                 USER_MEMORY, memory,
                 "slashCommandHint", slashCommandHint,
                 "unknownAnswerRule", unknownAnswerRule

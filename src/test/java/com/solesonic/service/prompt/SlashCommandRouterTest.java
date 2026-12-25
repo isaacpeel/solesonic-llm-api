@@ -19,6 +19,7 @@ import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResoluti
 import com.solesonic.service.rag.VectorStoreService;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
+import com.solesonic.service.user.UserPreferencesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
@@ -98,6 +100,7 @@ class SlashCommandRouterTest {
             new AttachmentResolution(List.of(), null);
 
     private static final Map<String, Object> CONTEXT_MAP = Map.of("userToken", "token-abc");
+    private static final String DEFAULT_RULE = UserTimeZoneRule.forUser(UserPreferencesService.DEFAULT_TIME_ZONE, java.time.Instant.now());
 
     private static final LlmApiKey LLM_API_KEY = new LlmApiKey("sk-user-0000000001");
 
@@ -325,7 +328,7 @@ class SlashCommandRouterTest {
         ToolSlashCommand toolCommand = toolSlashCommand();
 
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
-        when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY)))
+        when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("tool-result"));
 
         StepVerifier.create(route(toolCommand, "search for cats", NO_ATTACHMENTS))
@@ -333,7 +336,7 @@ class SlashCommandRouterTest {
                 .verifyComplete();
 
         verify(a2aStickyAgentService).deactivate(chatId);
-        verify(toolCallService).stream(chatId, "search for cats", toolCommand, CONTEXT_MAP, LLM_API_KEY);
+        verify(toolCallService).stream(chatId, "search for cats", toolCommand, CONTEXT_MAP, LLM_API_KEY, DEFAULT_RULE);
     }
 
     @Test
@@ -342,7 +345,7 @@ class SlashCommandRouterTest {
                 new LocalToolSlashCommand("create_invoice", "create_invoice", "Create an invoice");
 
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
-        when(toolCallService.streamLocal(eq(chatId), anyString(), eq(localToolCommand), any(), eq(LLM_API_KEY)))
+        when(toolCallService.streamLocal(eq(chatId), anyString(), eq(localToolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("local-tool-result"));
 
         StepVerifier.create(route(localToolCommand, "invoice Acme for 200", NO_ATTACHMENTS))
@@ -350,7 +353,7 @@ class SlashCommandRouterTest {
                 .verifyComplete();
 
         verify(a2aStickyAgentService).deactivate(chatId);
-        verify(toolCallService).streamLocal(chatId, "invoice Acme for 200", localToolCommand, CONTEXT_MAP, LLM_API_KEY);
+        verify(toolCallService).streamLocal(chatId, "invoice Acme for 200", localToolCommand, CONTEXT_MAP, LLM_API_KEY, DEFAULT_RULE);
         verifyNoInteractions(mcpClient);
     }
 
@@ -421,14 +424,14 @@ class SlashCommandRouterTest {
         ToolSlashCommand toolCommand = toolSlashCommand();
 
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
-        when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY)))
+        when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("tool-result"));
 
         StepVerifier.create(route(toolCommand, "search for cats", withImage("cat.png", "a cat")))
                 .expectNext("tool-result")
                 .verifyComplete();
 
-        verify(toolCallService).stream(chatId, "search for cats", toolCommand, CONTEXT_MAP, LLM_API_KEY);
+        verify(toolCallService).stream(chatId, "search for cats", toolCommand, CONTEXT_MAP, LLM_API_KEY, DEFAULT_RULE);
     }
 
     private Flux<String> route(SlashCommand slashCommand,
@@ -452,7 +455,8 @@ class SlashCommandRouterTest {
     void routeShared_aToolCommandRunsLikeAPrivateOneWhenItsToolIsAllowlisted() {
         ToolSlashCommand toolCommand = toolSlashCommand();
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
-        when(toolCallService.stream(chatId, "tell me something", toolCommand, CONTEXT_MAP, LLM_API_KEY)).thenReturn(Flux.just("found"));
+        when(toolCallService.stream(chatId, "tell me something", toolCommand, CONTEXT_MAP, LLM_API_KEY,
+                UserTimeZoneRule.forSharedChat(UserPreferencesService.DEFAULT_TIME_ZONE, java.time.Instant.now()))).thenReturn(Flux.just("found"));
 
         StepVerifier.create(routeShared(toolCommand)).expectNext("found").verifyComplete();
     }
@@ -522,5 +526,57 @@ class SlashCommandRouterTest {
         verify(vectorStoreService, org.mockito.Mockito.never()).retrievalAugmentationAdvisor(any(), any(), any());
         verify(mcpIdentityProvider, org.mockito.Mockito.never()).getToolCallbacks();
         verify(requestSpec).tools((Object[]) new ToolCallback[]{allowed});
+    }
+
+    private static final Map<String, Object> DENVER_CONTEXT = Map.of("userToken", "token-abc", "solesonic/timeZone", "America/Denver");
+
+    private Prompt promptCommandWith(Map<String, Object> contextMap) {
+        McpSchema.PromptMessage userMessage = new McpSchema.PromptMessage(McpSchema.Role.USER,
+                new McpSchema.TextContent(null, "tell me something", null));
+        when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class)))
+                .thenReturn(new McpSchema.GetPromptResult(null, List.of(userMessage), null));
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        stubPromptChain(Flux.just("answer"));
+
+        StepVerifier.create(slashCommandRouter.route(new PromptSlashCommand("/ask", "ask", "Ask a question"), chatId, userId,
+                        "tell me something", NO_ATTACHMENTS, contextMap, "openai/gpt-4o", LLM_API_KEY))
+                .expectNext("answer")
+                .verifyComplete();
+
+        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.captor();
+        verify(chatClient).prompt(prompt.capture());
+
+        return prompt.getValue();
+    }
+
+    @Test
+    void route_promptSlashCommand_leadsWithTheTimeZoneRule() {
+        Prompt prompt = promptCommandWith(DENVER_CONTEXT);
+
+        assertThat(prompt.getInstructions()).hasSize(2);
+        assertThat(prompt.getInstructions().getFirst()).isInstanceOf(SystemMessage.class);
+        assertThat(prompt.getInstructions().getFirst().getText()).contains("The user's time zone is America/Denver");
+    }
+
+    @Test
+    void route_promptSlashCommand_withNoZoneInTheContextUsesTheDefault() {
+        assertThat(promptCommandWith(CONTEXT_MAP).getInstructions().getFirst().getText()).contains("The user's time zone is America/New_York");
+    }
+
+    @Test
+    void route_toolCommands_areGivenTheRuleForTheirKindOfChat() {
+        ToolSlashCommand toolCommand = toolSlashCommand();
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
+                .thenReturn(Flux.just("done"));
+
+        slashCommandRouter.route(toolCommand, chatId, userId, "q", NO_ATTACHMENTS, DENVER_CONTEXT, "m", LLM_API_KEY).blockLast();
+        slashCommandRouter.routeShared(toolCommand, chatId, userId, "q", NO_ATTACHMENTS, DENVER_CONTEXT, "m", LLM_API_KEY,
+                java.util.Set.of("search")).blockLast();
+
+        ArgumentCaptor<String> rule = ArgumentCaptor.captor();
+        verify(toolCallService, org.mockito.Mockito.times(2)).stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), rule.capture());
+        assertThat(rule.getAllValues().get(0)).contains("The user's time zone is America/Denver");
+        assertThat(rule.getAllValues().get(1)).contains("America/Denver, its owner's time zone").doesNotContain("The user's");
     }
 }

@@ -27,6 +27,8 @@ brainstorming, analysis, and conversation — concise by default, thorough when 
 **Current date and time:**
 {currentDateTime}
 
+{timeZoneRule}
+
 **User address:**
 {userAddress}
 

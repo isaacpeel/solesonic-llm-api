@@ -15,15 +15,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.DateTimeException;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class UserPreferencesService {
+    /** Eastern time, for a user who saved no zone. A region, so it follows the clock changes. The agents have the same default. */
+    public static final ZoneId DEFAULT_TIME_ZONE = ZoneId.of("America/New_York");
+
     private static final Logger log = LoggerFactory.getLogger(UserPreferencesService.class);
     private final UserPreferencesRepository userPreferencesRepository;
     private final AddressRepository addressRepository;
@@ -140,11 +142,9 @@ public class UserPreferencesService {
     }
 
     private static String validTimeZone(String timeZone) {
-        try {
-            return ZoneId.of(timeZone).getId();
-        } catch (DateTimeException exception) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone: " + timeZone);
-        }
+        return zoneNamed(timeZone)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone: " + timeZone))
+                .getId();
     }
 
     /**
@@ -194,24 +194,27 @@ public class UserPreferencesService {
         return get(userId).getTimeZone();
     }
 
+    /**
+     * The user's zone: the one they saved, or {@link #DEFAULT_TIME_ZONE}. {@code PATCH} accepts only zone names, but
+     * {@code POST} and {@code PUT} store what they are sent, so a value that isn't one counts as not saved.
+     */
     public ZoneId getZone(UUID userId) {
-        return resolveZone(getTimeZone(userId));
+        String timeZone = getTimeZone(userId);
+
+        if (StringUtils.isBlank(timeZone)) {
+            return DEFAULT_TIME_ZONE;
+        }
+
+        return zoneNamed(timeZone).orElseGet(() -> {
+            log.warn("Ignoring the saved time zone of user {}: '{}' is not a zone name", userId, timeZone.replaceAll("\\p{C}", ""));
+
+            return DEFAULT_TIME_ZONE;
+        });
     }
 
-    /**
-     * {@code UserPreferences.timeZone} has no validation at its write boundary yet, so a malformed
-     * IANA id reaching here falls back to UTC rather than failing the turn.
-     */
-    private static ZoneId resolveZone(String timeZone) {
-        if (StringUtils.isEmpty(timeZone)) {
-            return ZoneOffset.UTC;
-        }
-
-        try {
-            return ZoneId.of(timeZone);
-        } catch (DateTimeException exception) {
-            return ZoneOffset.UTC;
-        }
+    /** Zone names only: a bare offset such as {@code +05:00} can't follow clock changes, and the agents don't know it. */
+    private static Optional<ZoneId> zoneNamed(String timeZone) {
+        return ZoneId.getAvailableZoneIds().contains(timeZone) ? Optional.of(ZoneId.of(timeZone)) : Optional.empty();
     }
 
     /**
