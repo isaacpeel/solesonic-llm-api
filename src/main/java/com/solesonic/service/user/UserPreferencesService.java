@@ -26,6 +26,11 @@ public class UserPreferencesService {
     /** Eastern time, for a user who saved no zone. A region, so it follows the clock changes. The agents have the same default. */
     public static final ZoneId DEFAULT_TIME_ZONE = ZoneId.of("America/New_York");
 
+    private static final boolean DEFAULT_AUTO_SPEAK = false;
+    private static final double DEFAULT_SPEECH_SPEED = 0.9;
+    private static final double MIN_SPEECH_SPEED = 0.5;
+    private static final double MAX_SPEECH_SPEED = 1.5;
+
     private static final Logger log = LoggerFactory.getLogger(UserPreferencesService.class);
     private final UserPreferencesRepository userPreferencesRepository;
     private final AddressRepository addressRepository;
@@ -68,6 +73,8 @@ public class UserPreferencesService {
         newPreferences.setUserSimilarityThreshold(userSimilarityThreshold);
         newPreferences.setGlobalSimilarityThreshold(globalSimilarityThreshold);
         newPreferences.setInterestSuggestionsInChat(true);
+        newPreferences.setAutoSpeak(DEFAULT_AUTO_SPEAK);
+        newPreferences.setSpeechSpeed(DEFAULT_SPEECH_SPEED);
         newPreferences.setCreated(ZonedDateTime.now());
         newPreferences.setUpdated(ZonedDateTime.now());
 
@@ -97,7 +104,7 @@ public class UserPreferencesService {
         userPreferences.setCreated(ZonedDateTime.now());
         userPreferences.setUpdated(ZonedDateTime.now());
 
-        preserveExistingTokens(userId, userPreferences);
+        keepStoredValues(userId, userPreferences);
 
         return applyAuthenticationFlags(userPreferencesRepository.saveAndFlush(userPreferences));
     }
@@ -107,7 +114,7 @@ public class UserPreferencesService {
         userPreferences.setUserId(userId);
         userPreferences.setUpdated(ZonedDateTime.now());
 
-        preserveExistingTokens(userId, userPreferences);
+        keepStoredValues(userId, userPreferences);
 
         return applyAuthenticationFlags(userPreferencesRepository.save(userPreferences));
     }
@@ -116,13 +123,14 @@ public class UserPreferencesService {
      * Backs {@code PATCH /users/{userId}/preferences}. Unlike {@link #update}, which replaces the
      * whole row, only the non-null fields of the patch are applied. A {@code 400} for a patch that
      * carries no recognised field (a misspelled or stale client field name would otherwise save
-     * nothing yet answer {@code 200}) and for an unknown IANA time zone id, so a bad value never
-     * reaches the column.
+     * nothing yet answer {@code 200}), for an unknown IANA time zone id and for a speech speed out of
+     * range, so a bad value never reaches the column.
      */
     public UserPreferences patch(UUID userId, UserPreferencesPatch patch) {
         log.info("Patching user preferences");
 
-        if (patch.timeZone() == null && patch.interestSuggestionsInChat() == null) {
+        if (patch.timeZone() == null && patch.interestSuggestionsInChat() == null
+                && patch.autoSpeak() == null && patch.speechSpeed() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No recognised preference fields in patch");
         }
 
@@ -136,9 +144,25 @@ public class UserPreferencesService {
             userPreferences.setInterestSuggestionsInChat(patch.interestSuggestionsInChat());
         }
 
+        if (patch.autoSpeak() != null) {
+            userPreferences.setAutoSpeak(patch.autoSpeak());
+        }
+
+        if (patch.speechSpeed() != null) {
+            userPreferences.setSpeechSpeed(validSpeechSpeed(patch.speechSpeed()));
+        }
+
         userPreferences.setUpdated(ZonedDateTime.now());
 
         return applyAuthenticationFlags(userPreferencesRepository.save(userPreferences));
+    }
+
+    private static Double validSpeechSpeed(Double speechSpeed) {
+        if (!(speechSpeed >= MIN_SPEECH_SPEED && speechSpeed <= MAX_SPEECH_SPEED)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid speech speed: " + speechSpeed);
+        }
+
+        return speechSpeed;
     }
 
     private static String validTimeZone(String timeZone) {
@@ -218,7 +242,7 @@ public class UserPreferencesService {
     }
 
     /**
-     * Keeps stored tokens from being wiped by a write that simply does not carry them. Since
+     * Keeps stored tokens and settings from being wiped by a write that simply does not carry them. Since
      * neither token is serialized to the client, no round trip can ever carry them back, so this
      * is the normal case for every write arriving from {@code UserController} — not an edge one.
      * <p>
@@ -226,10 +250,16 @@ public class UserPreferencesService {
      * saves a row when none exists, which is a surprising side effect for a guard whose only job
      * is to look.
      */
-    private void preserveExistingTokens(UUID userId, UserPreferences userPreferences) {
+    private void keepStoredValues(UUID userId, UserPreferences userPreferences) {
         boolean missingAtlassianToken = userPreferences.getAtlassianAccessToken() == null;
         boolean missingGoogleToken = userPreferences.getGoogleAccessToken() == null;
         boolean missingInterestSuggestions = userPreferences.getInterestSuggestionsInChat() == null;
+        boolean missingAutoSpeak = userPreferences.getAutoSpeak() == null;
+        boolean missingSpeechSpeed = userPreferences.getSpeechSpeed() == null;
+
+        if (!missingSpeechSpeed) {
+            validSpeechSpeed(userPreferences.getSpeechSpeed());
+        }
 
         userPreferencesRepository.findByUserId(userId).ifPresent(existingPreferences -> {
             if (missingAtlassianToken) {
@@ -243,11 +273,27 @@ public class UserPreferencesService {
             if (missingInterestSuggestions) {
                 userPreferences.setInterestSuggestionsInChat(existingPreferences.getInterestSuggestionsInChat());
             }
+
+            if (missingAutoSpeak) {
+                userPreferences.setAutoSpeak(existingPreferences.getAutoSpeak());
+            }
+
+            if (missingSpeechSpeed) {
+                userPreferences.setSpeechSpeed(existingPreferences.getSpeechSpeed());
+            }
         });
 
-        // The column is not null: a first save without the field takes the default.
+        // The columns are not null: a first save without a field takes its default.
         if (userPreferences.getInterestSuggestionsInChat() == null) {
             userPreferences.setInterestSuggestionsInChat(true);
+        }
+
+        if (userPreferences.getAutoSpeak() == null) {
+            userPreferences.setAutoSpeak(DEFAULT_AUTO_SPEAK);
+        }
+
+        if (userPreferences.getSpeechSpeed() == null) {
+            userPreferences.setSpeechSpeed(DEFAULT_SPEECH_SPEED);
         }
     }
 

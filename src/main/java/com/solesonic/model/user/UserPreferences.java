@@ -37,6 +37,12 @@ public class UserPreferences {
      */
     private Boolean interestSuggestionsInChat;
 
+    /** Whether every new reply is read aloud. Kept like {@link #interestSuggestionsInChat} when a body leaves it out. */
+    private Boolean autoSpeak;
+
+    /** The playback rate of speech, 0.5 to 1.5. Kept in the same way. */
+    private Double speechSpeed;
+
     @Transient
     private boolean atlassianAuthentication;
 
@@ -145,6 +151,22 @@ public class UserPreferences {
 
     public void setInterestSuggestionsInChat(Boolean interestSuggestionsInChat) {
         this.interestSuggestionsInChat = interestSuggestionsInChat;
+    }
+
+    public Boolean getAutoSpeak() {
+        return autoSpeak;
+    }
+
+    public void setAutoSpeak(Boolean autoSpeak) {
+        this.autoSpeak = autoSpeak;
+    }
+
+    public Double getSpeechSpeed() {
+        return speechSpeed;
+    }
+
+    public void setSpeechSpeed(Double speechSpeed) {
+        this.speechSpeed = speechSpeed;
     }
 
     public AtlassianAccessToken getAtlassianAccessToken() {

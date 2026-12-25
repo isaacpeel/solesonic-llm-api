@@ -332,6 +332,18 @@ just as though no image were attached; the `attachment` SSE event
 ([docs/api.md](api.md#attachment-event-payload)) is what makes that visible. A skipped image is
 logged at WARN with the attachment id, the elapsed time, and the reason.
 
+### Speech Configuration
+
+`POST /speech` calls LiteLLM's `/audio/speech` route on `CHAT_OPENAI_HOST`, which LiteLLM serves from the
+`solesonic-speech` service (Kokoro). Every call carries the calling user's own
+[model access key](#per-user-model-keys).
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `SPEECH_MODEL` | LiteLLM model name for speech | `solesonic-speech` | No | Default shown |
+| `SPEECH_VOICE` | Kokoro voice ID, the same for everyone | `af_heart` | No | Default shown. An unknown voice makes every call fail with `UNAVAILABLE` |
+| `SPEECH_READ_TIMEOUT` | How long one clip may take | `PT15S` | No | Default shown. The speech client never retries |
+
 ### User Memory Configuration
 
 What the application learns about each user from their conversations. A background task reads
@@ -627,6 +639,11 @@ IMAGE_GENERATION_MODEL=solesonic-image (izzy-bot)
 IMAGE_EDIT_MODEL=solesonic-image-edit (izzy-bot)
 IMAGE_READ_TIMEOUT=PT10M
 IMAGE_MAX_REFERENCE_IMAGES=16
+
+# Speech Configuration
+SPEECH_MODEL=solesonic-speech
+SPEECH_VOICE=af_heart
+SPEECH_READ_TIMEOUT=PT15S
 
 # User Memory Configuration
 MEMORY_MODEL=qwen2.5:32b

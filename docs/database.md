@@ -344,6 +344,12 @@ The trace of the request that produced an `ASSISTANT` row, set at the end of the
 chat is shared. Null on every other row, on rows older than the column, and on turns that were not traced.
 A failed turn's id is in `progress_data` on its `SYSTEM` row instead.
 
+### Speech settings — `user_preferences` (V3_56)
+
+`auto_speak` (default `false`) and `speech_speed` (default `0.9`, checked to be between 0.5 and 1.5) are each
+user's settings for reading replies aloud. Both are not null, so a write that leaves them out keeps the stored
+values.
+
 ### Shared sessions — three tables (V3_42)
 
 - **`chat.kind`** (`CONVERSATION` | `SHARED`, default `CONVERSATION`) separates shared chats from conversations;

@@ -1430,6 +1430,8 @@ should read to decide whether to show "connected" or a "connect" link:
   "globalSimilarityThreshold": 0.75,
   "addressId": "address-uuid-here",
   "timeZone": "America/Chicago",
+  "autoSpeak": false,
+  "speechSpeed": 0.9,
   "atlassianAuthentication": true,
   "googleAuthentication": false,
   "created": "2026-08-11T16:55:00Z",
@@ -1448,6 +1450,10 @@ US Eastern (`America/New_York`) is used.
 `PATCH` refuses anything that isn't a zone name, including a bare offset such as `+05:00`, with `400`.
 `POST` and `PUT` don't check it; an unknown value counts as not saved when it is read, and a warning is
 logged. Replies, agents and tools show dates and times in the zone. A shared chat uses its owner's zone.
+
+`autoSpeak` says whether the client reads every new reply aloud, and `speechSpeed` is the playback rate,
+from `0.5` to `1.5`; anything else is refused with `400`. A `POST` or `PUT` body without them keeps the
+stored values.
 
 Because tokens cannot round-trip, a `POST` or `PUT` body that omits them does **not** clear them —
 the stored tokens are preserved. Disconnecting is an explicit action
@@ -1475,6 +1481,16 @@ the stored tokens are preserved. Disconnecting is an explicit action
   - `userId` (UUID)
 - **Request Body**: `UserPreferences`
 - **Response**: Updated `UserPreferences`
+
+### Change Some Preferences
+
+- **Endpoint**: `PATCH /users/{userId}/preferences`
+- **Path Parameters**:
+  - `userId` (UUID)
+- **Request Body**: any of `timeZone`, `interestSuggestionsInChat`, `autoSpeak` and `speechSpeed`. Only the
+  fields sent are changed
+- **Response**: Updated `UserPreferences`
+- **Errors**: `400` for a body with none of these fields, or with a value that isn't valid
 
 ### Link Address
 
@@ -2434,6 +2450,28 @@ data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer 
 ```
 
 ---
+
+## Speech
+
+`POST /speech` reads a short text aloud, on the caller's own [model access key](#model-access-keys). The voice
+and model are set in the [configuration](configuration.md#speech-configuration); a body that names them, or a
+speed, is not obeyed. The client sets the speed as it plays the clip.
+
+- **Request Body**: `{"text": "..."}`, up to 1,000 characters
+- **Response**: `200` with the clip as `audio/mpeg`, and `Cache-Control: no-store`
+
+Failures have the body `{"code": "...", "message": "..."}`, with a message that is safe to show:
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_TEXT` | The text is blank or too long |
+| `403` | `LLM_KEY_MISSING` | The caller has no model access key |
+| `403` | `FORBIDDEN` | The caller's key may not use the speech model |
+| `429` | `RATE_LIMITED` | The caller's key is over a limit |
+| `503` | `UNAVAILABLE` | LiteLLM or the speech service can't be reached, or failed |
+| `504` | `TIMEOUT` | The clip took too long |
+
+The text is never logged.
 
 ## Push Notifications
 

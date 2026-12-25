@@ -204,7 +204,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserPreferences result = userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch("America/Chicago", null));
+                new com.solesonic.model.user.UserPreferencesPatch("America/Chicago", null, null, null));
 
         assertThat(result.getTimeZone()).isEqualTo("America/Chicago");
         assertThat(result.getChatSimilarityThreshold()).isEqualTo(defaultChatSimilarityThreshold);
@@ -216,7 +216,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
 
         assertThatThrownBy(() -> userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch("Not/AZone", null)))
+                new com.solesonic.model.user.UserPreferencesPatch("Not/AZone", null, null, null)))
                 .isInstanceOf(ResponseStatusException.class);
 
         verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
@@ -225,7 +225,7 @@ public class UserPreferencesServiceTest {
     @Test
     void testPatchRejectsEmptyPatch() {
         assertThatThrownBy(() -> userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch(null, null)))
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("400");
 
@@ -240,7 +240,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserPreferences result = userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch(null, false));
+                new com.solesonic.model.user.UserPreferencesPatch(null, false, null, null));
 
         assertThat(result.getInterestSuggestionsInChat()).isFalse();
         assertThat(result.getTimeZone()).isEqualTo("Europe/Paris");
@@ -270,6 +270,80 @@ public class UserPreferencesServiceTest {
         UserPreferences result = userPreferencesService.save(userId, new UserPreferences());
 
         assertThat(result.getInterestSuggestionsInChat()).isTrue();
+    }
+
+    @Test
+    void patchChangesAutoSpeakAlone() {
+        userPreferences.setSpeechSpeed(1.2);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, true, null));
+
+        assertThat(result.getAutoSpeak()).isTrue();
+        assertThat(result.getSpeechSpeed()).isEqualTo(1.2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.5, 0.9, 1.5})
+    void patchChangesTheSpeechSpeedAlone(double speed) {
+        userPreferences.setAutoSpeak(true);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, speed));
+
+        assertThat(result.getSpeechSpeed()).isEqualTo(speed);
+        assertThat(result.getAutoSpeak()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.49, 1.51, 0, -1, Double.NaN})
+    void aSpeechSpeedOutOfRangeIsRefused(double speed) {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+
+        assertThatThrownBy(() -> userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, speed)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+
+        UserPreferences fullUpdate = new UserPreferences();
+        fullUpdate.setSpeechSpeed(speed);
+
+        assertThatThrownBy(() -> userPreferencesService.update(userId, fullUpdate))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+
+        verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void aFullUpdateWithoutTheSpeechFieldsKeepsTheStoredValues() {
+        UserPreferences stored = new UserPreferences();
+        stored.setUserId(userId);
+        stored.setAutoSpeak(true);
+        stored.setSpeechSpeed(0.7);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(stored));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.update(userId, new UserPreferences());
+
+        assertThat(result.getAutoSpeak()).isTrue();
+        assertThat(result.getSpeechSpeed()).isEqualTo(0.7);
+    }
+
+    @Test
+    void aFirstSaveOrLoadHasTheSpeechDefaults() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(userPreferencesRepository.saveAndFlush(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        assertThat(List.of(userPreferencesService.save(userId, new UserPreferences()), userPreferencesService.get(userId)))
+                .allSatisfy(result -> {
+                    assertThat(result.getAutoSpeak()).isFalse();
+                    assertThat(result.getSpeechSpeed()).isEqualTo(0.9);
+                });
     }
 
     private ZoneId zone(String saved) {
@@ -312,7 +386,7 @@ public class UserPreferencesServiceTest {
         when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
 
         assertThatThrownBy(() -> userPreferencesService.patch(userId,
-                new com.solesonic.model.user.UserPreferencesPatch(timeZone, null)))
+                new com.solesonic.model.user.UserPreferencesPatch(timeZone, null, null, null)))
                 .isInstanceOf(ResponseStatusException.class);
 
         verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
