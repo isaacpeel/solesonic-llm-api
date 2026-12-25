@@ -4,6 +4,7 @@ import com.solesonic.exception.handler.ImageGenerationExceptionHandler;
 import com.solesonic.exception.handler.LlmKeyExceptionHandler;
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
+import com.solesonic.model.image.GeneratedImage;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.image.GeneratedImageService;
@@ -27,6 +28,7 @@ import java.util.UUID;
 import static com.solesonic.model.image.ImageGenerationErrorCode.INVALID_PROMPT;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -131,6 +133,43 @@ class GeneratedImageControllerTest {
                 .andExpect(jsonPath("$[0].name").value("generate_image"))
                 .andExpect(jsonPath("$[0].referenceImageSlots").value(16))
                 .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void download_servesTheCallersOwnImage() throws Exception {
+        UUID imageId = UUID.randomUUID();
+        when(generatedImageService.get(imageId)).thenReturn(storedImage());
+
+        mockMvc.perform(get("/images/{id}", imageId))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().string("ETag", "\"digest\""))
+                .andExpect(content().bytes(new byte[]{1, 2, 3}));
+
+        verify(generatedImageService, never()).getAny(any());
+    }
+
+    @Test
+    void downloadAny_servesAnotherUsersImage() throws Exception {
+        UUID imageId = UUID.randomUUID();
+        when(generatedImageService.getAny(imageId)).thenReturn(storedImage());
+
+        mockMvc.perform(get("/images/admin/{id}", imageId))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().string("ETag", "\"digest\""))
+                .andExpect(content().bytes(new byte[]{1, 2, 3}));
+
+        verify(generatedImageService, never()).get(any());
+    }
+
+    private static GeneratedImage storedImage() {
+        GeneratedImage generatedImage = new GeneratedImage();
+        generatedImage.setContentType("image/png");
+        generatedImage.setSha256("digest");
+        generatedImage.setImageData(new byte[]{1, 2, 3});
+
+        return generatedImage;
     }
 
     private static GeneratedImageSummary summary() {

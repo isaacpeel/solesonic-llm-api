@@ -105,6 +105,28 @@ class GeneratedImageServiceTest {
     }
 
     @Test
+    void anAdminReadsAnyImageWithoutAnOwnershipCheck() {
+        UUID imageId = UUID.randomUUID();
+        GeneratedImage generatedImage = new GeneratedImage();
+
+        when(generatedImageRepository.findById(imageId)).thenReturn(Optional.of(generatedImage));
+
+        assertThat(generatedImageService.getAny(imageId)).isSameAs(generatedImage);
+        verifyNoInteractions(userRequestContext);
+    }
+
+    @Test
+    void anImageThatDoesNotExistIsNotFoundForAnAdminToo() {
+        UUID imageId = UUID.randomUUID();
+
+        when(generatedImageRepository.findById(imageId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> generatedImageService.getAny(imageId))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
     void renamingAndDeletingStayWithTheOwnerAlone() {
         UUID imageId = UUID.randomUUID();
 

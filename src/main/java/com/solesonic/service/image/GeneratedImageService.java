@@ -127,6 +127,16 @@ public class GeneratedImageService {
                         "Generated image not found: " + imageId));
     }
 
+    /**
+     * Any user's image, for the {@code image-admin} role.
+     */
+    @Transactional(readOnly = true)
+    public GeneratedImage getAny(UUID imageId) {
+        return generatedImageRepository.findById(imageId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Generated image not found: " + imageId));
+    }
+
     @Transactional(readOnly = true)
     public GeneratedImageSummary metadata(UUID imageId) {
         return summary(get(imageId));

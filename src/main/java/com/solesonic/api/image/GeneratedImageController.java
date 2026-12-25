@@ -124,13 +124,7 @@ public class GeneratedImageController {
     public ResponseEntity<byte[]> download(@PathVariable UUID imageId) {
         log.info("Downloading generated image {}", imageId);
 
-        GeneratedImage generatedImage = generatedImageService.get(imageId);
-
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(generatedImage.getContentType()))
-                .eTag("\"" + generatedImage.getSha256() + "\"")
-                .cacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable())
-                .body(generatedImage.getImageData());
+        return imageResponse(generatedImageService.get(imageId));
     }
 
     /**
@@ -203,6 +197,17 @@ public class GeneratedImageController {
     }
 
     /**
+     * Any user's image bytes, for moderation.
+     */
+    @PreAuthorize("hasRole('image-admin')")
+    @GetMapping("/admin/{imageId}")
+    public ResponseEntity<byte[]> downloadAny(@PathVariable UUID imageId) {
+        log.info("Downloading generated image {} as an admin", imageId);
+
+        return imageResponse(generatedImageService.getAny(imageId));
+    }
+
+    /**
      * Renames any user's image, for moderation.
      */
     @PreAuthorize("hasRole('image-admin')")
@@ -224,6 +229,14 @@ public class GeneratedImageController {
         generatedImageService.delete(imageId);
 
         return ResponseEntity.noContent().build();
+    }
+
+    private static ResponseEntity<byte[]> imageResponse(GeneratedImage generatedImage) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(generatedImage.getContentType()))
+                .eTag("\"" + generatedImage.getSha256() + "\"")
+                .cacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable())
+                .body(generatedImage.getImageData());
     }
 
     private static ServerSentEvent<?> serverSentEvent(ImageGenerationEvent imageGenerationEvent) {

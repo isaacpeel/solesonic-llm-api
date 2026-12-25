@@ -2410,12 +2410,13 @@ tombstone left behind.
 
 ### Admin: Every User's Images
 
-These three endpoints require the **`image-admin`** role and act on any user's images, not just the
+These four endpoints require the **`image-admin`** role and act on any user's images, not just the
 caller's — the same idiom `rag-admin` uses for the shared document corpus.
 
 | Method | Endpoint | Notes |
 |---|---|---|
 | `GET` | `/images/admin` | Paginated, newest first. Optional `?userId=` or `?username=` narrows to one user's images |
+| `GET` | `/images/admin/{imageId}` | Any image's bytes; same response and caching as `GET /images/{imageId}`. `404` if it does not exist |
 | `PATCH` | `/images/admin/{imageId}` | Rename any image; same request/response shape as the self-service rename |
 | `DELETE` | `/images/admin/{imageId}` | Delete any image; `204`, same retroactive-history caveat as above |
 
