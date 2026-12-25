@@ -2,6 +2,10 @@ package com.solesonic.config.logging;
 
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.handler.TracingObservationHandler;
+import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 import reactor.util.context.Context;
 
@@ -42,5 +46,32 @@ public final class TurnTrace {
      */
     public static @Nullable Observation parent(reactor.util.context.ContextView context, @Nullable Observation caller) {
         return context.getOrDefault(ObservationThreadLocalAccessor.KEY, caller);
+    }
+
+    /**
+     * The id of the trace {@code observation} belongs to, or null when it has none that can be looked up: no
+     * observation, no span, no valid id, or a trace that was not sampled and so is never exported.
+     */
+    public static @Nullable String traceId(@Nullable Observation observation) {
+        if (observation == null) {
+            return null;
+        }
+
+        TracingObservationHandler.TracingContext tracingContext =
+                observation.getContextView().get(TracingObservationHandler.TracingContext.class);
+        Span span = tracingContext == null ? null : tracingContext.getSpan();
+
+        if (span == null) {
+            return null;
+        }
+
+        TraceContext traceContext = span.context();
+        String traceId = traceContext.traceId();
+
+        if (Boolean.FALSE.equals(traceContext.sampled()) || StringUtils.isBlank(traceId) || StringUtils.containsOnly(traceId, '0')) {
+            return null;
+        }
+
+        return traceId;
     }
 }

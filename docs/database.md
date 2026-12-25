@@ -338,6 +338,12 @@ Load-bearing details:
   `ChatService.delete` removes a news chat's update row; the forget paths in `UserMemoryService` withdraw
   pending offers whose memories are gone.
 
+### Trace ID — `chat_message.trace_id` (V3_55)
+
+The trace of the request that produced an `ASSISTANT` row, set at the end of the turn and copied when a
+chat is shared. Null on every other row, on rows older than the column, and on turns that were not traced.
+A failed turn's id is in `progress_data` on its `SYSTEM` row instead.
+
 ### Shared sessions — three tables (V3_42)
 
 - **`chat.kind`** (`CONVERSATION` | `SHARED`, default `CONVERSATION`) separates shared chats from conversations;

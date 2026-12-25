@@ -9,6 +9,7 @@ import com.solesonic.service.chat.ChatMessageService;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.TextPart;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.MessageType;
@@ -26,6 +27,7 @@ import java.util.stream.Collectors;
 @Service
 public class NotificationService {
     public static final String OCCURRED_AT = "occurredAt";
+    public static final String TRACE_ID = "traceId";
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
     public static final String CHAT_ID = "chatId";
     public static final String PROGRESS = "progress";
@@ -150,8 +152,10 @@ public class NotificationService {
      * Carries the same {@code code} the caller's own {@code RUN_ERROR} carries, so a client reading
      * either frame branches on the same value, and {@code occurredAt} (ISO-8601 UTC), the server's own
      * time of the failure, which the client hands to the log agent when the user asks what happened.
+     *
+     * @param traceId the failed turn's trace, carried as {@code traceId}, or null to leave the key out
      */
-    public Map<String, Object> recordFailure(UUID chatId, String message, TurnErrorCode code) {
+    public Map<String, Object> recordFailure(UUID chatId, String message, TurnErrorCode code, @Nullable String traceId) {
         log.warn("Recording failure notification for chat id {} with message: {}", chatId, message);
 
         Map<String, Object> errorData = new HashMap<>();
@@ -159,6 +163,10 @@ public class NotificationService {
         errorData.put("message", message);
         errorData.put("code", code.wireValue());
         errorData.put(OCCURRED_AT, Instant.now().truncatedTo(ChronoUnit.MILLIS).toString());
+
+        if (traceId != null) {
+            errorData.put(TRACE_ID, traceId);
+        }
 
         ChatMessage chatMessage = new ChatMessage();
         chatMessage.setChatId(chatId);

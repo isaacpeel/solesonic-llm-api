@@ -227,6 +227,15 @@ public class ChatMessageService {
     }
 
     /**
+     * Records the turn's trace on every assistant message it saved: an agent turn that asked the user
+     * something saved one per prompt and one for the rest.
+     */
+    @Transactional
+    public void updateTraceId(UUID chatId, ZonedDateTime since, String traceId) {
+        chatMessageRepository.updateTraceId(chatId, MessageType.ASSISTANT, since, traceId);
+    }
+
+    /**
      * Reads back what {@link #updateResponseMetadata} recorded for a turn, by the same {@code since}
      * the caller wrote it with.
      * <p>

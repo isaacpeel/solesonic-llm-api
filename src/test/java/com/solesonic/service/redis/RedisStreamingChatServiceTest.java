@@ -20,6 +20,12 @@ import com.openai.errors.OpenAIIoException;
 import com.openai.errors.RateLimitException;
 import com.openai.models.ErrorObject;
 import com.solesonic.config.JacksonConfig;
+import com.solesonic.config.logging.TurnTrace;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.handler.TracingObservationHandler;
 import com.solesonic.model.interest.AgentType;
 import com.solesonic.model.interest.InterestOfferEvent;
 import com.solesonic.model.interest.InterestOfferSummary;
@@ -119,6 +125,7 @@ class RedisStreamingChatServiceTest {
     private static final UUID CHAT_ID = UUID.randomUUID();
     private static final UUID USER_ID = UUID.randomUUID();
     private static final UUID RUN_ID = UUID.randomUUID();
+    private static final String TRACE_ID = "0f62dc07eedbceba0def93c375d32671";
 
     private static final String TEXT_MESSAGE_START = "TEXT_MESSAGE_START";
     private static final String TEXT_MESSAGE_CONTENT = "TEXT_MESSAGE_CONTENT";
@@ -215,7 +222,7 @@ class RedisStreamingChatServiceTest {
         when(elicitationService.registerChat(CHAT_ID)).thenReturn(Flux.never());
         when(inChatInterestOffers.start(any())).thenReturn(Mono.empty());
 
-        when(notificationService.recordFailure(any(), anyString(), any())).thenAnswer(invocation ->
+        when(notificationService.recordFailure(any(), anyString(), any(), any())).thenAnswer(invocation ->
                 Map.of("message", invocation.getArgument(1),
                         "code", ((TurnErrorCode) invocation.getArgument(2)).wireValue()));
     }
@@ -429,6 +436,89 @@ class RedisStreamingChatServiceTest {
 
         verify(chatMessageService, never()).updateToolCalls(any(), any(), any());
         assertThat(finishedMessage().getToolCalls()).isNull();
+    }
+
+    private void runTracedTurn(Flux<String> chunks) {
+        StepVerifier.create(redisStreamingChatService.runTurn(
+                        sharedPlan(chunks, new RecordedHooks(new CopyOnWriteArrayList<>(), Mono.empty())), TRACE_ID))
+                .verifyComplete();
+    }
+
+    @Test
+    void aCompletedTurnSavesItsTraceIdAndCarriesItOnTheFinishedFrame() {
+        runTracedTurn(Flux.just("Hello"));
+
+        verify(chatMessageService).updateTraceId(eq(CHAT_ID), any(), eq(TRACE_ID));
+        assertThat(finishedMessage().getTraceId()).isEqualTo(TRACE_ID);
+    }
+
+    @Test
+    void aTurnWithoutATraceSavesNoTraceId() {
+        modelStreams("Hello");
+
+        runTurn();
+
+        verify(chatMessageService, never()).updateTraceId(any(), any(), any());
+        assertThat(finishedMessage().getTraceId()).isNull();
+    }
+
+    @Test
+    void aTraceIdThatCannotBeSavedNeverFailsTheTurn() {
+        doThrow(new IllegalStateException("database down")).when(chatMessageService).updateTraceId(any(), any(), any());
+
+        runTracedTurn(Flux.just("Hello"));
+
+        assertThat(publishedTypes()).containsExactly(TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT, TEXT_MESSAGE_END, RUN_FINISHED);
+        assertThat(finishedMessage().getMessage()).isEqualTo("Hello");
+    }
+
+    @Test
+    void aCancelledTurnSavesItsTraceIdButItsNoticeCarriesNone() {
+        Sinks.Many<SideChannelMessage> cancelSink = Sinks.many().replay().all();
+        when(elicitationService.registerChat(CHAT_ID)).thenReturn(cancelSink.asFlux());
+
+        runTracedTurn(Flux.just("Partial")
+                .concatWith(Flux.<String>never().doOnSubscribe(_ -> cancelSink.tryEmitNext(cancelEvent()))));
+
+        verify(chatMessageService).updateTraceId(eq(CHAT_ID), any(), eq(TRACE_ID));
+        assertThat(finishedMessage().getMessageType()).isEqualTo(SYSTEM);
+        assertThat(finishedMessage().getTraceId()).isNull();
+    }
+
+    @Test
+    void aFailedTurnSavesItsTraceIdAndRecordsItWithTheFailure() {
+        doThrow(new IllegalStateException("database down")).when(chatMessageService).updateTraceId(any(), any(), any());
+
+        runTracedTurn(Flux.error(new TimeoutException("slow")));
+
+        verify(chatMessageService).updateTraceId(eq(CHAT_ID), any(), eq(TRACE_ID));
+        verify(notificationService).recordFailure(eq(CHAT_ID), anyString(), eq(TurnErrorCode.TIMEOUT), eq(TRACE_ID));
+        assertThat(publishedTypes()).containsExactly(CUSTOM, RUN_ERROR);
+    }
+
+    @Test
+    void aStartedRunTakesTheTraceOfTheRequestThatSentIt() {
+        TraceContext traceContext = mock(TraceContext.class);
+        when(traceContext.traceId()).thenReturn(TRACE_ID);
+        when(traceContext.sampled()).thenReturn(true);
+        Span span = mock(Span.class);
+        when(span.context()).thenReturn(traceContext);
+        TracingObservationHandler.TracingContext tracingContext = new TracingObservationHandler.TracingContext();
+        tracingContext.setSpan(span);
+        ObservationRegistry registry = ObservationRegistry.create();
+        registry.observationConfig().observationHandler(_ -> true);
+        Observation request = Observation.start("http.server.requests", registry);
+        request.getContext().put(TracingObservationHandler.TracingContext.class, tracingContext);
+
+        when(chatMessageService.saveUserMessage(eq(CHAT_ID), eq(USER_ID), any())).thenReturn(new ChatMessage());
+
+        StepVerifier.create(redisStreamingChatService
+                        .start(sharedPlan(Flux.just("Hello"), new RecordedHooks(new CopyOnWriteArrayList<>(), Mono.empty())))
+                        .contextWrite(TurnTrace.into(request)))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        verify(chatMessageService, timeout(2000)).updateTraceId(eq(CHAT_ID), any(), eq(TRACE_ID));
     }
 
     @Test
@@ -674,7 +764,7 @@ class RedisStreamingChatServiceTest {
         runTurn();
 
         assertThat(published).isEmpty();
-        verify(notificationService, never()).recordFailure(any(), anyString(), any());
+        verify(notificationService, never()).recordFailure(any(), anyString(), any(), any());
     }
 
     /**
@@ -1079,7 +1169,7 @@ class RedisStreamingChatServiceTest {
     void aSharedRunWritesToTheOwnersStreamAndTracksItsSender() {
         RecordedHooks hooks = new RecordedHooks(new CopyOnWriteArrayList<>(), Mono.empty());
 
-        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Good answer!"), hooks)))
+        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Good answer!"), hooks), null))
                 .verifyComplete();
 
         verify(redisStreamService).publish(eq(CHAT_ID), eq(OWNER_ID), eq(RUN_FINISHED), any());
@@ -1113,7 +1203,7 @@ class RedisStreamingChatServiceTest {
 
         RecordedHooks hooks = new RecordedHooks(new CopyOnWriteArrayList<>(), Mono.empty());
 
-        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Look: ", "a lighthouse"), hooks)))
+        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Look: ", "a lighthouse"), hooks), null))
                 .verifyComplete();
 
         assertThat(publishedTypes()).contains(CUSTOM, TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT, TEXT_MESSAGE_END);
@@ -1137,7 +1227,7 @@ class RedisStreamingChatServiceTest {
         TurnPlan turnPlan = new TurnPlan(RUN_ID, CHAT_ID, OWNER_ID, USER_ID, "Sam", new ChatRequest("towel", Set.of(), Set.of(), null),
                 () -> Flux.just("Good answer!"), hooks);
 
-        StepVerifier.create(redisStreamingChatService.runTurn(turnPlan)).verifyComplete();
+        StepVerifier.create(redisStreamingChatService.runTurn(turnPlan, null)).verifyComplete();
 
         //finished runs in doFinally, after the completion the verifier waits on.
         verify(hooks, timeout(1000)).finished(RUN_ID);
@@ -1154,7 +1244,7 @@ class RedisStreamingChatServiceTest {
     void aHookThatFailsNeverFailsTheRun() {
         RecordedHooks hooks = new RecordedHooks(new CopyOnWriteArrayList<>(), Mono.error(new IllegalStateException("database down")));
 
-        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Good answer!"), hooks)))
+        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.just("Good answer!"), hooks), null))
                 .verifyComplete();
 
         assertThat(publishedTypes()).containsExactly(TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT, TEXT_MESSAGE_END, RUN_FINISHED);
@@ -1165,7 +1255,7 @@ class RedisStreamingChatServiceTest {
         List<String> calls = new CopyOnWriteArrayList<>();
         RecordedHooks hooks = new RecordedHooks(calls, Mono.empty());
 
-        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.error(new TimeoutException("slow")), hooks)))
+        StepVerifier.create(redisStreamingChatService.runTurn(sharedPlan(Flux.error(new TimeoutException("slow")), hooks), null))
                 .verifyComplete();
 
         assertThat(publishedTypes()).containsExactly(CUSTOM, RUN_ERROR);

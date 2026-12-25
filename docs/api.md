@@ -156,7 +156,7 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "progress"` | A long-running step started — an MCP tool, or the vision pass on one attached image |
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
-| `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries |
+| `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
 | `RUN_ERROR` | Terminal. `message` is user-facing; `code` is one of a closed set — see below. No `RUN_FINISHED` follows |
@@ -435,6 +435,23 @@ Treat both objects as optional, and every field within either as nullable — a 
 reports less than the documented set leaves the missing fields out, `liteLlm` itself is absent on any
 call not made through a proxy, and messages persisted before a given field existed carry only what
 could be carried forward.
+
+#### Trace ID
+
+`traceId` on an `ASSISTANT` message is the trace of the request that produced it: 32 lowercase hex
+characters, the id HyperDX finds the trace by. It is on the `RUN_FINISHED` message and on every later
+read of the message, in private and shared chats, and is copied when a private chat is shared. An
+agent turn that asked the user something saves several assistant messages, all with the same
+`traceId`.
+
+A failed turn has no assistant message to carry it, so `traceId` is in the `failure` event's `value`
+and in `progressData` on the `SYSTEM` message that records the failure. The key is left out when there
+is no trace.
+
+It is `null` on `USER` and `SYSTEM` messages (a cancelled turn's notice included), on replies written by
+a scheduled job, on messages saved before the field existed, and when the request was not traced or its
+trace was not sampled. Everyone who can read a message gets its `traceId`: it only identifies a trace, and
+opening one needs access to HyperDX.
 
 ### RUN_STARTED Event Payload
 

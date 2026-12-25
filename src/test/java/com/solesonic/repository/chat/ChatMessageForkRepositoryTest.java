@@ -246,6 +246,55 @@ class ChatMessageForkRepositoryTest {
                 .isEqualTo(jdbcTemplate.queryForList("select message from chat_message where chat_id = ? order by ctid", String.class, second));
     }
 
+    private static final String TRACE_ID = "0f62dc07eedbceba0def93c375d32671";
+
+    private String traceIdOf(UUID messageId) {
+        return jdbcTemplate.queryForObject("select trace_id from chat_message where id = ?", String.class, messageId);
+    }
+
+    @Test
+    void test_fork_copies_the_trace_id_of_each_reply() {
+        UUID source = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+
+        message(source, MessageType.USER, "hello", 1);
+        UUID assistant = message(source, MessageType.ASSISTANT, "hi there", 2);
+        jdbcTemplate.update("update chat_message set trace_id = ? where id = ?", TRACE_ID, assistant);
+
+        fork(source, target, UUID.randomUUID(), 500);
+
+        assertThat(jdbcTemplate.queryForList("select trace_id from chat_message where chat_id = ? order by timestamp", String.class, target))
+                .containsExactly(null, TRACE_ID);
+    }
+
+    /**
+     * Not about the fork, but the same kind of statement: a bulk update only a database can prove.
+     */
+    @Test
+    void test_a_trace_id_is_set_only_on_the_assistant_rows_of_its_own_turn() {
+        UUID chatId = UUID.randomUUID();
+        UUID earlierReply = message(chatId, MessageType.ASSISTANT, "earlier", 1);
+        UUID question = message(chatId, MessageType.USER, "question", 2);
+        UUID beforeThePrompt = message(chatId, MessageType.ASSISTANT, "before the prompt", 3);
+        UUID prompt = message(chatId, MessageType.SYSTEM, "prompt", 4);
+        UUID afterThePrompt = message(chatId, MessageType.ASSISTANT, "after the prompt", 5);
+        UUID alreadyTraced = message(chatId, MessageType.ASSISTANT, "already traced", 6);
+        UUID otherChat = message(UUID.randomUUID(), MessageType.ASSISTANT, "another chat", 5);
+        jdbcTemplate.update("update chat_message set trace_id = ? where id = ?", "a".repeat(32), alreadyTraced);
+
+        Integer updated = new TransactionTemplate(transactionManager).execute(_ ->
+                chatMessageRepository.updateTraceId(chatId, MessageType.ASSISTANT, BASE.plusMinutes(2), TRACE_ID));
+
+        assertThat(updated).isEqualTo(2);
+        assertThat(traceIdOf(beforeThePrompt)).isEqualTo(TRACE_ID);
+        assertThat(traceIdOf(afterThePrompt)).isEqualTo(TRACE_ID);
+        assertThat(traceIdOf(alreadyTraced)).isEqualTo("a".repeat(32));
+        assertThat(traceIdOf(earlierReply)).isNull();
+        assertThat(traceIdOf(question)).isNull();
+        assertThat(traceIdOf(prompt)).isNull();
+        assertThat(traceIdOf(otherChat)).isNull();
+    }
+
     @Test
     void test_fork_of_an_empty_chat_copies_nothing() {
         assertThat(fork(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 10)).isZero();

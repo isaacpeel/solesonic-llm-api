@@ -274,7 +274,7 @@ public class RedisStreamingChatService {
                 .map(chatMessage -> {
                     startHooks(turnPlan, chatMessage.getId());
 
-                    runTurn(turnPlan)
+                    runTurn(turnPlan, TurnTrace.traceId(parent))
                             .contextWrite(TurnMdc.into(turnMdc))
                             .contextWrite(TurnTrace.into(parent))
                             .subscribe();
@@ -415,10 +415,10 @@ public class RedisStreamingChatService {
                        UUID runId,
                        ChatRequest chatRequest,
                        Authentication authentication) {
-        return runTurn(conversationPlan(runId, chatId, userId, chatRequest, authentication));
+        return runTurn(conversationPlan(runId, chatId, userId, chatRequest, authentication), null);
     }
 
-    Mono<Void> runTurn(TurnPlan turnPlan) {
+    Mono<Void> runTurn(TurnPlan turnPlan, @Nullable String traceId) {
         UUID chatId = turnPlan.chatId();
 
         trackActiveStream(turnPlan.senderUserId(), chatId);
@@ -444,7 +444,7 @@ public class RedisStreamingChatService {
         forwardElicitationEvents(chatId, turnPlan.streamUserId(), elicitationEvents);
 
         Turn turn = new Turn(chatId, turnPlan.streamUserId(), turnPlan.senderUserId(), turnPlan.runId(),
-                UUID.randomUUID().toString(), turnStarted, turnPlan.hooks());
+                UUID.randomUUID().toString(), turnStarted, turnPlan.hooks(), traceId);
 
         return streamTurn(turn, turnPlan.chunks(), cancelEvents, promptEvents)
                 .onErrorResume(error -> handleStreamError(turn, error))
@@ -455,7 +455,8 @@ public class RedisStreamingChatService {
      * The identifiers one turn's frames carry. {@code messageId} is a wire id for the assistant's
      * text message only: the persisted assistant row is written by the chat memory advisor, which
      * assigns its own id and never hands it back here. Frames go to {@code streamUserId}'s stream;
-     * {@code senderUserId} is who sent the message.
+     * {@code senderUserId} is who sent the message. {@code traceId} is the sending request's trace, or
+     * null when it was not traced.
      */
     private record Turn(UUID chatId,
                         UUID streamUserId,
@@ -463,7 +464,8 @@ public class RedisStreamingChatService {
                         UUID runId,
                         String messageId,
                         ZonedDateTime started,
-                        TurnHooks hooks) {
+                        TurnHooks hooks,
+                        @Nullable String traceId) {
     }
 
     /**
@@ -540,13 +542,17 @@ public class RedisStreamingChatService {
     private Mono<Void> publishCompletedOutcome(Turn turn, String content) {
         UUID chatId = turn.chatId();
 
-        return Mono.fromCallable(() -> new CompletedTurn(
-                        generatedImageService.forChatSince(chatId, turn.started()),
-                        generatedVideoService.forChatSince(chatId, turn.started()),
-                        chatMessageService.responseMetadata(chatId, turn.started()),
-                        chatMessageService.responseMetadataCalls(chatId, turn.started()),
-                        saveToolCalls(turn),
-                        chatMessageService.assistantMessageId(chatId, turn.started())))
+        return Mono.fromCallable(() -> {
+                    saveTraceId(turn);
+
+                    return new CompletedTurn(
+                            generatedImageService.forChatSince(chatId, turn.started()),
+                            generatedVideoService.forChatSince(chatId, turn.started()),
+                            chatMessageService.responseMetadata(chatId, turn.started()),
+                            chatMessageService.responseMetadataCalls(chatId, turn.started()),
+                            saveToolCalls(turn),
+                            chatMessageService.assistantMessageId(chatId, turn.started()));
+                })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(completedTurn -> {
                     ChatMessage responseMessage = new ChatMessage();
@@ -569,6 +575,7 @@ public class RedisStreamingChatService {
                     responseMessage.setResponseMetadata(completedTurn.responseMetadata());
                     responseMessage.setResponseMetadataCalls(completedTurn.responseMetadataCalls());
                     responseMessage.setToolCalls(completedTurn.toolCalls());
+                    responseMessage.setTraceId(turn.traceId());
 
                     log.debug("Publishing run finished event to Redis for chat id {}", chatId);
 
@@ -637,12 +644,30 @@ public class RedisStreamingChatService {
     }
 
     /**
+     * Saves the turn's trace on its assistant messages, whatever the outcome: a cancelled or failed turn may
+     * already have saved text before a prompt. A failed save only loses the link to the trace.
+     */
+    private void saveTraceId(Turn turn) {
+        if (turn.traceId() == null) {
+            return;
+        }
+
+        try {
+            chatMessageService.updateTraceId(turn.chatId(), turn.started(), turn.traceId());
+        } catch (RuntimeException exception) {
+            log.warn("Could not save the trace id of chat {}: {}", turn.chatId(), exception.getMessage());
+        }
+    }
+
+    /**
      * A cancelled run still finishes rather than erroring — the user asked for it — and says so with a
      * {@code CUSTOM cancel} frame ahead of {@code RUN_FINISHED}, whose result is the {@code SYSTEM}
      * message recording the cancellation.
      */
     private Mono<Void> publishCancelledOutcome(Turn turn) {
         return Mono.fromCallable(() -> {
+                    saveTraceId(turn);
+
                     ChatMessage responseMessage = new ChatMessage();
                     responseMessage.setChatId(turn.chatId());
                     responseMessage.setMessageType(SYSTEM);
@@ -683,7 +708,11 @@ public class RedisStreamingChatService {
 
         //Written straight to the stream, ahead of RUN_ERROR, rather than through the pub/sub side
         //channel: that path is a hop longer, and a frame landing after the terminal one is never read.
-        return Mono.fromCallable(() -> notificationService.recordFailure(chatId, userMessage, code))
+        return Mono.fromCallable(() -> {
+                    saveTraceId(turn);
+
+                    return notificationService.recordFailure(chatId, userMessage, code, turn.traceId());
+                })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(failure -> publish(chatId, userId, new CustomEvent(FAILURE, failure, null, null)))
                 .then(beforeTerminal(turn, TurnOutcome.FAILED))

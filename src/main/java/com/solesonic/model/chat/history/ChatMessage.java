@@ -102,6 +102,14 @@ public class ChatMessage {
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private List<ToolCallSummary> toolCalls;
 
+    /**
+     * The trace of the request that produced this {@code ASSISTANT} message, so it can be opened in HyperDX.
+     * Null on every other message, and on a reply whose request was not traced. Read-only for the same reason
+     * as {@link #responseMetadataCalls}.
+     */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String traceId;
+
     @Transient
     private List<ChatAttachmentSummary> attachments;
 
@@ -215,6 +223,14 @@ public class ChatMessage {
 
     public void setToolCalls(List<ToolCallSummary> toolCalls) {
         this.toolCalls = toolCalls;
+    }
+
+    public String getTraceId() {
+        return traceId;
+    }
+
+    public void setTraceId(String traceId) {
+        this.traceId = traceId;
     }
 
     public List<ModelCallMetadata> getResponseMetadataCalls() {
