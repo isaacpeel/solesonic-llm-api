@@ -24,6 +24,7 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.model.image.ImageGenerationErrorCode.INVALID_REFERENCE_IMAGE;
 import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
+import static com.solesonic.service.prompt.PromptService.TYPED_MESSAGE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -58,12 +59,12 @@ class ImageGenerationToolTest {
     @Test
     void generatesAgainstTheChatWithTheSendsReferenceImages() {
         GeneratedImageSummary generatedImageSummary = summary();
-        when(imageGenerationService.generateInChat(eq("a lighthouse"), eq(List.of(attachmentId)), eq(false), eq(userId), eq(chatId), any()))
+        when(imageGenerationService.generateInChat(eq("a lighthouse"), eq(List.of(attachmentId)), eq(false), any(), eq(userId), eq(chatId), any()))
                 .thenReturn(generatedImageSummary);
 
         imageGenerationTool.generateImage("a lighthouse", false, new ToolContext(toolContext()));
 
-        verify(imageGenerationService).generateInChat(eq("a lighthouse"), eq(List.of(attachmentId)), eq(false), eq(userId), eq(chatId), any());
+        verify(imageGenerationService).generateInChat(eq("a lighthouse"), eq(List.of(attachmentId)), eq(false), any(), eq(userId), eq(chatId), any());
     }
 
     /**
@@ -73,7 +74,7 @@ class ImageGenerationToolTest {
     @Test
     void announcesTheImageOnTheChatsSideChannel() {
         GeneratedImageSummary generatedImageSummary = summary();
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(generatedImageSummary);
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(generatedImageSummary);
 
         imageGenerationTool.generateImage("a lighthouse", false, new ToolContext(toolContext()));
 
@@ -86,7 +87,7 @@ class ImageGenerationToolTest {
     @Test
     void tellsTheModelTheImageIdAndThatItCannotSeeTheImage() {
         GeneratedImageSummary generatedImageSummary = summary();
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(generatedImageSummary);
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(generatedImageSummary);
 
         String modelText = imageGenerationTool.generateImage("a lighthouse", false, new ToolContext(toolContext()));
 
@@ -100,7 +101,7 @@ class ImageGenerationToolTest {
 
     @Test
     void aFailureIsExplainedToTheModelInTheApisOwnWords() {
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any()))
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any()))
                 .thenThrow(new ImageGenerationException(INVALID_REFERENCE_IMAGE,
                         "No image style accepts that many reference images. Try again with a different number."));
 
@@ -114,7 +115,7 @@ class ImageGenerationToolTest {
 
     @Test
     void anUnexpectedFailureNeverReachesTheModelVerbatim() {
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any()))
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("db at 10.0.0.9 down"));
 
         String modelText = imageGenerationTool.generateImage("p", false, new ToolContext(toolContext()));
@@ -130,16 +131,16 @@ class ImageGenerationToolTest {
         String modelText = imageGenerationTool.generateImage("p", false, new ToolContext(Map.of(CHAT_ID, chatId)));
 
         assertThat(modelText).contains("could not be generated");
-        verify(imageGenerationService, never()).generateInChat(any(), any(), anyBoolean(), any(), any(), any());
+        verify(imageGenerationService, never()).generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any());
     }
 
     @Test
     void withoutReferenceIdsGeneratesFromThePromptAlone() {
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(summary());
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(summary());
 
         imageGenerationTool.generateImage("p", false, new ToolContext(Map.of(USER_ID, userId, CHAT_ID, chatId)));
 
-        verify(imageGenerationService).generateInChat(eq("p"), eq(List.of()), eq(false), eq(userId), eq(chatId), any());
+        verify(imageGenerationService).generateInChat(eq("p"), eq(List.of()), eq(false), any(), eq(userId), eq(chatId), any());
     }
 
     /**
@@ -182,11 +183,13 @@ class ImageGenerationToolTest {
 
     @Test
     void aChangeToThePreviousImageIsPassedOn() {
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(summary());
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(summary());
 
-        imageGenerationTool.generateImage("tinted windows", true, new ToolContext(Map.of(USER_ID, userId, CHAT_ID, chatId)));
+        imageGenerationTool.generateImage("tinted windows", true,
+                new ToolContext(Map.of(USER_ID, userId, CHAT_ID, chatId, TYPED_MESSAGE, "Give it tinted Windows")));
 
-        verify(imageGenerationService).generateInChat(eq("tinted windows"), eq(List.of()), eq(true), eq(userId), eq(chatId), any());
+        verify(imageGenerationService).generateInChat(eq("tinted windows"), eq(List.of()), eq(true),
+                eq("Give it tinted Windows"), eq(userId), eq(chatId), any());
     }
 
     /**
@@ -194,11 +197,11 @@ class ImageGenerationToolTest {
      */
     @Test
     void anOmittedChangeFlagIsANewImage() {
-        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(summary());
+        when(imageGenerationService.generateInChat(any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn(summary());
 
         ToolCallbacks.from(imageGenerationTool)[0].call("{\"prompt\": \"a boat\"}",
                 new ToolContext(Map.of(USER_ID, userId, CHAT_ID, chatId)));
 
-        verify(imageGenerationService).generateInChat(eq("a boat"), eq(List.of()), eq(false), eq(userId), eq(chatId), any());
+        verify(imageGenerationService).generateInChat(eq("a boat"), eq(List.of()), eq(false), any(), eq(userId), eq(chatId), any());
     }
 }

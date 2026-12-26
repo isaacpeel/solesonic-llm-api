@@ -14,6 +14,7 @@ import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -153,7 +154,7 @@ public class ImageGenerationService {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
-        return generate(trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
+        return generate(trimmedPrompt, trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
     }
 
     /**
@@ -163,9 +164,11 @@ public class ImageGenerationService {
      *
      * @param changePreviousImage whether this changes the chat's latest image, which is then sent ahead of the
      *                            attachments. With no earlier image it is an ordinary generation
+     * @param userMessage         the user's message as typed, or null; sent with a change to an earlier image
+     *                            ({@link #withRequestedChange}), but not stored as the image's prompt
      */
     public GeneratedImageSummary generateInChat(String prompt, List<UUID> referenceAttachmentIds, boolean changePreviousImage,
-                                                UUID userId, UUID chatId,
+                                                String userMessage, UUID userId, UUID chatId,
                                                 Consumer<ImageGenerationProgress> onProgress) {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
@@ -180,14 +183,33 @@ public class ImageGenerationService {
 
         int attachmentLimit = previousImage == null ? maxReferenceImages : maxReferenceImages - 1;
 
-        return generate(trimmedPrompt, lenientReferences(referenceAttachmentIds, userId, attachmentLimit), previousImage,
+        String sentPrompt = previousImage == null ? trimmedPrompt : withRequestedChange(trimmedPrompt, userMessage);
+
+        return generate(trimmedPrompt, sentPrompt, lenientReferences(referenceAttachmentIds, userId, attachmentLimit), previousImage,
                 userId, chatId, llmApiKey, onProgress);
+    }
+
+    /**
+     * The model's prompt followed by the user's own words. The model may describe the image as it already is and leave
+     * the change out (2026-12-26: "Give it tinted Windows" became "A red pickup truck"), and then nothing changes. Its
+     * prompt is kept because the words alone can lean on the conversation, as "yes, do that" does.
+     */
+    static String withRequestedChange(String prompt, String userMessage) {
+        String requestedChange = StringUtils.trimToNull(userMessage);
+
+        if (requestedChange == null || Strings.CI.contains(prompt, requestedChange)) {
+            return prompt;
+        }
+
+        return prompt + System.lineSeparator() + "Requested change: " + requestedChange;
     }
 
     private ImageGenerationEvent outcome(String prompt, List<UUID> referenceAttachmentIds, UUID userId, LlmApiKey llmApiKey,
                                          Consumer<ImageGenerationProgress> onProgress) {
         try {
-            return generate(requirePrompt(prompt), strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
+            String trimmedPrompt = requirePrompt(prompt);
+
+            return generate(trimmedPrompt, trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
                     onProgress);
         } catch (ImageGenerationException imageGenerationException) {
             return new ImageGenerationFailure(imageGenerationException.getErrorCode(), imageGenerationException.getMessage());
@@ -198,7 +220,12 @@ public class ImageGenerationService {
         }
     }
 
+    /**
+     * @param prompt     stored with the image
+     * @param sentPrompt what the image service is asked for
+     */
     private GeneratedImageSummary generate(String prompt,
+                                           String sentPrompt,
                                            List<ChatAttachment> attachments,
                                            PreviousImage previousImage,
                                            UUID userId,
@@ -220,9 +247,9 @@ public class ImageGenerationService {
 
             String archiveUser = archiveUser(userId);
 
-            GeneratedImageBytes generatedImageBytes = withProgress(archiveUser, prompt, onProgress, () -> references.isEmpty()
-                    ? liteLlmImageClient.generate(prompt, llmApiKey, archiveUser)
-                    : liteLlmImageClient.edit(prompt, references, llmApiKey, archiveUser));
+            GeneratedImageBytes generatedImageBytes = withProgress(archiveUser, sentPrompt, onProgress, () -> references.isEmpty()
+                    ? liteLlmImageClient.generate(sentPrompt, llmApiKey, archiveUser)
+                    : liteLlmImageClient.edit(sentPrompt, references, llmApiKey, archiveUser));
 
             report(onProgress, new ImageGenerationProgress(ImageGenerationProgress.SAVING, 99, "Saving the image"));
 

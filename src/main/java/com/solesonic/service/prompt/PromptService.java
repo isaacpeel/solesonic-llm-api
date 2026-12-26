@@ -112,6 +112,13 @@ public class PromptService {
      * request's {@code _meta}.
      */
     public static final String REFERENCE_ATTACHMENT_IDS = "referenceAttachmentIds";
+
+    /**
+     * Tool context key for the user's message as they typed it, which the image tool sends along with a change to an
+     * earlier image. Stripped before an MCP call leaves, like {@link #REFERENCE_ATTACHMENT_IDS}.
+     */
+    public static final String TYPED_MESSAGE = "typedMessage";
+
     /**
      * Left out of a shared conversation's prompt, where only some commands run.
      */
@@ -367,6 +374,7 @@ public class PromptService {
                 CHAT_ID, chatId,
                 PROGRESS_TOKEN, chatId,
                 REFERENCE_ATTACHMENT_IDS, attachments.imageIds(),
+                TYPED_MESSAGE, StringUtils.defaultString(chatMessage.chatMessage()),
                 //Reaches the MCP tools as request metadata, so no model has to pass it on.
                 A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
 

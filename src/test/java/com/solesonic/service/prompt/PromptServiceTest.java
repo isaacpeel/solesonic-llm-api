@@ -656,6 +656,7 @@ class PromptServiceTest {
         ArgumentCaptor<Map<String, Object>> toolContext = ArgumentCaptor.forClass(Map.class);
         verify(requestSpec).toolContext(toolContext.capture());
         assertThat(toolContext.getValue()).containsEntry(PromptService.REFERENCE_ATTACHMENT_IDS, Set.of(imageId));
+        assertThat(toolContext.getValue().get(PromptService.TYPED_MESSAGE)).asString().isNotBlank();
         verify(requestSpec, never()).messages(ArgumentMatchers.<Message>any());
     }
 

@@ -27,6 +27,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
+import static com.solesonic.service.prompt.PromptService.TYPED_MESSAGE;
 
 
 /**
@@ -120,6 +121,7 @@ public class IdentityToolCallback implements ToolCallback {
         filteredContextMap.remove(USER_TOKEN);
         filteredContextMap.remove(USER_ID);
         filteredContextMap.remove(REFERENCE_ATTACHMENT_IDS);
+        filteredContextMap.remove(TYPED_MESSAGE);
         filteredContextMap.remove(LiveAnswer.LIVE_ANSWER);
 
         ToolContext filteredToolContext = new ToolContext(filteredContextMap);

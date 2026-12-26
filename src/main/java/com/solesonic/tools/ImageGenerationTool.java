@@ -21,6 +21,7 @@ import java.util.UUID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
+import static com.solesonic.service.prompt.PromptService.TYPED_MESSAGE;
 
 /**
  * {@code generate_image}: the chat model deciding to make an image, or the user asking with
@@ -78,7 +79,8 @@ public class ImageGenerationTool implements LocalTool {
             String progressToken = "image-generation-" + UUID.randomUUID();
 
             GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
-                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), userId, chatId,
+                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage),
+                    context.get(TYPED_MESSAGE) instanceof String userMessage ? userMessage : null, userId, chatId,
                     chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
                             new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),
                                     String.valueOf(imageGenerationProgress.percent()), PERCENT_TOTAL)));
