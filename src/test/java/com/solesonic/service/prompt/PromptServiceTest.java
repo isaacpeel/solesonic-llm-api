@@ -1,5 +1,6 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.config.chat.MediaClaimAdvisor;
 import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.tools.UndatedWebResultToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -166,6 +167,9 @@ class PromptServiceTest {
     private ExpertsHint expertsHint;
 
     @Mock
+    private MediaClaimCheck mediaClaimCheck;
+
+    @Mock
     private NbaAgentRoute nbaAgentRoute;
 
     @Mock
@@ -209,6 +213,7 @@ class PromptServiceTest {
                 SHARED_SETTINGS,
                 NO_FLAGS,
                 expertsHint,
+                mediaClaimCheck,
                 nbaAgentRoute,
                 jiraRoute,
                 a2aHandoffService,
@@ -801,7 +806,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                NO_FLAGS, expertsHint, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1421,7 +1426,7 @@ class PromptServiceTest {
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))),
-                expertsHint, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1473,7 +1478,7 @@ class PromptServiceTest {
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.EXPERTS_ORCHESTRATOR, true))),
-                expertsHint, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1520,6 +1525,22 @@ class PromptServiceTest {
                 .doesNotContain(ExpertsHint.LINE);
 
         verify(requestSpec, never()).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof TrailingUserNoteAdvisor));
+    }
+
+    @Test
+    void stream_aTurnThatAsksForAnImageIsWatchedForAFalseClaim() {
+        when(mediaClaimCheck.asksForMedia(chatId, "Give it tinted windows")).thenReturn(true);
+
+        systemPromptWithExperts("Give it tinted windows");
+
+        verify(requestSpec).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof MediaClaimAdvisor));
+    }
+
+    @Test
+    void stream_anyOtherTurnIsStreamedAsItComes() {
+        systemPromptWithExperts("Write a haiku about autumn");
+
+        verify(requestSpec, never()).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof MediaClaimAdvisor));
     }
 
     /**

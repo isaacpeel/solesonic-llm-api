@@ -2,6 +2,7 @@ package com.solesonic.service.prompt;
 
 import java.util.HashMap;
 import com.solesonic.tools.LiveAnswer;
+import com.solesonic.config.chat.MediaClaimAdvisor;
 import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.security.SecurityConfig;
@@ -170,6 +171,7 @@ public class PromptService {
     private final SharedSessionSettings sharedSessionSettings;
     private final FlaggedCommands flaggedCommands;
     private final ExpertsHint expertsHint;
+    private final MediaClaimCheck mediaClaimCheck;
     private final NbaAgentRoute nbaAgentRoute;
     private final JiraRoute jiraRoute;
     private final A2AHandoffService a2aHandoffService;
@@ -219,6 +221,7 @@ public class PromptService {
             SharedSessionSettings sharedSessionSettings,
             FlaggedCommands flaggedCommands,
             ExpertsHint expertsHint,
+            MediaClaimCheck mediaClaimCheck,
             NbaAgentRoute nbaAgentRoute,
             JiraRoute jiraRoute,
             A2AHandoffService a2aHandoffService,
@@ -243,6 +246,7 @@ public class PromptService {
         this.sharedSessionSettings = sharedSessionSettings;
         this.flaggedCommands = flaggedCommands;
         this.expertsHint = expertsHint;
+        this.mediaClaimCheck = mediaClaimCheck;
         this.nbaAgentRoute = nbaAgentRoute;
         this.jiraRoute = jiraRoute;
         this.a2aHandoffService = a2aHandoffService;
@@ -635,6 +639,15 @@ public class PromptService {
             promptSpec = promptSpec.advisors(new TrailingUserNoteAdvisor(ExpertsHint.LINE));
         }
 
+        List<ToolCallback> mediaToolCallbacks = mediaToolCallbacks(shared != null);
+
+        //A turn that asks for an image or video is not answered with a claim that one was made (MediaClaimCheck).
+        if (!mediaToolCallbacks.isEmpty()
+                && LlmCredentialScope.asUser(llmApiKey, () -> mediaClaimCheck.asksForMedia(chatId, message))) {
+            promptSpec = promptSpec.advisors(new MediaClaimAdvisor(mediaToolCallbacks,
+                    reply -> LlmCredentialScope.asUser(llmApiKey, () -> mediaClaimCheck.claimsMedia(reply))));
+        }
+
         Flux<ChatResponse> responses = promptSpec.stream().chatResponse();
 
         if (liveAnswer != null) {
@@ -753,6 +766,19 @@ public class PromptService {
         }
 
         return toolCallbacks;
+    }
+
+    /**
+     * The image and video tools among those a turn offers.
+     */
+    private List<ToolCallback> mediaToolCallbacks(boolean shared) {
+        if (!shared) {
+            return List.of(localToolRegistry.callback(GENERATE_IMAGE), localToolRegistry.callback(GENERATE_VIDEO));
+        }
+
+        return sharedSessionSettings.conversation().tools().contains(GENERATE_IMAGE)
+                ? List.of(localToolRegistry.callback(GENERATE_IMAGE))
+                : List.of();
     }
 
     /**

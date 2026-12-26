@@ -50,9 +50,14 @@ public class ImageGenerationTool implements LocalTool {
     }
 
     @Tool(name = GENERATE_IMAGE, description = "Generates an image from a text prompt and shows it to the user. "
+            + "Every new image and every change to an earlier one needs its own call. "
             + "Images the user attached to this message are sent automatically as reference images; never describe "
             + "them in the prompt.")
-    public String generateImage(@ToolParam(description = "What the image should show, in the user's own words.") String prompt,
+    public String generateImage(@ToolParam(description = "What the image should show, in the user's own words. When changing "
+                                        + "the previous image, only the change, such as 'give the truck tinted windows'.") String prompt,
+                                @ToolParam(description = "true when the user wants the last image generated in this chat changed "
+                                        + "(a detail, colour, style, pose or background of it): that image is sent along "
+                                        + "to be edited. false for a new or different image.") Boolean changePreviousImage,
                                 ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
 
@@ -73,7 +78,7 @@ public class ImageGenerationTool implements LocalTool {
             String progressToken = "image-generation-" + UUID.randomUUID();
 
             GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
-                    referenceAttachmentIds, userId, chatId,
+                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), userId, chatId,
                     chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
                             new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),
                                     String.valueOf(imageGenerationProgress.percent()), PERCENT_TOTAL)));

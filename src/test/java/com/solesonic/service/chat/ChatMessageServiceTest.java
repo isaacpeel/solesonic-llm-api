@@ -77,6 +77,9 @@ class ChatMessageServiceTest {
     @Mock
     private UserMemoryService userMemoryService;
 
+    @Mock
+    private MediaToolCallReplay mediaToolCallReplay;
+
     @InjectMocks
     private ChatMessageService chatMessageService;
 
@@ -456,6 +459,22 @@ class ChatMessageServiceTest {
                 new ChatRequest("hello", Set.of(), Set.of(), null));
 
         assertThat(saved.getCommands()).isNull();
+    }
+
+    @Test
+    void findByChatIdPutsAnImagesToolCallAheadOfTheReplyItLedTo() {
+        ChatMessage reply = chatMessage(MessageType.ASSISTANT, "Here's your red truck!");
+        Message call = new AssistantMessage("call");
+        Message result = new AssistantMessage("result");
+
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                chatMessage(MessageType.USER, "Make a picture of a red truck"),
+                reply,
+                chatMessage(MessageType.USER, "Give it tinted windows")));
+        when(mediaToolCallReplay.byMessageId(chatId)).thenReturn(Map.of(reply.getId(), List.of(call, result)));
+
+        assertThat(chatMessageService.findByChatId(chatId)).extracting(Message::getText)
+                .containsExactly("Make a picture of a red truck", "call", "result", "Here's your red truck!");
     }
 
     @Test

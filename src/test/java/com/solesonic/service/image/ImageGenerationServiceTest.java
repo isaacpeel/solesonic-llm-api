@@ -8,6 +8,7 @@ import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.image.ImageGenerationProgress;
 import com.solesonic.model.image.ImageGenerationFailure;
 import com.solesonic.model.image.ImageGenerationMetadata;
+import com.solesonic.model.image.PreviousImage;
 import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.llm.UserLlmKeyService;
@@ -243,6 +244,42 @@ class ImageGenerationServiceTest {
         verify(liteLlmImageClient).generate("succeeds", LLM_API_KEY, userId.toString());
     }
 
+    @Test
+    void generateInChat_changingThePreviousImageSendsItAheadOfTheAttachmentsAndRecordsIt() {
+        UUID chatId = UUID.randomUUID();
+        PreviousImage previousImage = new PreviousImage(UUID.randomUUID(), "image/png", PNG_BYTES);
+        ChatAttachment attached = attachment();
+        when(generatedImageService.previousInChat(chatId)).thenReturn(Optional.of(previousImage));
+        when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of(attached));
+
+        imageGenerationService.generateInChat("tinted windows", List.of(attached.getId()), true, userId, chatId, null);
+
+        verify(liteLlmImageClient).edit("tinted windows", List.of(previousImage, attached), LLM_API_KEY, userId.toString());
+
+        ArgumentCaptor<ImageGenerationMetadata> metadata = ArgumentCaptor.forClass(ImageGenerationMetadata.class);
+        verify(generatedImageService).store(eq(userId), eq(chatId), eq("tinted windows"), any(), any(), metadata.capture(),
+                eq(List.of(attached.getId())));
+        assertThat(metadata.getValue().previousImageId()).isEqualTo(previousImage.imageId());
+    }
+
+    @Test
+    void generateInChat_changingAPreviousImageThatDoesNotExistGeneratesOne() {
+        UUID chatId = UUID.randomUUID();
+        when(generatedImageService.previousInChat(chatId)).thenReturn(Optional.empty());
+
+        imageGenerationService.generateInChat("a truck", List.of(), true, userId, chatId, null);
+
+        verify(liteLlmImageClient).generate("a truck", LLM_API_KEY, userId.toString());
+    }
+
+    @Test
+    void generateInChat_aNewImageNeverLooksForAPreviousOne() {
+        imageGenerationService.generateInChat("a boat", List.of(), false, userId, UUID.randomUUID(), null);
+
+        verify(generatedImageService, never()).previousInChat(any());
+        verify(liteLlmImageClient).generate("a boat", LLM_API_KEY, userId.toString());
+    }
+
     /**
      * Chat is lenient: an id it cannot use is skipped, and the turn goes on without it.
      */
@@ -252,7 +289,7 @@ class ImageGenerationServiceTest {
         ChatAttachment usable = attachment();
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of(usable));
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), userId, chatId, null);
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), false, userId, chatId, null);
 
         verify(liteLlmImageClient).edit("p", List.of(usable), LLM_API_KEY, userId.toString());
         verify(generatedImageService).store(eq(userId), eq(chatId), eq("p"), any(), any(), any(), eq(List.of(usable.getId())));
@@ -262,7 +299,7 @@ class ImageGenerationServiceTest {
     void generateInChat_withNoUsableReferenceGeneratesFromThePromptAlone() {
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of());
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), userId, UUID.randomUUID(), null);
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), false, userId, UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).generate("p", LLM_API_KEY, userId.toString());
     }
@@ -272,7 +309,7 @@ class ImageGenerationServiceTest {
         List<ChatAttachment> seventeen = IntStream.rangeClosed(0, MAX_REFERENCE_IMAGES).mapToObj(_ -> attachment()).toList();
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(seventeen);
 
-        imageGenerationService.generateInChat("p", seventeen.stream().map(ChatAttachment::getId).toList(), userId,
+        imageGenerationService.generateInChat("p", seventeen.stream().map(ChatAttachment::getId).toList(), false, userId,
                 UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).edit("p", seventeen.subList(0, MAX_REFERENCE_IMAGES), LLM_API_KEY, userId.toString());
@@ -340,7 +377,7 @@ class ImageGenerationServiceTest {
             return bytes("m");
         });
 
-        imageGenerationService.generateInChat("p", List.of(), userId, UUID.randomUUID(), reported::add);
+        imageGenerationService.generateInChat("p", List.of(), false, userId, UUID.randomUUID(), reported::add);
 
         assertThat(reported).first().isEqualTo(queued);
         assertThat(reported).last().extracting(ImageGenerationProgress::stage).isEqualTo(ImageGenerationProgress.SAVING);

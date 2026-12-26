@@ -1,6 +1,7 @@
 package com.solesonic.model.chat.attachment;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.solesonic.model.image.ReferenceImage;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -24,7 +25,7 @@ import java.util.UUID;
 @SuppressWarnings("unused")
 @Entity
 @DynamicUpdate
-public class ChatAttachment {
+public class ChatAttachment implements ReferenceImage {
     @Id
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -215,6 +216,7 @@ public class ChatAttachment {
         this.indexAttemptedAt = indexAttemptedAt;
     }
 
+    @Override
     public String getContentType() {
         return contentType;
     }
@@ -223,6 +225,7 @@ public class ChatAttachment {
         this.contentType = contentType;
     }
 
+    @Override
     public byte[] getFileData() {
         return fileData;
     }

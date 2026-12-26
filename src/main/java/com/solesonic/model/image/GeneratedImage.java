@@ -99,6 +99,20 @@ public class GeneratedImage {
     @Column(columnDefinition = "uuid[]")
     private List<UUID> referenceAttachmentIds;
 
+    /**
+     * The earlier image of the same chat this one changes; null when it was not made from one. Not a foreign key:
+     * the earlier image can be deleted on its own.
+     */
+    private UUID previousImageId;
+
+    public UUID getPreviousImageId() {
+        return previousImageId;
+    }
+
+    public void setPreviousImageId(UUID previousImageId) {
+        this.previousImageId = previousImageId;
+    }
+
     public List<UUID> getReferenceAttachmentIds() {
         return referenceAttachmentIds;
     }

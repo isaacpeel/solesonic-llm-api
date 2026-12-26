@@ -9,8 +9,8 @@ import com.openai.models.images.ImageEditParams;
 import com.openai.models.images.ImageGenerateParams;
 import com.openai.models.images.ImagesResponse;
 import com.solesonic.exception.image.ImageGenerationException;
-import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.image.GeneratedImageBytes;
+import com.solesonic.model.image.ReferenceImage;
 import com.solesonic.model.image.ImageGenerationErrorCode;
 import com.solesonic.model.llm.LlmApiKey;
 import org.apache.commons.lang3.Strings;
@@ -110,13 +110,13 @@ public class LiteLlmImageClient {
     /**
      * Each reference goes as one {@code image[]} file, in order. The service detects each file's type
      * from its bytes, so the one content type and file name the SDK puts on every part only have to be
-     * plausible; the first attachment's are used.
+     * plausible; the first reference's are used.
      *
      * @param user the username, or the user id when there is none
      */
-    public GeneratedImageBytes edit(String prompt, List<ChatAttachment> references, LlmApiKey llmApiKey, String user) {
+    public GeneratedImageBytes edit(String prompt, List<? extends ReferenceImage> references, LlmApiKey llmApiKey, String user) {
         List<InputStream> imageStreams = references.stream()
-                .<InputStream>map(attachment -> new ByteArrayInputStream(attachment.getFileData()))
+                .<InputStream>map(reference -> new ByteArrayInputStream(reference.getFileData()))
                 .toList();
 
         String contentType = references.getFirst().getContentType().toLowerCase(Locale.ROOT);

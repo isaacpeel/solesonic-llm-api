@@ -64,6 +64,7 @@ public class ChatMessageService {
     private final ChatAttachmentService chatAttachmentService;
     private final ChatService chatService;
     private final GeneratedImageService generatedImageService;
+    private final MediaToolCallReplay mediaToolCallReplay;
     private final GeneratedVideoService generatedVideoService;
     private final UserMemoryService userMemoryService;
 
@@ -73,6 +74,7 @@ public class ChatMessageService {
                               ChatAttachmentService chatAttachmentService,
                               ChatService chatService,
                               GeneratedImageService generatedImageService,
+                              MediaToolCallReplay mediaToolCallReplay,
                               GeneratedVideoService generatedVideoService,
                               UserMemoryService userMemoryService) {
         this.chatMessageRepository = chatMessageRepository;
@@ -81,6 +83,7 @@ public class ChatMessageService {
         this.chatAttachmentService = chatAttachmentService;
         this.chatService = chatService;
         this.generatedImageService = generatedImageService;
+        this.mediaToolCallReplay = mediaToolCallReplay;
         this.generatedVideoService = generatedVideoService;
         this.userMemoryService = userMemoryService;
     }
@@ -467,6 +470,8 @@ public class ChatMessageService {
                     .stream()
                     .collect(Collectors.groupingBy(ChatAttachmentSummary::chatMessageId));
 
+            Map<UUID, List<Message>> mediaCallsByMessageId = mediaToolCallReplay.byMessageId(chatId);
+
             for(ChatMessage chatMessage : chatMessages) {
                 // Every persisted SYSTEM row is a UI-only notification (cancellation, progress,
                 // failure, elicitation prompt) rather than a real conversation turn — the actual
@@ -501,6 +506,11 @@ public class ChatMessageService {
                     }
                     case ASSISTANT -> {
                         assert messageText != null;
+
+                        // Ahead of the reply they led to. Without them the history shows pictures appearing
+                        // because the reply says so, and the model answers the next request the same way.
+                        messages.addAll(mediaCallsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+
                         message = new AssistantMessage(messageText);
                     }
                     default -> throw new IllegalStateException(

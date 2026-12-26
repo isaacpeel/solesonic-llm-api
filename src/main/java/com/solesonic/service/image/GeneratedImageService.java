@@ -3,6 +3,7 @@ package com.solesonic.service.image;
 import com.solesonic.model.image.GeneratedImage;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.image.ImageGenerationMetadata;
+import com.solesonic.model.image.PreviousImage;
 import com.solesonic.model.user.UserFilter;
 import com.solesonic.repository.image.GeneratedImageRepository;
 import com.solesonic.scope.UserRequestContext;
@@ -23,6 +24,8 @@ import java.time.ZonedDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -101,6 +104,7 @@ public class GeneratedImageService {
         generatedImage.setHeight(imageGenerationMetadata.height());
         generatedImage.setSteps(imageGenerationMetadata.steps());
         generatedImage.setElapsedSeconds(imageGenerationMetadata.elapsedSeconds());
+        generatedImage.setPreviousImageId(imageGenerationMetadata.previousImageId());
         generatedImage.setSha256(sha256(imageData));
         generatedImage.setContentType(contentType);
         generatedImage.setImageData(imageData);
@@ -148,6 +152,31 @@ public class GeneratedImageService {
     @Transactional(readOnly = true)
     public List<GeneratedImageSummary> forChat(UUID chatId) {
         return withImageUrls(generatedImageRepository.findSummariesByChatId(chatId));
+    }
+
+    /**
+     * The latest image generated on an earlier turn of this chat, for a request to change it.
+     * <p>
+     * Not user-scoped: the caller is answering a turn of this chat, and in a shared one everybody seated already
+     * sees the image.
+     */
+    @Transactional(readOnly = true)
+    public Optional<PreviousImage> previousInChat(UUID chatId) {
+        return generatedImageRepository.findFirstByChatIdAndChatMessageIdIsNotNullOrderByCreatedDesc(chatId)
+                .map(image -> new PreviousImage(image.getId(), image.getContentType(), image.getImageData()));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean anyInChat(UUID chatId) {
+        return generatedImageRepository.existsByChatId(chatId);
+    }
+
+    /**
+     * Which of this chat's images were made by changing an earlier one.
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> changedImageIds(UUID chatId) {
+        return generatedImageRepository.findIdsOfChangedImagesByChatId(chatId);
     }
 
     /**

@@ -8,6 +8,8 @@ import com.solesonic.model.image.ImageGenerationEvent;
 import com.solesonic.model.image.ImageGenerationFailure;
 import com.solesonic.model.image.ImageGenerationProgress;
 import com.solesonic.model.image.ImageGenerationMetadata;
+import com.solesonic.model.image.PreviousImage;
+import com.solesonic.model.image.ReferenceImage;
 import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
@@ -21,6 +23,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
@@ -150,26 +153,41 @@ public class ImageGenerationService {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
-        return generate(trimmedPrompt, strictReferences(referenceAttachmentIds, userId), userId, null, llmApiKey, null);
+        return generate(trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
     }
 
     /**
      * Generation the chat model or {@code /generate_image} asked for, stored against the chat. An
      * attachment that cannot be used is skipped rather than failing the turn, and at most the
      * service's limit is sent.
+     *
+     * @param changePreviousImage whether this changes the chat's latest image, which is then sent ahead of the
+     *                            attachments. With no earlier image it is an ordinary generation
      */
-    public GeneratedImageSummary generateInChat(String prompt, List<UUID> referenceAttachmentIds, UUID userId, UUID chatId,
+    public GeneratedImageSummary generateInChat(String prompt, List<UUID> referenceAttachmentIds, boolean changePreviousImage,
+                                                UUID userId, UUID chatId,
                                                 Consumer<ImageGenerationProgress> onProgress) {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
-        return generate(trimmedPrompt, lenientReferences(referenceAttachmentIds, userId), userId, chatId, llmApiKey, onProgress);
+        PreviousImage previousImage = changePreviousImage && chatId != null
+                ? generatedImageService.previousInChat(chatId).orElse(null)
+                : null;
+
+        if (changePreviousImage) {
+            log.info("Changing previous image {} of chat {}", previousImage == null ? "(none found)" : previousImage.imageId(), chatId);
+        }
+
+        int attachmentLimit = previousImage == null ? maxReferenceImages : maxReferenceImages - 1;
+
+        return generate(trimmedPrompt, lenientReferences(referenceAttachmentIds, userId, attachmentLimit), previousImage,
+                userId, chatId, llmApiKey, onProgress);
     }
 
     private ImageGenerationEvent outcome(String prompt, List<UUID> referenceAttachmentIds, UUID userId, LlmApiKey llmApiKey,
                                          Consumer<ImageGenerationProgress> onProgress) {
         try {
-            return generate(requirePrompt(prompt), strictReferences(referenceAttachmentIds, userId), userId, null, llmApiKey,
+            return generate(requirePrompt(prompt), strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
                     onProgress);
         } catch (ImageGenerationException imageGenerationException) {
             return new ImageGenerationFailure(imageGenerationException.getErrorCode(), imageGenerationException.getMessage());
@@ -181,11 +199,18 @@ public class ImageGenerationService {
     }
 
     private GeneratedImageSummary generate(String prompt,
-                                           List<ChatAttachment> references,
+                                           List<ChatAttachment> attachments,
+                                           PreviousImage previousImage,
                                            UUID userId,
                                            UUID chatId,
                                            LlmApiKey llmApiKey,
                                            Consumer<ImageGenerationProgress> onProgress) {
+        List<ReferenceImage> references = new ArrayList<>(attachments);
+
+        if (previousImage != null) {
+            references.addFirst(previousImage);
+        }
+
         admit(onProgress);
 
         try {
@@ -204,11 +229,12 @@ public class ImageGenerationService {
             double elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
 
             ImageGenerationMetadata imageGenerationMetadata = new ImageGenerationMetadata(generatedImageBytes.model(),
-                    null, generatedImageBytes.width(), generatedImageBytes.height(), null, elapsedSeconds);
+                    null, generatedImageBytes.width(), generatedImageBytes.height(), null, elapsedSeconds,
+                    previousImage == null ? null : previousImage.imageId());
 
             return generatedImageService.store(userId, chatId, prompt, generatedImageBytes.imageData(),
                     generatedImageBytes.contentType(), imageGenerationMetadata,
-                    references.stream().map(ChatAttachment::getId).toList());
+                    attachments.stream().map(ChatAttachment::getId).toList());
         } finally {
             inFlightGenerations.release();
         }
@@ -252,14 +278,14 @@ public class ImageGenerationService {
         return attachments;
     }
 
-    private List<ChatAttachment> lenientReferences(List<UUID> referenceAttachmentIds, UUID userId) {
+    private List<ChatAttachment> lenientReferences(List<UUID> referenceAttachmentIds, UUID userId, int limit) {
         List<ChatAttachment> attachments = referenceImageResolver.usableAttachments(userId, referenceAttachmentIds);
 
-        if (attachments.size() > maxReferenceImages) {
-            log.info("{} usable image attachment(s) but the image service takes {}; sending the first {}",
-                    attachments.size(), maxReferenceImages, maxReferenceImages);
+        if (attachments.size() > limit) {
+            log.info("{} usable image attachment(s) but there is room for {}; sending the first {}",
+                    attachments.size(), limit, limit);
 
-            return attachments.subList(0, maxReferenceImages);
+            return attachments.subList(0, limit);
         }
 
         return attachments;

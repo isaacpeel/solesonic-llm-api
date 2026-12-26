@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, UUID> {
@@ -79,6 +80,20 @@ public interface GeneratedImageRepository extends JpaRepository<GeneratedImage, 
              order by image.created asc
            """)
     List<GeneratedImageSummary> findSummariesByChatIdSince(UUID chatId, ZonedDateTime since);
+
+    /**
+     * The newest image bound to a turn of this chat. Unbound images belong to the turn still running, so several
+     * versions made in one turn all start from the same image rather than from each other.
+     */
+    Optional<GeneratedImage> findFirstByChatIdAndChatMessageIdIsNotNullOrderByCreatedDesc(UUID chatId);
+
+    boolean existsByChatId(UUID chatId);
+
+    /**
+     * The images of this chat that were made by changing an earlier one.
+     */
+    @Query("select image.id from GeneratedImage image where image.chatId = :chatId and image.previousImageId is not null")
+    Set<UUID> findIdsOfChangedImagesByChatId(UUID chatId);
 
     /**
      * One user's own images, newest first, for the self-service management listing.
