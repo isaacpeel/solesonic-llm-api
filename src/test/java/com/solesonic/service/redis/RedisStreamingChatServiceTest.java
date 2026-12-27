@@ -61,6 +61,7 @@ import com.solesonic.service.chat.events.ElicitationService;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.chat.events.SideChannelMessage;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.prompt.PromptService;
 import com.solesonic.service.push.PushNotificationService;
@@ -167,6 +168,9 @@ class RedisStreamingChatServiceTest {
     private GeneratedVideoService generatedVideoService;
 
     @Mock
+    private Generated3dModelService generated3dModelService;
+
+    @Mock
     private ChatModelSelection chatModelSelection;
 
     @Mock
@@ -200,6 +204,7 @@ class RedisStreamingChatServiceTest {
                 notificationService,
                 generatedImageService,
                 generatedVideoService,
+                generated3dModelService,
                 new SideChannelEventTranslator(JSON_MAPPER),
                 chatModelSelection,
                 pushNotificationService,

@@ -332,6 +332,17 @@ just as though no image were attached; the `attachment` SSE event
 ([docs/api.md](api.md#attachment-event-payload)) is what makes that visible. A skipped image is
 logged at WARN with the attachment id, the elapsed time, and the reason.
 
+### 3D Model Configuration
+
+Printable 3D models come from the `solesonic-3d-generation` service, which the API calls directly rather than
+through LiteLLM. Finished files are downloaded once to local disk, and the service's own copy is then deleted.
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `MODEL3D_SERVICE_TOKEN` | Token shared with the service | `<random hex>` | For 3D models | The service's `API_TOKEN`. Without it every 3D model fails as unavailable; nothing else is affected |
+| `MODEL3D_SERVICE_URI` | Where the service is | `http://localhost:8097` | No | Default shown |
+| `MODEL3D_STORAGE_DIRECTORY` | Where finished files are kept | `/var/lib/solesonic-llm-api/3d-models` | No | Default shown. A named Docker volume in production |
+
 ### Speech Configuration
 
 `POST /speech` calls LiteLLM's `/audio/speech` route on `CHAT_OPENAI_HOST`, which LiteLLM serves from the

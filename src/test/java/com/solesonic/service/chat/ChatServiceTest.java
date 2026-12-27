@@ -9,6 +9,7 @@ import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
@@ -66,6 +67,9 @@ class ChatServiceTest {
     private GeneratedVideoService generatedVideoService;
 
     @Mock
+    private Generated3dModelService generated3dModelService;
+
+    @Mock
     private A2AStickyAgentService a2aStickyAgentService;
 
     @Mock
@@ -100,6 +104,7 @@ class ChatServiceTest {
                 chatAttachmentService,
                 generatedImageService,
                 generatedVideoService,
+                generated3dModelService,
                 a2aStickyAgentService,
                 redisStreamService,
                 chatModelSelection,

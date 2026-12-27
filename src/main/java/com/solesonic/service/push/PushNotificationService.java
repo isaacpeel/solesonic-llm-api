@@ -167,7 +167,7 @@ public class PushNotificationService {
         PushPreferenceSummary preferences = pushPreferenceService.get(userId);
 
         return switch (pushEvent) {
-            case PushEvent.TurnFinished _, PushEvent.TurnFailed _, PushEvent.VideoReady _ -> preferences.turnComplete();
+            case PushEvent.TurnFinished _, PushEvent.TurnFailed _, PushEvent.VideoReady _, PushEvent.Model3dReady _ -> preferences.turnComplete();
             case PushEvent.ElicitationWaiting _ -> preferences.elicitation();
             case PushEvent.InterestOffered _ -> preferences.interestOffers();
             case PushEvent.InterestUpdated _ -> preferences.interestUpdates();
@@ -194,6 +194,7 @@ public class PushNotificationService {
             case PushEvent.SessionStarted sessionStarted -> pushPresenceService.isWatching(userId, sessionStarted.chatId());
             case PushEvent.SharedChatMessage sharedChatMessage -> pushPresenceService.isWatching(userId, sharedChatMessage.chatId());
             case PushEvent.VideoReady videoReady -> pushPresenceService.isWatching(userId, videoReady.chatId());
+            case PushEvent.Model3dReady model3dReady -> pushPresenceService.isWatching(userId, model3dReady.chatId());
         };
     }
 
@@ -223,6 +224,7 @@ public class PushNotificationService {
             case PushEvent.SharedChatMessage sharedChatMessage ->
                     new PushDeliveryOptions(SESSION_TIME_TO_LIVE, PushUrgency.NORMAL, topic(sharedChatMessage.sessionId()));
             case PushEvent.VideoReady videoReady -> new PushDeliveryOptions(TURN_TIME_TO_LIVE, PushUrgency.HIGH, topic(videoReady.videoId()));
+            case PushEvent.Model3dReady model3dReady -> new PushDeliveryOptions(TURN_TIME_TO_LIVE, PushUrgency.HIGH, topic(model3dReady.modelId()));
         };
     }
 

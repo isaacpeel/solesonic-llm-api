@@ -83,6 +83,7 @@ import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlu
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
+import static com.solesonic.tools.Model3dGenerationTool.GENERATE_3D_MODEL;
 import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
@@ -748,6 +749,7 @@ public class PromptService {
         }
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
+        toolCallbacks.add(localToolRegistry.callback(GENERATE_3D_MODEL));
 
         if (experts) {
             toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
@@ -777,11 +779,12 @@ public class PromptService {
     }
 
     /**
-     * The image and video tools among those a turn offers.
+     * The image, video and 3D model tools among those a turn offers.
      */
     private List<ToolCallback> mediaToolCallbacks(boolean shared) {
         if (!shared) {
-            return List.of(localToolRegistry.callback(GENERATE_IMAGE), localToolRegistry.callback(GENERATE_VIDEO));
+            return List.of(localToolRegistry.callback(GENERATE_IMAGE), localToolRegistry.callback(GENERATE_VIDEO),
+                    localToolRegistry.callback(GENERATE_3D_MODEL));
         }
 
         return sharedSessionSettings.conversation().tools().contains(GENERATE_IMAGE)

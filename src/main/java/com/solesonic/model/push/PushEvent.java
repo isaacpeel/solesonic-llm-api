@@ -19,7 +19,8 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         PushEvent.SessionTurn,
         PushEvent.SessionStarted,
         PushEvent.SharedChatMessage,
-        PushEvent.VideoReady {
+        PushEvent.VideoReady,
+        PushEvent.Model3dReady {
 
     /**
      * What a log line names: the chat for an event about one, the offer for an offer, which has none.
@@ -191,6 +192,21 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         @Override
         public String dedupeKey() {
             return "video:" + videoId;
+        }
+    }
+
+    /**
+     * A 3D model asked for in a chat is ready to print.
+     */
+    record Model3dReady(UUID chatId, UUID modelId) implements PushEvent {
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "model3d:" + modelId;
         }
     }
 }

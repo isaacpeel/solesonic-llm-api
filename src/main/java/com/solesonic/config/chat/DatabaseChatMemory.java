@@ -6,6 +6,7 @@ import com.solesonic.model.session.SessionParticipant;
 import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import org.jspecify.annotations.NonNull;
@@ -29,6 +30,7 @@ public class DatabaseChatMemory implements ChatMemory {
     private final ChatMessageService chatMessageService;
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
 
     private final SharedSessionRepository sharedSessionRepository;
     private final SessionParticipantRepository sessionParticipantRepository;
@@ -36,11 +38,13 @@ public class DatabaseChatMemory implements ChatMemory {
     public DatabaseChatMemory(ChatMessageService chatMessageService,
                               GeneratedImageService generatedImageService,
                               GeneratedVideoService generatedVideoService,
+                              Generated3dModelService generated3dModelService,
                               SharedSessionRepository sharedSessionRepository,
                               SessionParticipantRepository sessionParticipantRepository) {
         this.chatMessageService = chatMessageService;
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.sharedSessionRepository = sharedSessionRepository;
         this.sessionParticipantRepository = sessionParticipantRepository;
     }
@@ -114,6 +118,12 @@ public class DatabaseChatMemory implements ChatMemory {
             generatedVideoService.bind(chatId, chatMessageId);
         } catch (RuntimeException runtimeException) {
             log.error("Could not attach generated videos to chat message {}", chatMessageId, runtimeException);
+        }
+
+        try {
+            generated3dModelService.bind(chatId, chatMessageId);
+        } catch (RuntimeException runtimeException) {
+            log.error("Could not attach generated 3D models to chat message {}", chatMessageId, runtimeException);
         }
     }
 

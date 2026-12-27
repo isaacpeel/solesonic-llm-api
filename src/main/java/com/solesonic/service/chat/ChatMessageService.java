@@ -9,11 +9,13 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatKind;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
@@ -66,6 +68,7 @@ public class ChatMessageService {
     private final GeneratedImageService generatedImageService;
     private final MediaToolCallReplay mediaToolCallReplay;
     private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
     private final UserMemoryService userMemoryService;
 
     public ChatMessageService(ChatMessageRepository chatMessageRepository,
@@ -76,6 +79,7 @@ public class ChatMessageService {
                               GeneratedImageService generatedImageService,
                               MediaToolCallReplay mediaToolCallReplay,
                               GeneratedVideoService generatedVideoService,
+                              Generated3dModelService generated3dModelService,
                               UserMemoryService userMemoryService) {
         this.chatMessageRepository = chatMessageRepository;
         this.chatRepository = chatRepository;
@@ -85,6 +89,7 @@ public class ChatMessageService {
         this.generatedImageService = generatedImageService;
         this.mediaToolCallReplay = mediaToolCallReplay;
         this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.userMemoryService = userMemoryService;
     }
 
@@ -176,6 +181,7 @@ public class ChatMessageService {
         chatAttachmentService.deleteForChatMessage(messageId);
         generatedImageService.deleteForChatMessage(messageId);
         generatedVideoService.deleteForChatMessage(messageId);
+        generated3dModelService.deleteForChatMessage(messageId);
         userMemoryService.forgetChatMessage(chatId, messageId, userId);
 
         chatMessageRepository.delete(chatMessage);
@@ -306,10 +312,15 @@ public class ChatMessageService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
 
+        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGenerated3dModels(generated3dModelsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
 
             redactForRoom(chatMessage);
         }

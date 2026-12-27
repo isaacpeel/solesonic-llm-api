@@ -1,0 +1,198 @@
+package com.solesonic.model.model3d;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.ZonedDateTime;
+import java.util.UUID;
+
+/**
+ * A printable 3D model requested from solesonic-3d-generation, from the moment the job is accepted. The row is polled until
+ * the job ends; the finished files live on local disk, named by {@link #id}, never in the table.
+ */
+@Entity
+@Table(name = "generated_3d_model")
+public class Generated3dModel {
+    @Id
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
+
+    private UUID userId;
+
+    private UUID chatId;
+
+    /**
+     * The assistant turn it belongs to. Null until that message is written: a model requested mid-turn exists before its message does.
+     */
+    private UUID chatMessageId;
+
+    @Enumerated(EnumType.STRING)
+    private Model3dKind kind;
+
+    @Column(columnDefinition = "TEXT")
+    private String prompt;
+
+    /**
+     * The 3D service's id for the job; status and files are fetched with it.
+     */
+    private UUID providerModelId;
+
+    @Enumerated(EnumType.STRING)
+    private Model3dStatus status;
+
+    private int progress;
+
+    @Enumerated(EnumType.STRING)
+    private Model3dErrorCode errorCode;
+
+    /**
+     * The measured size along X, Y and Z as the model stands on the print bed. Null until completed.
+     */
+    private Double widthMm;
+
+    private Double depthMm;
+
+    private Double heightMm;
+
+    private UUID referenceAttachmentId;
+
+    private ZonedDateTime created;
+
+    private ZonedDateTime completed;
+
+    public UUID getId() {
+        return id;
+    }
+
+    public void setId(UUID id) {
+        this.id = id;
+    }
+
+    public UUID getUserId() {
+        return userId;
+    }
+
+    public void setUserId(UUID userId) {
+        this.userId = userId;
+    }
+
+    public UUID getChatId() {
+        return chatId;
+    }
+
+    public void setChatId(UUID chatId) {
+        this.chatId = chatId;
+    }
+
+    public UUID getChatMessageId() {
+        return chatMessageId;
+    }
+
+    public void setChatMessageId(UUID chatMessageId) {
+        this.chatMessageId = chatMessageId;
+    }
+
+    public Model3dKind getKind() {
+        return kind;
+    }
+
+    public void setKind(Model3dKind kind) {
+        this.kind = kind;
+    }
+
+    public String getPrompt() {
+        return prompt;
+    }
+
+    public void setPrompt(String prompt) {
+        this.prompt = prompt;
+    }
+
+    public UUID getProviderModelId() {
+        return providerModelId;
+    }
+
+    public void setProviderModelId(UUID providerModelId) {
+        this.providerModelId = providerModelId;
+    }
+
+    public Model3dStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(Model3dStatus status) {
+        this.status = status;
+    }
+
+    public int getProgress() {
+        return progress;
+    }
+
+    public void setProgress(int progress) {
+        this.progress = progress;
+    }
+
+    public Model3dErrorCode getErrorCode() {
+        return errorCode;
+    }
+
+    public void setErrorCode(Model3dErrorCode errorCode) {
+        this.errorCode = errorCode;
+    }
+
+    public Double getWidthMm() {
+        return widthMm;
+    }
+
+    public void setWidthMm(Double widthMm) {
+        this.widthMm = widthMm;
+    }
+
+    public Double getDepthMm() {
+        return depthMm;
+    }
+
+    public void setDepthMm(Double depthMm) {
+        this.depthMm = depthMm;
+    }
+
+    public Double getHeightMm() {
+        return heightMm;
+    }
+
+    public void setHeightMm(Double heightMm) {
+        this.heightMm = heightMm;
+    }
+
+    public UUID getReferenceAttachmentId() {
+        return referenceAttachmentId;
+    }
+
+    public void setReferenceAttachmentId(UUID referenceAttachmentId) {
+        this.referenceAttachmentId = referenceAttachmentId;
+    }
+
+    public ZonedDateTime getCreated() {
+        return created;
+    }
+
+    public void setCreated(ZonedDateTime created) {
+        this.created = created;
+    }
+
+    public ZonedDateTime getCompleted() {
+        return completed;
+    }
+
+    public void setCompleted(ZonedDateTime completed) {
+        this.completed = completed;
+    }
+}

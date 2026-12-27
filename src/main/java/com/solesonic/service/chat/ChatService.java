@@ -13,6 +13,7 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
@@ -21,6 +22,7 @@ import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
@@ -66,6 +68,7 @@ public class ChatService {
     private final ChatAttachmentService chatAttachmentService;
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
     private final A2AStickyAgentService a2aStickyAgentService;
     private final RedisStreamService redisStreamService;
     private final ChatModelSelection chatModelSelection;
@@ -93,6 +96,7 @@ public class ChatService {
             ChatAttachmentService chatAttachmentService,
             GeneratedImageService generatedImageService,
             GeneratedVideoService generatedVideoService,
+            Generated3dModelService generated3dModelService,
             A2AStickyAgentService a2aStickyAgentService,
             RedisStreamService redisStreamService,
             ChatModelSelection chatModelSelection,
@@ -108,6 +112,7 @@ public class ChatService {
         this.chatAttachmentService = chatAttachmentService;
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.a2aStickyAgentService = a2aStickyAgentService;
         this.redisStreamService = redisStreamService;
         this.chatModelSelection = chatModelSelection;
@@ -300,6 +305,7 @@ public class ChatService {
         chatAttachmentService.deleteForChat(chatId);
         generatedImageService.deleteForChat(chatId);
         generatedVideoService.deleteForChat(chatId);
+        generated3dModelService.deleteForChat(chatId);
         userMemoryService.forgetChat(chatId, userId);
         interestUpdateService.deleteForChat(chatId, userId);
 
@@ -329,6 +335,7 @@ public class ChatService {
                     chatAttachmentService.deleteForChat(chatId);
                     generatedImageService.deleteForChat(chatId);
                     generatedVideoService.deleteForChat(chatId);
+                    generated3dModelService.deleteForChat(chatId);
 
                     int messages = chatMessageRepository.deleteByChatId(chatId);
 
@@ -607,10 +614,15 @@ public class ChatService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
 
+        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGenerated3dModels(generated3dModelsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
         }
 
         return chatMessages;

@@ -7,6 +7,7 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,9 @@ class DatabaseChatMemoryTest {
     private GeneratedVideoService generatedVideoService;
 
     @Mock
+    private Generated3dModelService generated3dModelService;
+
+    @Mock
     private SharedSessionRepository sharedSessionRepository;
 
     @Mock
@@ -61,7 +65,7 @@ class DatabaseChatMemoryTest {
 
     @BeforeEach
     void setUp() {
-        databaseChatMemory = new DatabaseChatMemory(chatMessageService, generatedImageService, generatedVideoService, sharedSessionRepository,
+        databaseChatMemory = new DatabaseChatMemory(chatMessageService, generatedImageService, generatedVideoService, generated3dModelService, sharedSessionRepository,
                 sessionParticipantRepository);
     }
 

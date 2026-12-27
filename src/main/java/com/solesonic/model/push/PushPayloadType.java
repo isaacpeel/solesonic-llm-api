@@ -18,5 +18,6 @@ public enum PushPayloadType {
     @JsonProperty("shared_chat_message")
     SHARED_CHAT_MESSAGE,
     VIDEO_READY,
+    MODEL_3D_READY,
     TEST
 }

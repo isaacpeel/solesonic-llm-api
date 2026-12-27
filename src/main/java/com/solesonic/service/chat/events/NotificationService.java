@@ -4,6 +4,7 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.attachment.ChatAttachmentEvent;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.service.chat.ChatMessageService;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -34,6 +35,7 @@ public class NotificationService {
     public static final String ATTACHMENT = "attachment";
     public static final String IMAGE = "image";
     public static final String VIDEO = "video";
+    public static final String MODEL_3D = "model3d";
 
     private final JsonMapper jsonMapper;
     private final ChatMessageService chatMessageService;
@@ -112,6 +114,17 @@ public class NotificationService {
         sideChannelPublisher.publish(chatId, VIDEO, generatedVideoSummary)
                 .subscribe(subscriberCount ->
                         log.debug("Emitted video event to {} subscribers for chat {}", subscriberCount, chatId));
+    }
+
+    /**
+     * A 3D model's state changed: accepted mid-turn, finished or failed. Durable and polled as a video is.
+     */
+    public void emitGenerated3dModel(UUID chatId, Generated3dModelSummary generated3dModelSummary) {
+        log.info("Emitting 3D model {} ({}) for chat {}", generated3dModelSummary.modelId(), generated3dModelSummary.status().value(), chatId);
+
+        sideChannelPublisher.publish(chatId, MODEL_3D, generated3dModelSummary)
+                .subscribe(subscriberCount ->
+                        log.debug("Emitted 3D model event to {} subscribers for chat {}", subscriberCount, chatId));
     }
 
     public void emitProgress(UUID chatId, Message a2aMessage) {

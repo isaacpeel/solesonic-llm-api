@@ -1,9 +1,13 @@
 package com.solesonic.service.chat;
 
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.model3d.Model3dKind;
+import com.solesonic.model.model3d.Model3dStatus;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.video.VideoStatus;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,9 @@ class MediaToolCallReplayTest {
     @Mock
     private GeneratedVideoService generatedVideoService;
 
+    @Mock
+    private Generated3dModelService generated3dModelService;
+
     private final UUID chatId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
 
@@ -40,7 +47,7 @@ class MediaToolCallReplayTest {
 
     @BeforeEach
     void setUp() {
-        mediaToolCallReplay = new MediaToolCallReplay(generatedImageService, generatedVideoService, JsonMapper.builder().build());
+        mediaToolCallReplay = new MediaToolCallReplay(generatedImageService, generatedVideoService, generated3dModelService, JsonMapper.builder().build());
     }
 
     private GeneratedImageSummary image(UUID imageId, String prompt) {
@@ -86,6 +93,18 @@ class MediaToolCallReplayTest {
                 .extracting(ToolResponseMessage.ToolResponse::responseData)
                 .satisfiesExactly(started -> assertThat(started).contains("started"),
                         failed -> assertThat(failed).contains("could not be generated"));
+    }
+
+    @Test
+    void a3dModelIsReplayedWithItsKind() {
+        when(generated3dModelService.forChat(chatId)).thenReturn(List.of(new Generated3dModelSummary(UUID.randomUUID(), chatId, messageId,
+                Model3dKind.PART, "a bracket", null, List.of(), Model3dStatus.COMPLETED, 100, null, null, null, null, ZonedDateTime.now(), null)));
+
+        List<Message> messages = mediaToolCallReplay.byMessageId(chatId).get(messageId);
+
+        AssistantMessage.ToolCall call = ((AssistantMessage) messages.getFirst()).getToolCalls().getFirst();
+        assertThat(call.name()).isEqualTo("generate_3d_model");
+        assertThat(JsonMapper.builder().build().readValue(call.arguments(), Map.class)).isEqualTo(Map.of("kind", "part", "prompt", "a bracket"));
     }
 
     @Test

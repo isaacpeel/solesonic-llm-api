@@ -33,6 +33,7 @@ import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.service.flags.OverrideFeatureFlags;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.ImageGenerationTool;
+import com.solesonic.tools.Model3dGenerationTool;
 import com.solesonic.tools.VideoGenerationTool;
 import com.solesonic.tools.LocalToolRegistry;
 import com.solesonic.util.AttachmentContextFormatter;
@@ -159,6 +160,9 @@ class PromptServiceTest {
 
     @Mock
     private ToolCallback videoToolCallback;
+
+    @Mock
+    private ToolCallback model3dToolCallback;
 
     @Mock
     private ChatDocumentHealer chatDocumentHealer;
@@ -718,7 +722,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, model3dToolCallback);
         assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
     }
 
@@ -726,7 +730,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, model3dToolCallback);
         verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
     }
 
@@ -788,7 +792,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback);
         assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
@@ -898,6 +902,7 @@ class PromptServiceTest {
         lenient().when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of());
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
         lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
+        lenient().when(localToolRegistry.callback(Model3dGenerationTool.GENERATE_3D_MODEL)).thenReturn(model3dToolCallback);
         when(requestSpec.tools(ArgumentMatchers.any())).thenReturn(requestSpec);
         lenient().when(requestSpec.messages(ArgumentMatchers.<Message>any())).thenReturn(requestSpec);
         lenient().when(requestSpec.advisors(ArgumentMatchers.<Consumer<ChatClient.AdvisorSpec>>any()))
@@ -1176,7 +1181,7 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback));
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback));
     }
 
     /**
@@ -1405,7 +1410,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, model3dToolCallback));
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -127,6 +128,12 @@ public class ChatMessage {
      */
     @Transient
     private List<GeneratedVideoSummary> generatedVideos;
+
+    /**
+     * Printable 3D models this turn asked for, by reference only. Transient like {@link #generatedVideos}.
+     */
+    @Transient
+    private List<Generated3dModelSummary> generated3dModels;
 
     public UUID getId() {
         return id;
@@ -263,5 +270,13 @@ public class ChatMessage {
 
     public void setGeneratedVideos(List<GeneratedVideoSummary> generatedVideos) {
         this.generatedVideos = generatedVideos;
+    }
+
+    public List<Generated3dModelSummary> getGenerated3dModels() {
+        return generated3dModels;
+    }
+
+    public void setGenerated3dModels(List<Generated3dModelSummary> generated3dModels) {
+        this.generated3dModels = generated3dModels;
     }
 }

@@ -38,6 +38,15 @@ class PushPayloadFactoryTest {
     }
 
     @Test
+    void aFinished3dModelOpensItsChat() {
+        assertPayload(pushPayloadFactory.forEvent(new PushEvent.Model3dReady(CHAT_ID, UUID.randomUUID())), """
+                {"version":1,"type":"MODEL_3D_READY","title":"Izzy","body":"Your 3D model is ready",
+                 "url":"/chat/0f8fad5b-d9cb-469f-a165-70867728950e","tag":"chat:0f8fad5b-d9cb-469f-a165-70867728950e",
+                 "timestamp":"2026-10-20T12:00:00Z"}
+                """);
+    }
+
+    @Test
     void aFailedTurnSaysOnlyThatTheRequestFailed() {
         assertPayload(pushPayloadFactory.forEvent(new PushEvent.TurnFailed(CHAT_ID, RUN_ID)), """
                 {"version":1,"type":"TURN_FAILED","title":"Izzy","body":"Your request couldn't be completed",

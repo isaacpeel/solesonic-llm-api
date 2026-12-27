@@ -350,6 +350,13 @@ A failed turn's id is in `progress_data` on its `SYSTEM` row instead.
 user's settings for reading replies aloud. Both are not null, so a write that leaves them out keeps the stored
 values.
 
+### 3D models — `generated_3d_model` (V3_58)
+
+One row per printable 3D model, written when the job is accepted. `provider_model_id` is the 3D service's id for the
+job; the poller works through the rows that are `QUEUED` or `IN_PROGRESS`. `chat_message_id` is null until the
+assistant message is written, as in `generated_image`. The files are on disk, not in the table
+(`MODEL3D_STORAGE_DIRECTORY`), and `DELETE /chats/{chatId}` removes both. Deleting a row in SQL leaves its files.
+
 ### Shared sessions — three tables (V3_42)
 
 - **`chat.kind`** (`CONVERSATION` | `SHARED`, default `CONVERSATION`) separates shared chats from conversations;

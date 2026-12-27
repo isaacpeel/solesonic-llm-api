@@ -156,6 +156,7 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "progress"` | A long-running step started — an MCP tool, or the vision pass on one attached image |
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
+| `CUSTOM` `name: "model3d"` | A 3D model was started, or has ended, by reference — see [3D Models](#3d-models) |
 | `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
@@ -2449,6 +2450,53 @@ status is already committed by the time a generation can fail:
 event: error
 data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer than expected. Please try again."}
 ```
+
+---
+
+## 3D Models
+
+Files for a 3D printer, made by the `solesonic-3d-generation` service. A model is always asked for in a
+conversation, through the `generate_3d_model` tool or the `/generate_3d_model` slash command; there is no
+endpoint that starts one. The tool picks one of two kinds:
+
+- `sculpt`: a shape made from a picture, for its looks. The picture is an attachment on the message, or is
+  made from the prompt. Sides the picture does not show are guessed.
+- `part`: a functional object with exact dimensions, designed as CAD.
+
+It takes minutes, so the tool returns at once. The reference, a `Generated3dModelSummary`, is sent as a
+`CUSTOM` event with `name: "model3d"` when the job starts and again when it ends, and is stored with the
+assistant turn: every `ChatMessage` has a `generated3dModels` array. A user can have one model being made at
+a time. When it is ready the user also gets a push notification (`MODEL_3D_READY`).
+
+- **`GET /3d-models/{modelId}/metadata`** — the reference with live progress, for polling. Never cached.
+- **`GET /3d-models/{modelId}/content?format=stl`** — a finished file: `stl`, `3mf`, or `step` for a part.
+  `400` for any other format, `404` while it is not ready or has no such file.
+
+Another user's model is a `404` on both.
+
+```json
+{
+  "modelId": "7c2f...",
+  "chatId": "a1b2...",
+  "chatMessageId": null,
+  "kind": "part",
+  "prompt": "A 60 x 40 x 4 mm mounting plate with four 3.2 mm holes",
+  "contentUrl": "/izzybot/3d-models/7c2f.../content",
+  "formats": ["stl", "3mf", "step"],
+  "status": "completed",
+  "progress": 100,
+  "progressMessage": null,
+  "errorCode": null,
+  "errorMessage": null,
+  "dimensionsMm": [60.0, 40.0, 4.0],
+  "created": "2026-12-27T12:00:00Z",
+  "completed": "2026-12-27T12:01:10Z"
+}
+```
+
+`status` is `queued`, `in_progress`, `completed` or `failed`. `errorMessage` is safe to show for every
+`errorCode`: `INVALID_PROMPT`, `INVALID_SIZE`, `INVALID_REFERENCE_IMAGE`, `RATE_LIMITED`,
+`BACKEND_UNAVAILABLE`, `NOT_PRINTABLE`, `DESIGN_FAILED`, `GENERATION_FAILED`, `GENERATION_TIMEOUT`.
 
 ---
 

@@ -35,6 +35,7 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.config.interest.InChatOfferSettings;
 import com.solesonic.model.interest.InterestOfferEvent;
@@ -49,6 +50,7 @@ import com.solesonic.service.chat.events.SideChannelMessage;
 import com.solesonic.service.interest.InChatInterestOffers;
 import com.solesonic.service.interest.InChatTurn;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatModelSelection;
@@ -128,6 +130,7 @@ public class RedisStreamingChatService {
     private final NotificationService notificationService;
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
     private final SideChannelEventTranslator sideChannelEventTranslator;
     private final ChatModelSelection chatModelSelection;
     private final PushNotificationService pushNotificationService;
@@ -145,6 +148,7 @@ public class RedisStreamingChatService {
                                      NotificationService notificationService,
                                      GeneratedImageService generatedImageService,
                                      GeneratedVideoService generatedVideoService,
+                                     Generated3dModelService generated3dModelService,
                                      SideChannelEventTranslator sideChannelEventTranslator,
                                      ChatModelSelection chatModelSelection,
                                      PushNotificationService pushNotificationService,
@@ -161,6 +165,7 @@ public class RedisStreamingChatService {
         this.notificationService = notificationService;
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.sideChannelEventTranslator = sideChannelEventTranslator;
         this.chatModelSelection = chatModelSelection;
         this.pushNotificationService = pushNotificationService;
@@ -548,6 +553,7 @@ public class RedisStreamingChatService {
                     return new CompletedTurn(
                             generatedImageService.forChatSince(chatId, turn.started()),
                             generatedVideoService.forChatSince(chatId, turn.started()),
+                            generated3dModelService.forChatSince(chatId, turn.started()),
                             chatMessageService.responseMetadata(chatId, turn.started()),
                             chatMessageService.responseMetadataCalls(chatId, turn.started()),
                             saveToolCalls(turn),
@@ -567,6 +573,7 @@ public class RedisStreamingChatService {
                     //a late subscribe — still finalises the turn with the image on it.
                     responseMessage.setGeneratedImages(completedTurn.generatedImages());
                     responseMessage.setGeneratedVideos(completedTurn.generatedVideos());
+                    responseMessage.setGenerated3dModels(completedTurn.generated3dModels());
 
                     //Read back rather than carried down from the model call: the row is written by the
                     //chat memory advisor mid-turn and the accounting is attached to it once the stream
@@ -617,6 +624,7 @@ public class RedisStreamingChatService {
      */
     private record CompletedTurn(List<GeneratedImageSummary> generatedImages,
                                  List<GeneratedVideoSummary> generatedVideos,
+                                 List<Generated3dModelSummary> generated3dModels,
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,
                                  @Nullable List<ToolCallSummary> toolCalls,
