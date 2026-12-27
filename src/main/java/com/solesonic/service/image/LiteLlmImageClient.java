@@ -93,13 +93,15 @@ public class LiteLlmImageClient {
     }
 
     /**
+     * @param size {@code WIDTHxHEIGHT}
      * @param user the username, or the user id when there is none
      */
-    public GeneratedImageBytes generate(String prompt, LlmApiKey llmApiKey, String user) {
+    public GeneratedImageBytes generate(String prompt, String size, LlmApiKey llmApiKey, String user) {
         ImageGenerateParams imageGenerateParams = ImageGenerateParams.builder()
                 .model(generationModel)
                 .prompt(prompt)
                 .n(1L)
+                .size(ImageGenerateParams.Size.of(size))
                 .user(user)
                 .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
                 .build();

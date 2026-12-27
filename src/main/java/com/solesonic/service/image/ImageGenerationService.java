@@ -1,5 +1,6 @@
 package com.solesonic.service.image;
 
+import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.image.GeneratedImageBytes;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static com.solesonic.model.image.MediaOrientation.LANDSCAPE;
 import static com.solesonic.model.image.ImageGenerationErrorCode.GENERATION_TIMEOUT;
 import static com.solesonic.model.image.ImageGenerationErrorCode.INTERNAL;
 import static com.solesonic.model.image.ImageGenerationErrorCode.INVALID_PROMPT;
@@ -154,7 +156,7 @@ public class ImageGenerationService {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
-        return generate(trimmedPrompt, trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
+        return generate(trimmedPrompt, trimmedPrompt, LANDSCAPE, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
     }
 
     /**
@@ -164,11 +166,12 @@ public class ImageGenerationService {
      *
      * @param changePreviousImage whether this changes the chat's latest image, which is then sent ahead of the
      *                            attachments. With no earlier image it is an ordinary generation
+     * @param orientation         the shape of a new image; one made from an image keeps that image's shape
      * @param userMessage         the user's message as typed, or null; sent with a change to an earlier image
      *                            ({@link #withRequestedChange}), but not stored as the image's prompt
      */
     public GeneratedImageSummary generateInChat(String prompt, List<UUID> referenceAttachmentIds, boolean changePreviousImage,
-                                                String userMessage, UUID userId, UUID chatId,
+                                                MediaOrientation orientation, String userMessage, UUID userId, UUID chatId,
                                                 Consumer<ImageGenerationProgress> onProgress) {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
@@ -185,7 +188,7 @@ public class ImageGenerationService {
 
         String sentPrompt = previousImage == null ? trimmedPrompt : withRequestedChange(trimmedPrompt, userMessage);
 
-        return generate(trimmedPrompt, sentPrompt, lenientReferences(referenceAttachmentIds, userId, attachmentLimit), previousImage,
+        return generate(trimmedPrompt, sentPrompt, orientation, lenientReferences(referenceAttachmentIds, userId, attachmentLimit), previousImage,
                 userId, chatId, llmApiKey, onProgress);
     }
 
@@ -209,7 +212,7 @@ public class ImageGenerationService {
         try {
             String trimmedPrompt = requirePrompt(prompt);
 
-            return generate(trimmedPrompt, trimmedPrompt, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
+            return generate(trimmedPrompt, trimmedPrompt, LANDSCAPE, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
                     onProgress);
         } catch (ImageGenerationException imageGenerationException) {
             return new ImageGenerationFailure(imageGenerationException.getErrorCode(), imageGenerationException.getMessage());
@@ -226,6 +229,7 @@ public class ImageGenerationService {
      */
     private GeneratedImageSummary generate(String prompt,
                                            String sentPrompt,
+                                           MediaOrientation orientation,
                                            List<ChatAttachment> attachments,
                                            PreviousImage previousImage,
                                            UUID userId,
@@ -248,7 +252,7 @@ public class ImageGenerationService {
             String archiveUser = archiveUser(userId);
 
             GeneratedImageBytes generatedImageBytes = withProgress(archiveUser, sentPrompt, onProgress, () -> references.isEmpty()
-                    ? liteLlmImageClient.generate(sentPrompt, llmApiKey, archiveUser)
+                    ? liteLlmImageClient.generate(sentPrompt, orientation.imageSize(), llmApiKey, archiveUser)
                     : liteLlmImageClient.edit(sentPrompt, references, llmApiKey, archiveUser));
 
             report(onProgress, new ImageGenerationProgress(ImageGenerationProgress.SAVING, 99, "Saving the image"));

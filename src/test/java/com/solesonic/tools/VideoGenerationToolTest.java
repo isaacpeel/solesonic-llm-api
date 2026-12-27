@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.solesonic.model.image.MediaOrientation.LANDSCAPE;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
@@ -50,9 +51,9 @@ class VideoGenerationToolTest {
     @Test
     void startsTheVideoAnnouncesItAndTellsTheModelItCannotSeeIt() {
         GeneratedVideoSummary summary = summary(30);
-        when(videoGenerationService.startInChat("a fox in snow", 30, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary);
+        when(videoGenerationService.startInChat("a fox in snow", 30, LANDSCAPE, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary);
 
-        String result = videoGenerationTool.generateVideo("a fox in snow", 30, context(true));
+        String result = videoGenerationTool.generateVideo("a fox in snow", 30, null, context(true));
 
         verify(notificationService).emitGeneratedVideo(CHAT, summary);
         assertThat(result).contains("has started").contains("30 seconds").contains("about 41 minutes")
@@ -61,17 +62,17 @@ class VideoGenerationToolTest {
 
     @Test
     void passesNoLengthWhenTheUserGaveNone() {
-        when(videoGenerationService.startInChat("a fox", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary(5));
+        when(videoGenerationService.startInChat("a fox", null, LANDSCAPE, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary(5));
 
-        assertThat(videoGenerationTool.generateVideo("a fox", null, context(true))).contains("5 seconds");
+        assertThat(videoGenerationTool.generateVideo("a fox", null, null, context(true))).contains("5 seconds");
     }
 
     @Test
     void explainsARefusal() {
-        when(videoGenerationService.startInChat(any(), any(), any(), any(), any()))
+        when(videoGenerationService.startInChat(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new VideoGenerationException(VideoGenerationErrorCode.RATE_LIMITED));
 
-        String result = videoGenerationTool.generateVideo("a fox", 5, context(true));
+        String result = videoGenerationTool.generateVideo("a fox", 5, null, context(true));
 
         assertThat(result).contains("could not be started").contains(VideoGenerationErrorCode.RATE_LIMITED.userMessage());
         verifyNoInteractions(notificationService);
@@ -79,14 +80,14 @@ class VideoGenerationToolTest {
 
     @Test
     void explainsAMissingKey() {
-        when(videoGenerationService.startInChat(any(), any(), any(), any(), any())).thenThrow(new LlmKeyMissingException());
+        when(videoGenerationService.startInChat(any(), any(), any(), any(), any(), any())).thenThrow(new LlmKeyMissingException());
 
-        assertThat(videoGenerationTool.generateVideo("a fox", 5, context(true))).contains("no model key");
+        assertThat(videoGenerationTool.generateVideo("a fox", 5, null, context(true))).contains("no model key");
     }
 
     @Test
     void startsNothingWithoutAUser() {
-        assertThat(videoGenerationTool.generateVideo("a fox", 5, context(false))).contains("could not be started");
+        assertThat(videoGenerationTool.generateVideo("a fox", 5, null, context(false))).contains("could not be started");
         verifyNoInteractions(videoGenerationService);
     }
 

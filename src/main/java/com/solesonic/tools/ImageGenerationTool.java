@@ -1,5 +1,6 @@
 package com.solesonic.tools;
 
+import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.image.ImageGenerationProgress;
@@ -53,12 +54,21 @@ public class ImageGenerationTool implements LocalTool {
     @Tool(name = GENERATE_IMAGE, description = "Generates an image from a text prompt and shows it to the user. "
             + "Every new image and every change to an earlier one needs its own call. "
             + "Images the user attached to this message are sent automatically as reference images; never describe "
-            + "them in the prompt.")
+            + "them in the prompt. "
+            + "If the user names no subject and attached no image, such as only 'make a picture' or 'can you make me a picture?', "
+            + "do not call this and do not invent a subject: reply with one short question asking what it should show. "
+            + "In every other case, including 'surprise me', call it straight away and choose any missing detail yourself. "
+            + "Never ask when an image is attached, or about style, shape, mood, setting or colours.")
     public String generateImage(@ToolParam(description = "What the image should show, in the user's own words. When changing "
                                         + "the previous image, only the change, such as 'give the truck tinted windows'.") String prompt,
                                 @ToolParam(description = "true when the user wants the last image generated in this chat changed "
                                         + "(a detail, colour, style, pose or background of it): that image is sent along "
                                         + "to be edited. false for a new or different image.") Boolean changePreviousImage,
+                                @ToolParam(required = false, description = "The shape of the image: landscape (a phone held sideways), portrait (held "
+                                        + "upright) or square. Use the shape the user asked for. When they did not say, choose landscape, "
+                                        + "unless the subject is clearly taller than wide (one standing person, a tower, a poster, a phone "
+                                        + "wallpaper, a story or reel): then portrait. Square only for logos, icons and avatars. Never ask the user "
+                                        + "about it. A changed or attached image keeps its own shape.") String orientation,
                                 ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
 
@@ -79,7 +89,7 @@ public class ImageGenerationTool implements LocalTool {
             String progressToken = "image-generation-" + UUID.randomUUID();
 
             GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
-                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage),
+                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), MediaOrientation.of(orientation),
                     context.get(TYPED_MESSAGE) instanceof String userMessage ? userMessage : null, userId, chatId,
                     chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
                             new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),

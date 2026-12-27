@@ -1,5 +1,10 @@
 package com.solesonic.service.video;
 
+import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.video.VideoGenerationException;
 import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.chat.history.ChatMessage;
@@ -24,6 +29,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.solesonic.model.image.MediaOrientation.LANDSCAPE;
 import static com.solesonic.model.video.VideoGenerationErrorCode.INVALID_DURATION;
 import static com.solesonic.model.video.VideoGenerationErrorCode.INVALID_PROMPT;
 import static com.solesonic.model.video.VideoGenerationErrorCode.INVALID_REFERENCE_IMAGE;
@@ -50,7 +56,6 @@ public class VideoGenerationService {
     private final UserProfileService userProfileService;
     private final int defaultSeconds;
     private final int maxSeconds;
-    private final String size;
     private final int maxPendingPerUser;
     private final int maxPending;
 
@@ -64,7 +69,6 @@ public class VideoGenerationService {
                                   UserProfileService userProfileService,
                                   @Value("${solesonic.llm.video.default-seconds}") int defaultSeconds,
                                   @Value("${solesonic.llm.video.max-seconds}") int maxSeconds,
-                                  @Value("${solesonic.llm.video.size}") String size,
                                   @Value("${solesonic.llm.video.max-pending-per-user}") int maxPendingPerUser,
                                   @Value("${solesonic.llm.video.max-pending}") int maxPending) {
         this.liteLlmVideoClient = liteLlmVideoClient;
@@ -77,7 +81,6 @@ public class VideoGenerationService {
         this.userProfileService = userProfileService;
         this.defaultSeconds = defaultSeconds;
         this.maxSeconds = maxSeconds;
-        this.size = size;
         this.maxPendingPerUser = maxPendingPerUser;
         this.maxPending = maxPending;
     }
@@ -94,7 +97,7 @@ public class VideoGenerationService {
      * A video the chat model or {@code /generate_video} asked for, shown in the chat. The first usable
      * image attached to the message is the first frame; an attachment that cannot be used is skipped.
      */
-    public GeneratedVideoSummary startInChat(String prompt, Integer seconds, List<UUID> referenceAttachmentIds,
+    public GeneratedVideoSummary startInChat(String prompt, Integer seconds, MediaOrientation orientation, List<UUID> referenceAttachmentIds,
                                              UUID userId, UUID chatId) {
         Optional<ChatAttachment> attachment = referenceImageResolver.usableAttachments(userId, referenceAttachmentIds)
                 .stream()
@@ -104,7 +107,7 @@ public class VideoGenerationService {
                 .map(chatAttachment -> new LiteLlmVideoClient.FirstFrame(chatAttachment.getFileData(), chatAttachment.getContentType()))
                 .orElse(null);
 
-        return start(prompt, seconds, firstFrame, attachment.map(ChatAttachment::getId).orElse(null), null,
+        return start(prompt, seconds, orientation, firstFrame, attachment.map(ChatAttachment::getId).orElse(null), null,
                 userId, chatId, null);
     }
 
@@ -138,10 +141,10 @@ public class VideoGenerationService {
             firstFrame = new LiteLlmVideoClient.FirstFrame(generatedImage.getImageData(), generatedImage.getContentType());
         }
 
-        return start(prompt, seconds, firstFrame, null, referenceImageId, userId, resolvedChatId, chatMessageId);
+        return start(prompt, seconds, LANDSCAPE, firstFrame, null, referenceImageId, userId, resolvedChatId, chatMessageId);
     }
 
-    private GeneratedVideoSummary start(String prompt, Integer seconds, LiteLlmVideoClient.FirstFrame firstFrame,
+    private GeneratedVideoSummary start(String prompt, Integer seconds, MediaOrientation orientation, LiteLlmVideoClient.FirstFrame firstFrame,
                                         UUID referenceAttachmentId, UUID referenceImageId,
                                         UUID userId, UUID chatId, UUID chatMessageId) {
         String trimmedPrompt = StringUtils.trimToNull(prompt);
@@ -160,6 +163,9 @@ public class VideoGenerationService {
 
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
+        // The video service renders an animated image in that image's shape, so the row says the same.
+        String size = (firstFrame == null ? orientation : orientation(firstFrame, orientation)).videoSize();
+
         // The turn's own session in LiteLLM, kept on the row so the poller's calls for this video join it.
         String sessionId = LiteLlmSessionId.current();
 
@@ -173,6 +179,21 @@ public class VideoGenerationService {
                 firstFrame == null ? "" : " from an image");
 
         return generatedVideoService.summary(generatedVideo);
+    }
+
+    /**
+     * The first frame's shape, or {@code fallback} when it cannot be read: Java reads PNG and JPEG, not WebP.
+     */
+    private static MediaOrientation orientation(LiteLlmVideoClient.FirstFrame firstFrame, MediaOrientation fallback) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(firstFrame.bytes()));
+
+            return image == null ? fallback : MediaOrientation.of(image.getWidth(), image.getHeight());
+        } catch (IOException ioException) {
+            log.debug("Could not read the first frame's size", ioException);
+
+            return fallback;
+        }
     }
 
     private void admit(UUID userId) {

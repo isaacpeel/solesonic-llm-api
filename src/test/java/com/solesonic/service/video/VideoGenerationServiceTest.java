@@ -1,5 +1,10 @@
 package com.solesonic.service.video;
 
+import com.solesonic.model.image.MediaOrientation;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.exception.video.VideoGenerationException;
 import com.solesonic.model.chat.history.Chat;
@@ -28,6 +33,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.solesonic.model.image.MediaOrientation.LANDSCAPE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,7 +78,7 @@ class VideoGenerationServiceTest {
     @BeforeEach
     void setUp() {
         videoGenerationService = new VideoGenerationService(liteLlmVideoClient, generatedVideoService, generatedImageRepository,
-                chatMessageRepository, chatRepository, referenceImageResolver, userLlmKeyService, userProfileService, 5, 120, "1280x720", 1, 4);
+                chatMessageRepository, chatRepository, referenceImageResolver, userLlmKeyService, userProfileService, 5, 120, 1, 4);
 
         lenient().when(userLlmKeyService.requireKey(USER_ID)).thenReturn(LLM_API_KEY);
         lenient().when(userProfileService.username(USER_ID)).thenReturn(Optional.of("jdoe"));
@@ -87,7 +93,7 @@ class VideoGenerationServiceTest {
     void startsAChatVideoWithTheDefaultLengthOnTheUsersKey() {
         when(referenceImageResolver.usableAttachments(USER_ID, List.of())).thenReturn(List.of());
 
-        GeneratedVideoSummary generatedVideoSummary = videoGenerationService.startInChat("  waves on a beach  ", null, List.of(), USER_ID, CHAT_ID);
+        GeneratedVideoSummary generatedVideoSummary = videoGenerationService.startInChat("  waves on a beach  ", null, LANDSCAPE, List.of(), USER_ID, CHAT_ID);
 
         ArgumentCaptor<String> sessionId = ArgumentCaptor.forClass(String.class);
         verify(liteLlmVideoClient).create(eq("waves on a beach"), eq(5), eq("1280x720"), isNull(), eq(LLM_API_KEY), eq("jdoe"), sessionId.capture());
@@ -106,13 +112,37 @@ class VideoGenerationServiceTest {
         attachment.setFileData(new byte[]{1, 2, 3});
         when(referenceImageResolver.usableAttachments(USER_ID, List.of(attachmentId))).thenReturn(List.of(attachment));
 
-        videoGenerationService.startInChat("bring it to life", 30, List.of(attachmentId), USER_ID, CHAT_ID);
+        videoGenerationService.startInChat("bring it to life", 30, LANDSCAPE, List.of(attachmentId), USER_ID, CHAT_ID);
 
         ArgumentCaptor<LiteLlmVideoClient.FirstFrame> firstFrame = ArgumentCaptor.forClass(LiteLlmVideoClient.FirstFrame.class);
         verify(liteLlmVideoClient).create(eq("bring it to life"), eq(30), eq("1280x720"), firstFrame.capture(), eq(LLM_API_KEY), eq("jdoe"), anyString());
         assertThat(firstFrame.getValue().bytes()).containsExactly(1, 2, 3);
         assertThat(firstFrame.getValue().contentType()).isEqualTo("image/jpeg");
         verify(generatedVideoService).create(any(), any(), any(), anyString(), anyString(), any(), eq(30), anyString(), eq(attachmentId), isNull(), anyString());
+    }
+
+    @Test
+    void rendersInTheShapeAskedFor() {
+        when(referenceImageResolver.usableAttachments(USER_ID, List.of())).thenReturn(List.of());
+
+        videoGenerationService.startInChat("a dancer", 5, MediaOrientation.PORTRAIT, List.of(), USER_ID, CHAT_ID);
+
+        verify(liteLlmVideoClient).create(eq("a dancer"), eq(5), eq("720x1280"), isNull(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void anAnimatedImageKeepsItsOwnShape() throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(30, 50, BufferedImage.TYPE_INT_RGB), "png", png);
+        ChatAttachment attachment = new ChatAttachment();
+        attachment.setId(UUID.randomUUID());
+        attachment.setContentType("image/png");
+        attachment.setFileData(png.toByteArray());
+        when(referenceImageResolver.usableAttachments(USER_ID, List.of(attachment.getId()))).thenReturn(List.of(attachment));
+
+        videoGenerationService.startInChat("she waves", 5, LANDSCAPE, List.of(attachment.getId()), USER_ID, CHAT_ID);
+
+        verify(liteLlmVideoClient).create(eq("she waves"), eq(5), eq("720x1280"), any(LiteLlmVideoClient.FirstFrame.class), any(), anyString(), anyString());
     }
 
     @Test

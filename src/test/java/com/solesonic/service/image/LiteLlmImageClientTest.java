@@ -95,7 +95,7 @@ class LiteLlmImageClientTest {
 
     @Test
     void generate_postsJsonToGenerationsWithTheUsersKeyAndDecodesTheImage() {
-        GeneratedImageBytes generatedImageBytes = liteLlmImageClient.generate("a lighthouse in a storm", LLM_API_KEY, USER);
+        GeneratedImageBytes generatedImageBytes = liteLlmImageClient.generate("a lighthouse in a storm", "1344x768", LLM_API_KEY, USER);
 
         assertThat(requestedPath.get()).isEqualTo("/v1/images/generations");
         assertThat(authorization.get()).isEqualTo("Bearer user-key-0001");
@@ -163,7 +163,7 @@ class LiteLlmImageClientTest {
         responseStatus.set(status);
         responseBody.set(body);
 
-        assertThatThrownBy(() -> liteLlmImageClient.generate("p", LLM_API_KEY, USER))
+        assertThatThrownBy(() -> liteLlmImageClient.generate("p", "1344x768", LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                         assertThat(imageGenerationException.getErrorCode()).isEqualTo(expected));
     }
@@ -177,7 +177,7 @@ class LiteLlmImageClientTest {
         responseBody.set("""
                 {"error":{"message":"litellm.APIError: {'error': {'code': 'generation_timeout'}}","type":null,"param":null,"code":"500"}}""");
 
-        assertThatThrownBy(() -> liteLlmImageClient.generate("p", LLM_API_KEY, USER))
+        assertThatThrownBy(() -> liteLlmImageClient.generate("p", "1344x768", LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                         assertThat(imageGenerationException.getErrorCode()).isEqualTo(GENERATION_TIMEOUT));
     }
@@ -232,7 +232,7 @@ class LiteLlmImageClientTest {
         responseBody.set("""
                 {"error":{"message":"comfyui at 10.0.0.7:8188 exploded","type":"server_error","param":null,"code":"generation_failed"}}""");
 
-        assertThatThrownBy(() -> liteLlmImageClient.generate("p", LLM_API_KEY, USER))
+        assertThatThrownBy(() -> liteLlmImageClient.generate("p", "1344x768", LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                         assertThat(imageGenerationException.getMessage()).doesNotContain("10.0.0.7"));
     }
@@ -241,7 +241,7 @@ class LiteLlmImageClientTest {
     void generate_aResponseWithoutAnImageIsTheBackendsFailure() {
         responseBody.set("{\"created\":1761000000,\"data\":[]}");
 
-        assertThatThrownBy(() -> liteLlmImageClient.generate("p", LLM_API_KEY, USER))
+        assertThatThrownBy(() -> liteLlmImageClient.generate("p", "1344x768", LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                         assertThat(imageGenerationException.getErrorCode()).isEqualTo(BACKEND_UNAVAILABLE));
     }
@@ -250,7 +250,7 @@ class LiteLlmImageClientTest {
     void generate_withoutASizeStillReturnsTheImage() {
         responseBody.set("{\"created\":1761000000,\"data\":[{\"b64_json\":\"" + Base64.getEncoder().encodeToString(PNG_BYTES) + "\"}]}");
 
-        GeneratedImageBytes generatedImageBytes = liteLlmImageClient.generate("p", LLM_API_KEY, USER);
+        GeneratedImageBytes generatedImageBytes = liteLlmImageClient.generate("p", "1344x768", LLM_API_KEY, USER);
 
         assertThat(generatedImageBytes.imageData()).isEqualTo(PNG_BYTES);
         assertThat(generatedImageBytes.width()).isNull();
@@ -270,7 +270,7 @@ class LiteLlmImageClientTest {
         try {
             LiteLlmImageClient unreachable = new LiteLlmImageClient(unreachableClient, GENERATION_MODEL, EDIT_MODEL);
 
-            assertThatThrownBy(() -> unreachable.generate("p", LLM_API_KEY, USER))
+            assertThatThrownBy(() -> unreachable.generate("p", "1344x768", LLM_API_KEY, USER))
                     .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                             assertThat(imageGenerationException.getErrorCode()).isEqualTo(BACKEND_UNAVAILABLE));
         } finally {
@@ -288,7 +288,7 @@ class LiteLlmImageClientTest {
         try {
             LiteLlmImageClient impatient = new LiteLlmImageClient(impatientClient, GENERATION_MODEL, EDIT_MODEL);
 
-            assertThatThrownBy(() -> impatient.generate("p", LLM_API_KEY, USER))
+            assertThatThrownBy(() -> impatient.generate("p", "1344x768", LLM_API_KEY, USER))
                     .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                             assertThat(imageGenerationException.getErrorCode()).isEqualTo(GENERATION_TIMEOUT));
         } finally {

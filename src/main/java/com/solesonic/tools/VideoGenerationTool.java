@@ -1,5 +1,6 @@
 package com.solesonic.tools;
 
+import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.exception.video.VideoGenerationException;
 import com.solesonic.model.video.GeneratedVideoSummary;
@@ -48,11 +49,21 @@ public class VideoGenerationTool implements LocalTool {
 
     @Tool(name = GENERATE_VIDEO, description = "Generates a short video clip with sound from a text prompt and shows it to the user "
             + "when it is ready (it takes minutes). An image the user attached to this message is animated as the video's "
-            + "first frame; never describe it in the prompt.")
+            + "first frame; never describe it in the prompt. "
+            + "If the user names no subject and attached no image, such as only 'make a video' or 'can you make me a video?', "
+            + "do not call this and do not invent a subject: reply with one short question asking what it should show. "
+            + "In every other case, including 'surprise me', call it straight away and choose any missing detail yourself. "
+            + "Never ask when an image is attached (with no action given, ask the tool for gentle, natural movement), or "
+            + "about length, style, shape, camera, sound, mood or setting.")
     public String generateVideo(@ToolParam(description = "What the video should show, in the user's own words: the subject, "
                                         + "what happens, and any camera movement or sound they asked for.") String prompt,
                                 @ToolParam(required = false, description = "The length the user asked for, in whole seconds. "
                                         + "Leave it out when they did not say; the default is 5. At most 120.") Integer seconds,
+                                @ToolParam(required = false, description = "The shape of the video: landscape (a phone held sideways), portrait (held "
+                                        + "upright) or square. Use the shape the user asked for. When they did not say, choose landscape, "
+                                        + "unless the subject is clearly taller than wide (one standing person, a tower, a poster, a phone "
+                                        + "wallpaper, a story or reel): then portrait. Square only for logos, icons and avatars. Never ask the user "
+                                        + "about it. An animated image keeps its own shape.") String orientation,
                                 ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
 
@@ -70,7 +81,7 @@ public class VideoGenerationTool implements LocalTool {
 
         try {
             GeneratedVideoSummary generatedVideoSummary =
-                    videoGenerationService.startInChat(prompt, seconds, referenceAttachmentIds, userId, chatId);
+                    videoGenerationService.startInChat(prompt, seconds, MediaOrientation.of(orientation), referenceAttachmentIds, userId, chatId);
 
             if (chatId != null) {
                 notificationService.emitGeneratedVideo(chatId, generatedVideoSummary);
