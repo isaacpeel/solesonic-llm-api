@@ -6,6 +6,9 @@ import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.service.flags.FeatureFlag;
 import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.service.flags.OverrideFeatureFlags;
+import com.solesonic.model.a2a.A2AModel3dOrder;
+import com.solesonic.model.model3d.Model3dKind;
+import com.solesonic.service.model3d.Model3dOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,9 +48,13 @@ class A2AHandoffServiceTest {
     @Mock
     private A2AAgentRegistry agentRegistry;
 
+    @Mock
+    private Model3dOrderService model3dOrderService;
+
     private A2AHandoffService service(boolean jiraFlag) {
         return new A2AHandoffService(a2aAgentService, a2aStickyAgentService, agentRegistry,
-                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, jiraFlag))), Set.of("jira"), "experts");
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, jiraFlag))), Set.of("jira"), "experts",
+                model3dOrderService, "model3d");
     }
 
     @BeforeEach
@@ -135,5 +142,40 @@ class A2AHandoffServiceTest {
 
         verify(a2aAgentService).delegate(eq(chatId), eq("experts"), anyString(), any(), eq(Map.of("solesonic/handoff", true)), any());
         verify(a2aAgentService).delegate(eq(chatId), eq("jira"), anyString(), any(), eq(files), any());
+    }
+
+    private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(Model3dKind.SCULPT, "A sitting owl", 80, null);
+    private static final A2AHandoff ORDERED = new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, ORDER);
+
+    @Test
+    void anApproved3dModelIsStartedAndTheChatUnpinned() {
+        agentAnswers("model3d", "", ORDERED);
+        when(model3dOrderService.start(chatId, userId, ORDER)).thenReturn(new Model3dOrderService.Result(true, "Started"));
+
+        StepVerifier.create(service(false).delegate(chatId, userId, "model3d", "approve", "token", Map.of(), Flux::empty))
+                .expectNext("", "Started")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).deactivate(chatId);
+    }
+
+    @Test
+    void a3dModelThatCouldNotBeStartedKeepsTheChatWithItsExpert() {
+        when(model3dOrderService.start(chatId, userId, ORDER)).thenReturn(new Model3dOrderService.Result(false, "One is being made"));
+
+        StepVerifier.create(service(false).after(chatId, userId, "model3d", ORDERED, "token", Flux::empty))
+                .expectNext("One is being made")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService, never()).deactivate(any());
+    }
+
+    @Test
+    void anyOtherAgentCannotOrderA3dModel() {
+        StepVerifier.create(service(true).after(chatId, userId, "jira", ORDERED, "token", Flux::empty))
+                .expectNext(A2AHandoffService.NO_3D_MODEL)
+                .verifyComplete();
+
+        verify(model3dOrderService, never()).start(any(), any(), any());
     }
 }

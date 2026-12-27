@@ -3,18 +3,23 @@ package com.solesonic.model.a2a;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.Part;
+import com.solesonic.model.model3d.Model3dKind;
+import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The A2A extension through which an agent moves the conversation: the experts orchestrator hands a chat to another
  * agent ({@code transfer}, to the jira agent), and that agent hands it back ({@code release}) when the conversation
- * leaves its domain. It arrives as an artifact whose one data part is {@code {"handoff": {...}}}:
+ * leaves its domain. The 3D printing expert ends its conversation by ordering the model that the user approved
+ * ({@code generate_3d_model}). It arrives as an artifact whose one data part is {@code {"handoff": {...}}}:
  * <pre>
  * {"handoff": {"action": "transfer", "agent": "jira", "reason": "intent", "carry": {"message": "..."}}}
  * {"handoff": {"action": "release", "summary": "..."}}
+ * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "prompt": "...", "sizeMm": 80, "attachmentId": "..."}}}
  * </pre>
  * What llm-api does with one is {@code A2AHandoffService}'s decision.
  */
@@ -63,6 +68,33 @@ public final class A2AHandoffExtension {
             return Optional.of(new A2AHandoff(A2AHandoff.RELEASE, null, null, summary));
         }
 
+        if (A2AHandoff.GENERATE_3D_MODEL.equals(action) && handoff.get("model3d") instanceof Map<?, ?> model3d) {
+            return model3dOrder(model3d)
+                    .map(order -> new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, order));
+        }
+
         return Optional.empty();
+    }
+
+    private static Optional<A2AModel3dOrder> model3dOrder(Map<?, ?> model3d) {
+        Model3dKind kind = model3d.get("kind") instanceof String value ? EnumUtils.getEnumIgnoreCase(Model3dKind.class, value) : null;
+        String prompt = model3d.get("prompt") instanceof String value ? value : null;
+
+        if (kind == null || StringUtils.isBlank(prompt)) {
+            return Optional.empty();
+        }
+
+        Integer sizeMm = model3d.get("sizeMm") instanceof Number value ? value.intValue() : null;
+        UUID attachmentId = null;
+
+        if (model3d.get("attachmentId") instanceof String value) {
+            try {
+                attachmentId = UUID.fromString(value);
+            } catch (IllegalArgumentException _) {
+                return Optional.empty();
+            }
+        }
+
+        return Optional.of(new A2AModel3dOrder(kind, prompt, sizeMm, attachmentId));
     }
 }

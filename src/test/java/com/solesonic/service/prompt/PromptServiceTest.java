@@ -179,6 +179,12 @@ class PromptServiceTest {
     @Mock
     private JiraRoute jiraRoute;
 
+    @Mock
+    private Model3dRoute model3dRoute;
+
+    @Mock
+    private com.solesonic.service.model3d.Model3dOrderService model3dOrderService;
+
     private A2AHandoffService a2aHandoffService;
 
     private UUID chatId;
@@ -195,7 +201,7 @@ class PromptServiceTest {
 
         //Real, over the mocked agent service: a sticky route's delegation goes through it.
         a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService,
-                org.mockito.Mockito.mock(com.solesonic.config.a2a.A2AAgentRegistry.class), NO_FLAGS, Set.of("jira"), "experts");
+                org.mockito.Mockito.mock(com.solesonic.config.a2a.A2AAgentRegistry.class), NO_FLAGS, Set.of("jira"), "experts", model3dOrderService, "model3d");
 
         promptService = new PromptService(
                 chatClient,
@@ -221,6 +227,7 @@ class PromptServiceTest {
                 nbaAgentRoute,
                 jiraRoute,
                 a2aHandoffService,
+                model3dRoute,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -233,6 +240,7 @@ class PromptServiceTest {
         lenient().when(authentication.getPrincipal()).thenReturn(jwt);
         lenient().when(jwt.getTokenValue()).thenReturn("token-abc");
         lenient().when(nbaAgentRoute.agentName()).thenReturn("nba");
+        lenient().when(model3dRoute.agentName()).thenReturn("model3d");
 
         //Nothing attached in most tests.
         lenient().when(attachmentContextResolver.resolve(any(), any(), any(), any(), any()))
@@ -811,7 +819,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                NO_FLAGS, expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1432,7 +1440,7 @@ class PromptServiceTest {
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))),
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1484,7 +1492,7 @@ class PromptServiceTest {
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.EXPERTS_ORCHESTRATOR, true))),
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1680,7 +1688,7 @@ class PromptServiceTest {
         when(registry.agent("jira")).thenReturn(Optional.of(
                 org.mockito.Mockito.mock(com.solesonic.model.a2a.RegisteredAgent.class)));
         a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService, registry,
-                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))), Set.of("jira"), "experts");
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))), Set.of("jira"), "experts", model3dOrderService, "model3d");
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         when(a2aStickyAgentService.activate(chatId, "jira")).thenReturn(Mono.empty());
         when(jiraRoute.applies(anyString())).thenReturn(true);
@@ -1702,5 +1710,51 @@ class PromptServiceTest {
         verify(a2aAgentService).delegate(eq(chatId), eq("experts"), anyString(), any(),
                 eq(Map.of("solesonic/handoff", true, "solesonic/intent", "jira")), any());
         verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("Add this to IB-42"), any(), eq(FILES), any());
+    }
+
+    /** The chat is pinned to the 3D printing expert, which gets the picture's id and what was said. */
+    @Test
+    void stream_aRequestToMakeSomethingWithA3dPrinterGoesToItsExpert() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(model3dRoute.applies("I want to build an stl")).thenReturn(true);
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What for?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("I want to build an stl", Set.of(), Set.of(), null), authentication))
+                .expectNext("What for?")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).activate(chatId, "model3d");
+        verify(a2aAgentService).delegate(eq(chatId), eq("model3d"), eq("I want to build an stl"), eq("token-abc"), eq(FILES), any());
+        verifyNoInteractions(chatClient);
+    }
+
+    /** Its command takes the same way, so what it orders on the first message is made. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_aModelOrderedOnThe3dExpertsCommandIsStarted() {
+        AgentSlashCommand command = new AgentSlashCommand("model3d", "model3d", "3D printing expert");
+        com.solesonic.model.a2a.A2AModel3dOrder order = new com.solesonic.model.a2a.A2AModel3dOrder(
+                com.solesonic.model.model3d.Model3dKind.PART, "A 20 mm cube", null, null);
+        when(slashCommandService.commands(Set.of("model3d"))).thenReturn(List.of(command));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivateTask(chatId)).thenReturn(Mono.empty());
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenAnswer(call -> {
+            ((java.util.function.Consumer<com.solesonic.model.a2a.A2AHandoff>) call.getArgument(5)).accept(
+                    new com.solesonic.model.a2a.A2AHandoff("generate_3d_model", null, null, null, order));
+            return Flux.empty();
+        });
+        when(model3dOrderService.start(chatId, userId, order)).thenReturn(
+                new com.solesonic.service.model3d.Model3dOrderService.Result(true, "Started"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("a 20 mm cube", Set.of("model3d"), Set.of(), null), authentication))
+                .expectNext("Started")
+                .verifyComplete();
+
+        verifyNoInteractions(slashCommandRouter);
     }
 }

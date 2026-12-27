@@ -183,18 +183,19 @@ public class PromptService {
     private final NbaAgentRoute nbaAgentRoute;
     private final JiraRoute jiraRoute;
     private final A2AHandoffService a2aHandoffService;
+    private final Model3dRoute model3dRoute;
 
     /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
     static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
 
     /**
-     * Message metadata for the jira agent alone: the chat's latest files, by id, so it can put them on an issue.
-     * Never their content, which the MCP server fetches as the user.
+     * Message metadata for the jira agent and the 3D printing expert: the chat's latest files, by id, so they can be put on
+     * an issue or a model made from them. Never their content, which the MCP server fetches as the user.
      */
     static final String ATTACHMENTS_KEY = "solesonic/attachments";
     static final String INTENT_KEY = "solesonic/intent";
 
-    /** Message metadata for the jira agent alone: the whole conversation before the message, oldest first. */
+    /** Message metadata for the jira agent and the 3D printing expert: the whole conversation before the message, oldest first. */
     static final String CONVERSATION_KEY = "solesonic/conversation";
 
     @Value("${solesonic.llm.bot.name}")
@@ -233,6 +234,7 @@ public class PromptService {
             NbaAgentRoute nbaAgentRoute,
             JiraRoute jiraRoute,
             A2AHandoffService a2aHandoffService,
+            Model3dRoute model3dRoute,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -258,6 +260,7 @@ public class PromptService {
         this.nbaAgentRoute = nbaAgentRoute;
         this.jiraRoute = jiraRoute;
         this.a2aHandoffService = a2aHandoffService;
+        this.model3dRoute = model3dRoute;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -336,13 +339,21 @@ public class PromptService {
                 && flaggedCommands.enabled(FeatureFlag.JIRA_EXPERT, userId, chatId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
 
-        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira
+        //A private message that asks to make something with a 3D printer, or the expert's own command, pins the chat to the
+        //3D printing expert (Model3dRoute). The command goes this way too, so its orders and releases are acted on.
+        boolean model3d = shared == null && !jira
+                && (slashCommand instanceof AgentSlashCommand agentCommand
+                ? agentCommand.command().equals(model3dRoute.agentName())
+                : slashCommand == null && stickyAgent.isEmpty()
+                && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatMessage.chatMessage())));
+
+        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !model3d
                 && CollectionUtils.isEmpty(chatMessage.attachmentIds())
                 && flaggedCommands.allowed(nbaAgentRoute.agentName(), userId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
                 ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
 
-        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira;
+        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira || model3d;
         ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
@@ -354,7 +365,7 @@ public class PromptService {
                                 chatMessage.attachmentIds(), imageHandling));
 
         log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, jira ? "Jira route" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
+                chatId, jira ? "Jira route" : model3d ? "3D printing expert" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
                 attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
@@ -379,6 +390,17 @@ public class PromptService {
                 //Reaches the MCP tools as request metadata, so no model has to pass it on.
                 A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
 
+        if (model3d) {
+            String expert = model3dRoute.agentName();
+
+            return a2aStickyAgentService.activate(chatId, expert)
+                    .thenMany(a2aHandoffService.delegate(chatId, userId, expert,
+                            AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                            agentContext(chatId, userId, expert),
+                            () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                                    attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone)));
+        }
+
         if (slashCommand != null) {
             return shared == null
                     ? slashCommandRouter.route(slashCommand, chatId, userId, chatMessage.chatMessage(), attachments,
@@ -394,7 +416,7 @@ public class PromptService {
             //message of its own. When the agent releases the chat, the message is answered on the default route.
             return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
                     AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
-                    jiraContext(chatMessageService, jiraRoute, chatId, userId, stickyAgent.get()),
+                    agentContext(chatId, userId, stickyAgent.get()),
                     () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
                             attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
         }
@@ -432,8 +454,16 @@ public class PromptService {
     }
 
     /**
-     * What the jira agent is told of the chat: everything said before the message, and its files. Empty for any other
-     * agent, or when there is neither.
+     * What a pinned agent is told of the chat: the jira agent and the 3D printing expert, all of it; any other, nothing.
+     */
+    private Map<String, Object> agentContext(UUID chatId, UUID userId, String agentName) {
+        return agentName.equals(model3dRoute.agentName())
+                ? chatContext(chatMessageService, chatId, userId)
+                : jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
+    }
+
+    /**
+     * What the jira agent is told of the chat; empty for any other agent.
      */
     static Map<String, Object> jiraContext(ChatMessageService chatMessageService, JiraRoute jiraRoute,
                                            UUID chatId, UUID userId, String agentName) {
@@ -441,6 +471,13 @@ public class PromptService {
             return Map.of();
         }
 
+        return chatContext(chatMessageService, chatId, userId);
+    }
+
+    /**
+     * Everything said before the message, and the chat's latest files; without the one that there is none of.
+     */
+    private static Map<String, Object> chatContext(ChatMessageService chatMessageService, UUID chatId, UUID userId) {
         List<Map<String, Object>> files = chatMessageService.latestAttachments(chatId, userId).stream()
                 .map(attachment -> Map.<String, Object>of(
                         "id", attachment.id().toString(),

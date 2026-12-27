@@ -2044,7 +2044,8 @@ Hands one of a user's own chat attachments to the MCP server, which uploads it t
 
 The jira agent learns the ids from the `solesonic/attachments` metadata of the A2A messages it is sent: a list of
 `{id, fileName, contentType, sizeBytes}` for the files on the message being answered, or else on the newest earlier
-message that had any. No other agent gets it, and no file content passes through one.
+message that had any. The 3D printing expert (`model3d`) gets the same list, to name the picture a model is made from. No
+other agent gets it, and no file content passes through one.
 
 ---
 
