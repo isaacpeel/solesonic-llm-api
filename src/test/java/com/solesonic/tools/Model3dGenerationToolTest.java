@@ -64,6 +64,17 @@ class Model3dGenerationToolTest {
     }
 
     @Test
+    void acceptsTheKindInCapitalsAsTheSchemaOffersIt() {
+        Generated3dModelSummary summary = summary(Model3dKind.SCULPT);
+        when(model3dGenerationService.start(Model3dKind.SCULPT, "a french fry", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary);
+
+        String result = ToolCallbacks.from(model3dGenerationTool)[0].call("""
+                {"kind": "SCULPT", "prompt": "a french fry"}""", context(true));
+
+        assertThat(result).contains("has been started");
+    }
+
+    @Test
     void tellsTheModelTheSizeOfASculpt() {
         when(model3dGenerationService.start(any(), any(), any(), any(), any(), any())).thenReturn(summary(Model3dKind.SCULPT));
 

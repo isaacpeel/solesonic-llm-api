@@ -1,5 +1,6 @@
 package com.solesonic.model.model3d;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 import java.util.List;
@@ -17,6 +18,12 @@ public enum Model3dKind {
 
     Model3dKind(List<Model3dFormat> formats) {
         this.formats = formats;
+    }
+
+    /** Accepts either case: the tool's schema offers the names in capitals, everything else uses {@link #value()}. */
+    @JsonCreator
+    public static Model3dKind of(String value) {
+        return valueOf(value.strip().toUpperCase(Locale.ROOT));
     }
 
     @JsonValue
