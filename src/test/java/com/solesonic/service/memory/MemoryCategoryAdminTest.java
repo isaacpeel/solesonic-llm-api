@@ -23,8 +23,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * What an administrator is refused and told. That the changes themselves move the right rows is
- * {@code MemoryCategoryRepositoryTest}'s.
+ * What an administrator is refused and told.
  */
 @ExtendWith(MockitoExtension.class)
 class MemoryCategoryAdminTest {
