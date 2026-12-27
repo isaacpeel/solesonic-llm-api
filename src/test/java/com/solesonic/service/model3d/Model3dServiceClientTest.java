@@ -1,6 +1,7 @@
 package com.solesonic.service.model3d;
 
 import com.solesonic.exception.model3d.Model3dGenerationException;
+import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.model.model3d.Model3dErrorCode;
 import com.solesonic.model.model3d.Model3dFormat;
 import com.solesonic.model.model3d.Model3dKind;
@@ -53,7 +54,7 @@ class Model3dServiceClientTest {
         });
         httpServer.start();
         model3dServiceClient = new Model3dServiceClient(RestClient.builder(), "http://localhost:" + httpServer.getAddress().getPort(),
-                "secret", Duration.ofSeconds(5));
+                "secret", "http://localhost:" + httpServer.getAddress().getPort() + "/v1", Duration.ofSeconds(5));
     }
 
     @AfterEach
@@ -62,20 +63,19 @@ class Model3dServiceClientTest {
     }
 
     @Test
-    void createsAJobAsAMultipartFormWithTheSharedToken() {
-        status = 202;
+    void createsAJobThroughLiteLlmAsAnImageOnTheUsersKey() {
         answer = """
-                {"id": "%s", "object": "3d_model", "status": "queued", "progress": 0, "dimensions_mm": null, "error": null}""".formatted(ID);
+                {"created": 1, "data": [{"url": "%s", "b64_json": null}]}""".formatted(ID);
 
         Model3dServiceClient.ProviderModel providerModel =
-                model3dServiceClient.create(Model3dKind.SCULPT, "a dragón", 120, "PNG".getBytes(StandardCharsets.UTF_8), "ada");
+                model3dServiceClient.create(Model3dKind.SCULPT, "a dragón", 120, "PNG".getBytes(StandardCharsets.UTF_8), "ada", new LlmApiKey("sk-ada"));
 
         assertThat(providerModel.id()).isEqualTo(ID);
         assertThat(providerModel.modelStatus()).isEqualTo(Model3dStatus.QUEUED);
-        assertThat(request).isEqualTo("POST /v1/3d-models");
-        assertThat(authorization).isEqualTo("Bearer secret");
-        assertThat(body).contains("name=\"kind\"").contains("sculpt").contains("a dragón").contains("name=\"size_mm\"").contains("120")
-                .contains("name=\"image\"; filename=\"reference\"").contains("PNG");
+        assertThat(request).isEqualTo("POST /v1/images/generations");
+        assertThat(authorization).isEqualTo("Bearer sk-ada");
+        assertThat(body).contains("\"model\":\"solesonic-3d-sculpt\"").contains("a dragón").contains("\"size_mm\":120")
+                .contains("\"user\":\"ada\"").contains("\"image\":\"UE5H\"");
     }
 
     @Test
@@ -101,12 +101,13 @@ class Model3dServiceClientTest {
         model3dServiceClient.delete(ID);
 
         assertThat(request).isEqualTo("DELETE /v1/3d-models/" + ID);
+        assertThat(authorization).isEqualTo("Bearer secret");
     }
 
     @Test
     void mapsRefusalsOntoCodesAndWritesNoFile() {
         answer = """
-                {"error": {"code": "invalid_image", "message": "x"}}""";
+                {"error": {"code": "400", "message": "litellm.BadRequestError: OpenAIException - invalid_image: x"}}""";
         fails(400, Model3dErrorCode.INVALID_REFERENCE_IMAGE);
         fails(404, Model3dErrorCode.GENERATION_FAILED);
         fails(429, Model3dErrorCode.RATE_LIMITED);

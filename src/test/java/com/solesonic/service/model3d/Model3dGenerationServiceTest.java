@@ -2,10 +2,12 @@ package com.solesonic.service.model3d;
 
 import com.solesonic.exception.model3d.Model3dGenerationException;
 import com.solesonic.model.chat.attachment.ChatAttachment;
+import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.model.model3d.Generated3dModel;
 import com.solesonic.model.model3d.Model3dErrorCode;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.image.ReferenceImageResolver;
+import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,24 +40,28 @@ class Model3dGenerationServiceTest {
     private ReferenceImageResolver referenceImageResolver;
     @Mock
     private UserProfileService userProfileService;
+    @Mock
+    private UserLlmKeyService userLlmKeyService;
 
     private Model3dGenerationService model3dGenerationService;
 
     @BeforeEach
     void setUp() {
         model3dGenerationService = new Model3dGenerationService(model3dServiceClient, generated3dModelService, referenceImageResolver,
-                userProfileService, 1);
+                userProfileService, userLlmKeyService, 1);
         lenient().when(userProfileService.username(USER)).thenReturn(Optional.of("ada"));
     }
 
     @Test
-    void sendsTheAttachedPictureAndTheSizeOfASculpt() {
+    void sendsTheAttachedPictureAndTheSizeOfASculptOnTheUsersOwnKey() {
+        LlmApiKey llmApiKey = new LlmApiKey("sk-ada");
+        when(userLlmKeyService.requireKey(USER)).thenReturn(llmApiKey);
         ChatAttachment attachment = new ChatAttachment();
         attachment.setId(UUID.randomUUID());
         attachment.setFileData(new byte[]{1, 2});
         Model3dServiceClient.ProviderModel providerModel = new Model3dServiceClient.ProviderModel(UUID.randomUUID(), "queued", 0, null, null, null);
         when(referenceImageResolver.usableAttachments(USER, List.of(attachment.getId()))).thenReturn(List.of(attachment));
-        when(model3dServiceClient.create(Model3dKind.SCULPT, "a dragon", 120, attachment.getFileData(), "ada")).thenReturn(providerModel);
+        when(model3dServiceClient.create(Model3dKind.SCULPT, "a dragon", 120, attachment.getFileData(), "ada", llmApiKey)).thenReturn(providerModel);
         when(generated3dModelService.create(USER, CHAT, Model3dKind.SCULPT, "a dragon", providerModel, attachment.getId()))
                 .thenReturn(new Generated3dModel());
 

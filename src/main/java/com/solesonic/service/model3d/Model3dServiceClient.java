@@ -1,20 +1,22 @@
 package com.solesonic.service.model3d;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.solesonic.exception.model3d.Model3dGenerationException;
+import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.model.model3d.Model3dErrorCode;
 import com.solesonic.model.model3d.Model3dFormat;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.model.model3d.Model3dStatus;
+import com.solesonic.service.litellm.LiteLlmSessionId;
+import org.apache.commons.lang3.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -33,21 +35,26 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Talks to solesonic-3d-generation on this host ({@code /v1/3d-models}), with the bearer token the two share. Called directly
- * because LiteLLM has no route for 3D models.
+ * Talks to solesonic-3d-generation. A model is started through LiteLLM on the user's own key, as an image is, because
+ * LiteLLM records its price there; the answer has the job's id where an image's URL would be. Everything after that is free,
+ * so it goes to the service on this host directly, with the bearer token the two share.
  */
 @Component
 public class Model3dServiceClient {
     private static final Logger log = LoggerFactory.getLogger(Model3dServiceClient.class);
 
-    private static final String MODELS = "/v1/3d-models";
-    private static final String MODEL = MODELS + "/{id}";
+    private static final String IMAGES = "/images/generations";
+    private static final String MODEL_PREFIX = "solesonic-3d-";
+    private static final String INVALID_IMAGE = "invalid_image";
+    private static final String MODEL = "/v1/3d-models/{id}";
 
     private final RestClient restClient;
+    private final RestClient liteLlmRestClient;
 
     public Model3dServiceClient(RestClient.Builder restClientBuilder,
                                 @Value("${solesonic.llm.model3d.service-uri}") String serviceUri,
                                 @Value("${solesonic.llm.model3d.service-token}") String serviceToken,
+                                @Value("${spring.ai.openai.base-url}") String liteLlmUri,
                                 @Value("${solesonic.llm.model3d.read-timeout}") Duration readTimeout) {
         //HTTP/1.1: uvicorn answers the JDK client's HTTP/2 upgrade offer by dropping the request's body.
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
@@ -61,34 +68,31 @@ public class Model3dServiceClient {
                 .requestFactory(requestFactory)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken)
                 .build();
+        this.liteLlmRestClient = restClientBuilder.clone()
+                .baseUrl(liteLlmUri)
+                .requestFactory(requestFactory)
+                .build();
     }
 
     /**
-     * Queues a model and returns the job as accepted.
+     * Queues a model, which charges the user's key, and returns the job as accepted.
      *
      * @param sizeMm the longest side of a sculpt, or null for the service's default
      * @param image  the picture to work from, or null
      */
-    public ProviderModel create(Model3dKind kind, String prompt, Integer sizeMm, byte[] image, String user) {
-        MultipartBodyBuilder body = new MultipartBodyBuilder();
-        body.part("kind", kind.value());
-        body.part("prompt", prompt);
-        body.part("user", user);
+    public ProviderModel create(Model3dKind kind, String prompt, Integer sizeMm, byte[] image, String user, LlmApiKey llmApiKey) {
+        ModelRequest modelRequest = new ModelRequest(MODEL_PREFIX + kind.value(), prompt, sizeMm, user, image);
 
-        if (sizeMm != null) {
-            body.part("size_mm", sizeMm.toString());
-        }
-
-        if (image != null) {
-            body.part("image", new ByteArrayResource(image), MediaType.APPLICATION_OCTET_STREAM).filename("reference");
-        }
-
-        return call(() -> restClient.post()
-                .uri(MODELS)
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(body.build())
+        ModelResponse modelResponse = call(() -> liteLlmRestClient.post()
+                .uri(IMAGES)
+                .header(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
+                .header(LiteLlmSessionId.HEADER, LiteLlmSessionId.current())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(modelRequest)
                 .retrieve()
-                .body(ProviderModel.class));
+                .body(ModelResponse.class));
+
+        return new ProviderModel(modelResponse.data().getFirst().url(), "queued", 0, null, null, null);
     }
 
     public ProviderModel retrieve(UUID providerModelId) {
@@ -145,7 +149,7 @@ public class Model3dServiceClient {
             log.warn("The 3D service answered {}: {}", status, providerError);
 
             throw new Model3dGenerationException(switch (status) {
-                case 400, 413 -> providerError != null && "invalid_image".equals(providerError.code())
+                case 400, 413 -> providerError != null && Strings.CS.contains(providerError.message(), INVALID_IMAGE)
                         ? Model3dErrorCode.INVALID_REFERENCE_IMAGE
                         : Model3dErrorCode.GENERATION_FAILED;
                 case 404, 422 -> Model3dErrorCode.GENERATION_FAILED;
@@ -188,6 +192,20 @@ public class Model3dServiceClient {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ProviderError(String code, String message) {
+    }
+
+    /**
+     * @param image sent as base64
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record ModelRequest(String model, String prompt, @JsonProperty("size_mm") Integer sizeMm, String user, byte[] image) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ModelResponse(List<Job> data) {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record Job(UUID url) {
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -334,8 +334,10 @@ logged at WARN with the attachment id, the elapsed time, and the reason.
 
 ### 3D Model Configuration
 
-Printable 3D models come from the `solesonic-3d-generation` service, which the API calls directly rather than
-through LiteLLM. Finished files are downloaded once to local disk, and the service's own copy is then deleted.
+Printable 3D models come from the `solesonic-3d-generation` service. The API starts each one through LiteLLM
+(`CHAT_OPENAI_HOST`) on the user's own [model access key](#per-user-model-keys), as the model `solesonic-3d-sculpt` or
+`solesonic-3d-part`, which holds its price. It then follows the job on the service directly. Finished files are
+downloaded once to local disk, and the service's own copy is then deleted.
 
 | Variable | Description | Example | Required | Notes |
 |----------|-------------|---------|----------|--------|

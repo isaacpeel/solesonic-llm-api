@@ -6,6 +6,7 @@ import com.solesonic.model.model3d.Generated3dModel;
 import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.image.ReferenceImageResolver;
+import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -36,17 +37,20 @@ public class Model3dGenerationService {
     private final Generated3dModelService generated3dModelService;
     private final ReferenceImageResolver referenceImageResolver;
     private final UserProfileService userProfileService;
+    private final UserLlmKeyService userLlmKeyService;
     private final int maxPendingPerUser;
 
     public Model3dGenerationService(Model3dServiceClient model3dServiceClient,
                                     Generated3dModelService generated3dModelService,
                                     ReferenceImageResolver referenceImageResolver,
                                     UserProfileService userProfileService,
+                                    UserLlmKeyService userLlmKeyService,
                                     @Value("${solesonic.llm.model3d.max-pending-per-user}") int maxPendingPerUser) {
         this.model3dServiceClient = model3dServiceClient;
         this.generated3dModelService = generated3dModelService;
         this.referenceImageResolver = referenceImageResolver;
         this.userProfileService = userProfileService;
+        this.userLlmKeyService = userLlmKeyService;
         this.maxPendingPerUser = maxPendingPerUser;
     }
 
@@ -83,7 +87,7 @@ public class Model3dGenerationService {
                 .orElse(userId.toString());
 
         Model3dServiceClient.ProviderModel providerModel = model3dServiceClient.create(kind, trimmedPrompt, sculptSizeMm,
-                attachment.map(ChatAttachment::getFileData).orElse(null), username);
+                attachment.map(ChatAttachment::getFileData).orElse(null), username, userLlmKeyService.requireKey(userId));
 
         Generated3dModel generated3dModel = generated3dModelService.create(userId, chatId, kind, trimmedPrompt, providerModel,
                 attachment.map(ChatAttachment::getId).orElse(null));
