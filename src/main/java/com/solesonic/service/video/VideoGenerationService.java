@@ -1,9 +1,5 @@
 package com.solesonic.service.video;
 
-import java.io.IOException;
-import java.io.ByteArrayInputStream;
-import java.awt.image.BufferedImage;
-import javax.imageio.ImageIO;
 import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.video.VideoGenerationException;
 import com.solesonic.model.chat.attachment.ChatAttachment;
@@ -164,7 +160,7 @@ public class VideoGenerationService {
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
         // The video service renders an animated image in that image's shape, so the row says the same.
-        String size = (firstFrame == null ? orientation : orientation(firstFrame, orientation)).videoSize();
+        String size = (firstFrame == null ? orientation : MediaOrientation.ofImage(firstFrame.bytes()).orElse(orientation)).videoSize();
 
         // The turn's own session in LiteLLM, kept on the row so the poller's calls for this video join it.
         String sessionId = LiteLlmSessionId.current();
@@ -179,21 +175,6 @@ public class VideoGenerationService {
                 firstFrame == null ? "" : " from an image");
 
         return generatedVideoService.summary(generatedVideo);
-    }
-
-    /**
-     * The first frame's shape, or {@code fallback} when it cannot be read: Java reads PNG and JPEG, not WebP.
-     */
-    private static MediaOrientation orientation(LiteLlmVideoClient.FirstFrame firstFrame, MediaOrientation fallback) {
-        try {
-            BufferedImage image = ImageIO.read(new ByteArrayInputStream(firstFrame.bytes()));
-
-            return image == null ? fallback : MediaOrientation.of(image.getWidth(), image.getHeight());
-        } catch (IOException ioException) {
-            log.debug("Could not read the first frame's size", ioException);
-
-            return fallback;
-        }
     }
 
     private void admit(UUID userId) {

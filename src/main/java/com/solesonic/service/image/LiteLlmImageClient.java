@@ -14,6 +14,7 @@ import com.solesonic.model.image.ReferenceImage;
 import com.solesonic.model.image.ImageGenerationErrorCode;
 import com.solesonic.model.llm.LlmApiKey;
 import org.apache.commons.lang3.Strings;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -114,9 +115,10 @@ public class LiteLlmImageClient {
      * from its bytes, so the one content type and file name the SDK puts on every part only have to be
      * plausible; the first reference's are used.
      *
+     * @param size {@code WIDTHxHEIGHT}, or null to keep the first reference's shape
      * @param user the username, or the user id when there is none
      */
-    public GeneratedImageBytes edit(String prompt, List<? extends ReferenceImage> references, LlmApiKey llmApiKey, String user) {
+    public GeneratedImageBytes edit(String prompt, List<? extends ReferenceImage> references, @Nullable String size, LlmApiKey llmApiKey, String user) {
         List<InputStream> imageStreams = references.stream()
                 .<InputStream>map(reference -> new ByteArrayInputStream(reference.getFileData()))
                 .toList();
@@ -129,16 +131,19 @@ public class LiteLlmImageClient {
                 .filename(IMAGE + "." + extension(contentType))
                 .build();
 
-        ImageEditParams imageEditParams = ImageEditParams.builder()
+        ImageEditParams.Builder imageEditParams = ImageEditParams.builder()
                 .image(imageField)
                 .model(editModel)
                 .prompt(prompt)
                 .n(1L)
                 .user(user)
-                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
-                .build();
+                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer());
 
-        return call(() -> openAiClient.images().edit(imageEditParams), editModel, true);
+        if (size != null) {
+            imageEditParams.size(ImageEditParams.Size.of(size));
+        }
+
+        return call(() -> openAiClient.images().edit(imageEditParams.build()), editModel, true);
     }
 
     private GeneratedImageBytes call(Supplier<ImagesResponse> request, String model, boolean edit) {

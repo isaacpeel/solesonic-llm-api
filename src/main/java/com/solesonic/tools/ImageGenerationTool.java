@@ -62,13 +62,16 @@ public class ImageGenerationTool implements LocalTool {
     public String generateImage(@ToolParam(description = "What the image should show, in the user's own words. When changing "
                                         + "the previous image, only the change, such as 'give the truck tinted windows'.") String prompt,
                                 @ToolParam(description = "true when the user wants the last image generated in this chat changed "
-                                        + "(a detail, colour, style, pose or background of it): that image is sent along "
+                                        + "(a detail, colour, style, pose, background or shape of it): that image is sent along "
                                         + "to be edited. false for a new or different image.") Boolean changePreviousImage,
-                                @ToolParam(required = false, description = "The shape of the image: landscape (a phone held sideways), portrait (held "
+                                @ToolParam(description = "true when the user's latest message asks for another shape: landscape, portrait, "
+                                        + "square, wide, tall, horizontal or vertical. false for every other change, such as a colour, "
+                                        + "background, style or added object, and for a new image.") Boolean changeShape,
+                                @ToolParam(description = "The shape of the image, always given: landscape (a phone held sideways), portrait (held "
                                         + "upright) or square. Use the shape the user asked for. When they did not say, choose landscape, "
                                         + "unless the subject is clearly taller than wide (one standing person, a tower, a poster, a phone "
                                         + "wallpaper, a story or reel): then portrait. Square only for logos, icons and avatars. Never ask the user "
-                                        + "about it. A changed or attached image keeps its own shape.") String orientation,
+                                        + "about it.") String orientation,
                                 ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
 
@@ -85,11 +88,19 @@ public class ImageGenerationTool implements LocalTool {
         log.info("generate_image called for chat {} with {} reference image(s)", chatId, referenceAttachmentIds.size());
         log.debug("generate_image prompt for chat {}: {}", chatId, prompt);
 
+        boolean madeFromAnImage = Boolean.TRUE.equals(changePreviousImage) || !referenceAttachmentIds.isEmpty();
+
+        // The model names a shape on every call, so one made from an image keeps that image's shape unless the model
+        // also says that the user asked for another.
+        MediaOrientation requestedOrientation = madeFromAnImage && !Boolean.TRUE.equals(changeShape)
+                ? null
+                : MediaOrientation.requested(orientation).orElse(null);
+
         try {
             String progressToken = "image-generation-" + UUID.randomUUID();
 
             GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
-                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), MediaOrientation.of(orientation),
+                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), requestedOrientation,
                     context.get(TYPED_MESSAGE) instanceof String userMessage ? userMessage : null, userId, chatId,
                     chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
                             new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),

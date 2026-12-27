@@ -116,7 +116,7 @@ class LiteLlmImageClientTest {
     @Test
     void edit_postsOneMultipartFilePerReferenceAsImageArray() {
         GeneratedImageBytes generatedImageBytes = liteLlmImageClient.edit("same person, on a beach",
-                List.of(attachment("image/png", PNG_BYTES)), LLM_API_KEY, USER);
+                List.of(attachment("image/png", PNG_BYTES)), null, LLM_API_KEY, USER);
 
         assertThat(requestedPath.get()).isEqualTo("/v1/images/edits");
         assertThat(authorization.get()).isEqualTo("Bearer user-key-0001");
@@ -134,9 +134,18 @@ class LiteLlmImageClientTest {
     }
 
     @Test
+    void edit_sendsASizeOnlyWhenOneIsGiven() {
+        liteLlmImageClient.edit("p", List.of(attachment("image/png", PNG_BYTES)), null, LLM_API_KEY, USER);
+        assertThat(requestBody.get()).doesNotContain("name=\"size\"");
+
+        liteLlmImageClient.edit("p", List.of(attachment("image/png", PNG_BYTES)), "1344x768", LLM_API_KEY, USER);
+        assertThat(requestBody.get()).contains("name=\"size\"").contains("1344x768");
+    }
+
+    @Test
     void edit_withTwoReferencesSendsBothFilesInOrder() {
         liteLlmImageClient.edit("p", List.of(attachment("image/png", PNG_BYTES), attachment("image/jpeg", JPEG_BYTES)),
-                LLM_API_KEY, USER);
+                null, LLM_API_KEY, USER);
 
         String body = requestBody.get();
 
@@ -189,7 +198,7 @@ class LiteLlmImageClientTest {
                 {"error":{"message":"No usable ComfyUI workflow","type":"server_error","param":null,"code":"no_workflow"}}""");
 
         assertThatThrownBy(() -> liteLlmImageClient.edit("p",
-                List.of(attachment("image/png", PNG_BYTES), attachment("image/png", PNG_BYTES)), LLM_API_KEY, USER))
+                List.of(attachment("image/png", PNG_BYTES), attachment("image/png", PNG_BYTES)), null, LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException -> {
                     assertThat(imageGenerationException.getErrorCode()).isEqualTo(INVALID_REFERENCE_IMAGE);
                     assertThat(imageGenerationException.getMessage()).contains("No image style accepts");
@@ -206,7 +215,7 @@ class LiteLlmImageClientTest {
                 {"error":{"message":"litellm.BadRequestError: no_workflow","type":null,"param":null,"code":"400"}}""");
 
         assertThatThrownBy(() -> liteLlmImageClient.edit("p",
-                List.of(attachment("image/png", PNG_BYTES), attachment("image/png", PNG_BYTES)), LLM_API_KEY, USER))
+                List.of(attachment("image/png", PNG_BYTES), attachment("image/png", PNG_BYTES)), null, LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException -> {
                     assertThat(imageGenerationException.getErrorCode()).isEqualTo(INVALID_REFERENCE_IMAGE);
                     assertThat(imageGenerationException.getMessage()).contains("No image style accepts");
@@ -218,7 +227,7 @@ class LiteLlmImageClientTest {
         responseStatus.set(413);
         responseBody.set("{\"error\":{\"message\":\"Request Entity Too Large\",\"type\":null,\"param\":null,\"code\":\"413\"}}");
 
-        assertThatThrownBy(() -> liteLlmImageClient.edit("p", List.of(attachment("image/png", PNG_BYTES)), LLM_API_KEY, USER))
+        assertThatThrownBy(() -> liteLlmImageClient.edit("p", List.of(attachment("image/png", PNG_BYTES)), null, LLM_API_KEY, USER))
                 .isInstanceOfSatisfying(ImageGenerationException.class, imageGenerationException ->
                         assertThat(imageGenerationException.getErrorCode()).isEqualTo(INVALID_REFERENCE_IMAGE));
     }

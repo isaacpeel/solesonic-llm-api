@@ -1,5 +1,9 @@
 package com.solesonic.service.image;
 
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
@@ -46,6 +50,7 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -88,7 +93,7 @@ class ImageGenerationServiceTest {
 
         when(userLlmKeyService.requireKey(userId)).thenReturn(LLM_API_KEY);
         when(liteLlmImageClient.generate(anyString(), anyString(), any(), any())).thenReturn(bytes("solesonic-image (izzy-bot)"));
-        when(liteLlmImageClient.edit(anyString(), anyList(), any(), any())).thenReturn(bytes("solesonic-image-edit (izzy-bot)"));
+        when(liteLlmImageClient.edit(anyString(), anyList(), any(), any(), any())).thenReturn(bytes("solesonic-image-edit (izzy-bot)"));
         when(generatedImageService.store(any(), any(), any(), any(), any(), any(), any())).thenReturn(summary());
     }
 
@@ -97,7 +102,7 @@ class ImageGenerationServiceTest {
         imageGenerationService.generate("  a lighthouse  ", List.of(), userId);
 
         verify(liteLlmImageClient).generate("a lighthouse", "1344x768", LLM_API_KEY, userId.toString());
-        verify(liteLlmImageClient, never()).edit(anyString(), anyList(), any(), any());
+        verify(liteLlmImageClient, never()).edit(anyString(), anyList(), any(), any(), any());
         verify(generatedImageService).store(eq(userId), isNull(), eq("a lighthouse"), eq(PNG_BYTES), eq("image/png"),
                 any(), eq(List.of()));
     }
@@ -128,7 +133,7 @@ class ImageGenerationServiceTest {
 
         imageGenerationService.generate("put us on a beach", List.of(first.getId(), second.getId()), userId);
 
-        verify(liteLlmImageClient).edit("put us on a beach", List.of(first, second), LLM_API_KEY, userId.toString());
+        verify(liteLlmImageClient).edit("put us on a beach", List.of(first, second), null, LLM_API_KEY, userId.toString());
         verify(generatedImageService).store(eq(userId), isNull(), eq("put us on a beach"), any(), any(), any(),
                 eq(List.of(first.getId(), second.getId())));
     }
@@ -203,7 +208,7 @@ class ImageGenerationServiceTest {
 
         imageGenerationService.generate("p", sixteen.stream().map(ChatAttachment::getId).toList(), userId);
 
-        verify(liteLlmImageClient).edit("p", sixteen, LLM_API_KEY, userId.toString());
+        verify(liteLlmImageClient).edit("p", sixteen, null, LLM_API_KEY, userId.toString());
     }
 
     @Test
@@ -254,9 +259,9 @@ class ImageGenerationServiceTest {
         when(generatedImageService.previousInChat(chatId)).thenReturn(Optional.of(previousImage));
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of(attached));
 
-        imageGenerationService.generateInChat("tinted windows", List.of(attached.getId()), true, LANDSCAPE, null, userId, chatId, null);
+        imageGenerationService.generateInChat("tinted windows", List.of(attached.getId()), true, null, null, userId, chatId, null);
 
-        verify(liteLlmImageClient).edit("tinted windows", List.of(previousImage, attached), LLM_API_KEY, userId.toString());
+        verify(liteLlmImageClient).edit("tinted windows", List.of(previousImage, attached), null, LLM_API_KEY, userId.toString());
 
         ArgumentCaptor<ImageGenerationMetadata> metadata = ArgumentCaptor.forClass(ImageGenerationMetadata.class);
         verify(generatedImageService).store(eq(userId), eq(chatId), eq("tinted windows"), any(), any(), metadata.capture(),
@@ -273,10 +278,10 @@ class ImageGenerationServiceTest {
         PreviousImage previousImage = new PreviousImage(UUID.randomUUID(), "image/png", PNG_BYTES);
         when(generatedImageService.previousInChat(chatId)).thenReturn(Optional.of(previousImage));
 
-        imageGenerationService.generateInChat("A red pickup truck", List.of(), true, LANDSCAPE, "Give it tinted Windows", userId, chatId, null);
+        imageGenerationService.generateInChat("A red pickup truck", List.of(), true, null, "Give it tinted Windows", userId, chatId, null);
 
         verify(liteLlmImageClient).edit("A red pickup truck" + System.lineSeparator() + "Requested change: Give it tinted Windows",
-                List.of(previousImage), LLM_API_KEY, userId.toString());
+                List.of(previousImage), null, LLM_API_KEY, userId.toString());
         verify(generatedImageService).store(eq(userId), eq(chatId), eq("A red pickup truck"), any(), any(), any(), eq(List.of()));
     }
 
@@ -289,7 +294,7 @@ class ImageGenerationServiceTest {
 
     @Test
     void generateInChat_aNewImageIsMadeFromTheModelsPromptAlone() {
-        imageGenerationService.generateInChat("a boat", List.of(), false, LANDSCAPE, "now a boat please", userId, UUID.randomUUID(), null);
+        imageGenerationService.generateInChat("a boat", List.of(), false, null, "now a boat please", userId, UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).generate("a boat", "1344x768", LLM_API_KEY, userId.toString());
     }
@@ -302,18 +307,46 @@ class ImageGenerationServiceTest {
     }
 
     @Test
+    void generateInChat_aPreviousImageIsRedrawnInAnotherShapeWhenOneIsAskedFor() throws IOException {
+        assertThat(sizeSentForAPortraitImage(LANDSCAPE)).isEqualTo("1344x768");
+    }
+
+    @Test
+    void generateInChat_aPreviousImageKeepsItsSizeWhenItAlreadyHasTheShapeOrNoneIsAskedFor() throws IOException {
+        assertThat(sizeSentForAPortraitImage(MediaOrientation.PORTRAIT)).isNull();
+        assertThat(sizeSentForAPortraitImage(null)).isNull();
+    }
+
+    private String sizeSentForAPortraitImage(MediaOrientation orientation) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(768, 1344, BufferedImage.TYPE_INT_RGB), "png", png);
+
+        UUID chatId = UUID.randomUUID();
+        when(generatedImageService.previousInChat(chatId))
+                .thenReturn(Optional.of(new PreviousImage(UUID.randomUUID(), "image/png", png.toByteArray())));
+        clearInvocations(liteLlmImageClient);
+
+        imageGenerationService.generateInChat("a bird", List.of(), true, orientation, null, userId, chatId, null);
+
+        ArgumentCaptor<String> size = ArgumentCaptor.forClass(String.class);
+        verify(liteLlmImageClient).edit(anyString(), anyList(), size.capture(), any(), any());
+
+        return size.getValue();
+    }
+
+    @Test
     void generateInChat_changingAPreviousImageThatDoesNotExistGeneratesOne() {
         UUID chatId = UUID.randomUUID();
         when(generatedImageService.previousInChat(chatId)).thenReturn(Optional.empty());
 
-        imageGenerationService.generateInChat("a truck", List.of(), true, LANDSCAPE, null, userId, chatId, null);
+        imageGenerationService.generateInChat("a truck", List.of(), true, null, null, userId, chatId, null);
 
         verify(liteLlmImageClient).generate("a truck", "1344x768", LLM_API_KEY, userId.toString());
     }
 
     @Test
     void generateInChat_aNewImageNeverLooksForAPreviousOne() {
-        imageGenerationService.generateInChat("a boat", List.of(), false, LANDSCAPE, null, userId, UUID.randomUUID(), null);
+        imageGenerationService.generateInChat("a boat", List.of(), false, null, null, userId, UUID.randomUUID(), null);
 
         verify(generatedImageService, never()).previousInChat(any());
         verify(liteLlmImageClient).generate("a boat", "1344x768", LLM_API_KEY, userId.toString());
@@ -328,9 +361,9 @@ class ImageGenerationServiceTest {
         ChatAttachment usable = attachment();
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of(usable));
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), false, LANDSCAPE, null, userId, chatId, null);
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID(), usable.getId()), false, null, null, userId, chatId, null);
 
-        verify(liteLlmImageClient).edit("p", List.of(usable), LLM_API_KEY, userId.toString());
+        verify(liteLlmImageClient).edit("p", List.of(usable), null, LLM_API_KEY, userId.toString());
         verify(generatedImageService).store(eq(userId), eq(chatId), eq("p"), any(), any(), any(), eq(List.of(usable.getId())));
     }
 
@@ -338,7 +371,7 @@ class ImageGenerationServiceTest {
     void generateInChat_withNoUsableReferenceGeneratesFromThePromptAlone() {
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(List.of());
 
-        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), false, LANDSCAPE, null, userId, UUID.randomUUID(), null);
+        imageGenerationService.generateInChat("p", List.of(UUID.randomUUID()), false, null, null, userId, UUID.randomUUID(), null);
 
         verify(liteLlmImageClient).generate("p", "1344x768", LLM_API_KEY, userId.toString());
     }
@@ -348,10 +381,10 @@ class ImageGenerationServiceTest {
         List<ChatAttachment> seventeen = IntStream.rangeClosed(0, MAX_REFERENCE_IMAGES).mapToObj(_ -> attachment()).toList();
         when(chatAttachmentService.attachments(eq(userId), anySet())).thenReturn(seventeen);
 
-        imageGenerationService.generateInChat("p", seventeen.stream().map(ChatAttachment::getId).toList(), false, LANDSCAPE, null, userId,
+        imageGenerationService.generateInChat("p", seventeen.stream().map(ChatAttachment::getId).toList(), false, null, null, userId,
                 UUID.randomUUID(), null);
 
-        verify(liteLlmImageClient).edit("p", seventeen.subList(0, MAX_REFERENCE_IMAGES), LLM_API_KEY, userId.toString());
+        verify(liteLlmImageClient).edit("p", seventeen.subList(0, MAX_REFERENCE_IMAGES), null, LLM_API_KEY, userId.toString());
     }
 
     /**
@@ -416,7 +449,7 @@ class ImageGenerationServiceTest {
             return bytes("m");
         });
 
-        imageGenerationService.generateInChat("p", List.of(), false, LANDSCAPE, null, userId, UUID.randomUUID(), reported::add);
+        imageGenerationService.generateInChat("p", List.of(), false, null, null, userId, UUID.randomUUID(), reported::add);
 
         assertThat(reported).first().isEqualTo(queued);
         assertThat(reported).last().extracting(ImageGenerationProgress::stage).isEqualTo(ImageGenerationProgress.SAVING);

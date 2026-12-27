@@ -16,6 +16,7 @@ import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.user.UserProfileService;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -156,7 +157,7 @@ public class ImageGenerationService {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
 
-        return generate(trimmedPrompt, trimmedPrompt, LANDSCAPE, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
+        return generate(trimmedPrompt, trimmedPrompt, null, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey, null);
     }
 
     /**
@@ -166,12 +167,13 @@ public class ImageGenerationService {
      *
      * @param changePreviousImage whether this changes the chat's latest image, which is then sent ahead of the
      *                            attachments. With no earlier image it is an ordinary generation
-     * @param orientation         the shape of a new image; one made from an image keeps that image's shape
+     * @param orientation         the shape asked for, or null when none was: a new image is then landscape, and one
+     *                            made from an image keeps that image's shape
      * @param userMessage         the user's message as typed, or null; sent with a change to an earlier image
      *                            ({@link #withRequestedChange}), but not stored as the image's prompt
      */
     public GeneratedImageSummary generateInChat(String prompt, List<UUID> referenceAttachmentIds, boolean changePreviousImage,
-                                                MediaOrientation orientation, String userMessage, UUID userId, UUID chatId,
+                                                @Nullable MediaOrientation orientation, String userMessage, UUID userId, UUID chatId,
                                                 Consumer<ImageGenerationProgress> onProgress) {
         String trimmedPrompt = requirePrompt(prompt);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
@@ -212,7 +214,7 @@ public class ImageGenerationService {
         try {
             String trimmedPrompt = requirePrompt(prompt);
 
-            return generate(trimmedPrompt, trimmedPrompt, LANDSCAPE, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
+            return generate(trimmedPrompt, trimmedPrompt, null, strictReferences(referenceAttachmentIds, userId), null, userId, null, llmApiKey,
                     onProgress);
         } catch (ImageGenerationException imageGenerationException) {
             return new ImageGenerationFailure(imageGenerationException.getErrorCode(), imageGenerationException.getMessage());
@@ -229,7 +231,7 @@ public class ImageGenerationService {
      */
     private GeneratedImageSummary generate(String prompt,
                                            String sentPrompt,
-                                           MediaOrientation orientation,
+                                           @Nullable MediaOrientation orientation,
                                            List<ChatAttachment> attachments,
                                            PreviousImage previousImage,
                                            UUID userId,
@@ -252,8 +254,8 @@ public class ImageGenerationService {
             String archiveUser = archiveUser(userId);
 
             GeneratedImageBytes generatedImageBytes = withProgress(archiveUser, sentPrompt, onProgress, () -> references.isEmpty()
-                    ? liteLlmImageClient.generate(sentPrompt, orientation.imageSize(), llmApiKey, archiveUser)
-                    : liteLlmImageClient.edit(sentPrompt, references, llmApiKey, archiveUser));
+                    ? liteLlmImageClient.generate(sentPrompt, (orientation == null ? LANDSCAPE : orientation).imageSize(), llmApiKey, archiveUser)
+                    : liteLlmImageClient.edit(sentPrompt, references, editSize(references.getFirst(), orientation), llmApiKey, archiveUser));
 
             report(onProgress, new ImageGenerationProgress(ImageGenerationProgress.SAVING, 99, "Saving the image"));
 
@@ -269,6 +271,17 @@ public class ImageGenerationService {
         } finally {
             inFlightGenerations.release();
         }
+    }
+
+    /**
+     * The size to redraw an image at, or null to keep its own: only a shape it does not already have needs one.
+     */
+    private static @Nullable String editSize(ReferenceImage referenceImage, @Nullable MediaOrientation orientation) {
+        if (orientation == null || MediaOrientation.ofImage(referenceImage.getFileData()).filter(orientation::equals).isPresent()) {
+            return null;
+        }
+
+        return orientation.imageSize();
     }
 
     private static String requirePrompt(String prompt) {

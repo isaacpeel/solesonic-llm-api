@@ -2,7 +2,12 @@ package com.solesonic.model.image;
 
 import org.apache.commons.lang3.StringUtils;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * The shape of a generated image or video, as a phone is held: sideways, upright, or neither. Each has about the
@@ -26,15 +31,35 @@ public enum MediaOrientation {
      * never fails the request.
      */
     public static MediaOrientation of(String name) {
+        return requested(name).orElse(LANDSCAPE);
+    }
+
+    /**
+     * What the chat model asked for, or empty when it left it out or named something else.
+     */
+    public static Optional<MediaOrientation> requested(String name) {
         String normalized = StringUtils.trimToEmpty(name).toUpperCase(Locale.ROOT);
 
         for (MediaOrientation mediaOrientation : values()) {
             if (mediaOrientation.name().equals(normalized)) {
-                return mediaOrientation;
+                return Optional.of(mediaOrientation);
             }
         }
 
-        return LANDSCAPE;
+        return Optional.empty();
+    }
+
+    /**
+     * An image's shape, or empty when it cannot be read: Java reads PNG and JPEG, not WebP.
+     */
+    public static Optional<MediaOrientation> ofImage(byte[] imageData) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(imageData));
+
+            return image == null ? Optional.empty() : Optional.of(of(image.getWidth(), image.getHeight()));
+        } catch (IOException _) {
+            return Optional.empty();
+        }
     }
 
     public static MediaOrientation of(int width, int height) {
