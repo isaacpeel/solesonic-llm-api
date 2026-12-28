@@ -1,6 +1,8 @@
 package com.solesonic.repository.model3d;
 
 import com.solesonic.model.model3d.Generated3dModel;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -52,6 +54,19 @@ public interface Generated3dModelRepository extends JpaRepository<Generated3dMod
             order by model.created asc
             """)
     List<Generated3dModel> findByChatIdSince(UUID chatId, ZonedDateTime since);
+
+    Page<Generated3dModel> findByUserIdOrderByCreatedDesc(UUID userId, Pageable pageable);
+
+    /**
+     * Every user's models, newest first, for the {@code image-admin} listing.
+     */
+    Page<Generated3dModel> findAllByOrderByCreatedDesc(Pageable pageable);
+
+    /**
+     * Everyone who owns at least one model, for the admin gallery's user filter.
+     */
+    @Query("select distinct model.userId from Generated3dModel model")
+    List<UUID> findOwnerIds();
 
     List<Generated3dModel> findByChatId(UUID chatId);
 

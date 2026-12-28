@@ -111,6 +111,6 @@ class Model3dGenerationToolTest {
 
     private static Generated3dModelSummary summary(Model3dKind kind) {
         return new Generated3dModelSummary(UUID.randomUUID(), CHAT, null, kind, "p", "/3d-models/x/content", kind.formats(),
-                Model3dStatus.QUEUED, 0, null, null, null, null, null, null);
+                Model3dStatus.QUEUED, 0, null, null, null, null, null, null, null, null, null);
     }
 }

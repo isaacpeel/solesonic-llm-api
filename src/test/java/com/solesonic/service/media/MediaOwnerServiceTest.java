@@ -2,6 +2,7 @@ package com.solesonic.service.media;
 
 import com.solesonic.model.media.MediaOwner;
 import com.solesonic.repository.image.GeneratedImageRepository;
+import com.solesonic.repository.model3d.Generated3dModelRepository;
 import com.solesonic.repository.video.GeneratedVideoRepository;
 import com.solesonic.service.user.UserProfileService;
 import org.junit.jupiter.api.Test;
@@ -30,15 +31,18 @@ class MediaOwnerServiceTest {
     @Mock
     private GeneratedVideoRepository generatedVideoRepository;
     @Mock
+    private Generated3dModelRepository generated3dModelRepository;
+    @Mock
     private UserProfileService userProfileService;
 
     @InjectMocks
     private MediaOwnerService mediaOwnerService;
 
     @Test
-    void listsImageAndVideoOwnersOnceEachByUsernameWithTheNamelessLast() {
+    void listsImageVideoAnd3dModelOwnersOnceEachByUsernameWithTheNamelessLast() {
         when(generatedImageRepository.findOwnerIds()).thenReturn(List.of(NAMELESS, BOB));
-        when(generatedVideoRepository.findOwnerIds()).thenReturn(List.of(BOB, ADA));
+        when(generatedVideoRepository.findOwnerIds()).thenReturn(List.of(BOB));
+        when(generated3dModelRepository.findOwnerIds()).thenReturn(List.of(BOB, ADA));
         when(userProfileService.usernames(Set.of(NAMELESS, BOB, ADA))).thenReturn(Map.of(ADA, "ada", BOB, "Bob"));
 
         assertThat(mediaOwnerService.owners()).containsExactly(
@@ -51,6 +55,7 @@ class MediaOwnerServiceTest {
     void listsNobodyWhenThereIsNoMedia() {
         when(generatedImageRepository.findOwnerIds()).thenReturn(List.of());
         when(generatedVideoRepository.findOwnerIds()).thenReturn(List.of());
+        when(generated3dModelRepository.findOwnerIds()).thenReturn(List.of());
         when(userProfileService.usernames(Set.of())).thenReturn(Map.of());
 
         assertThat(mediaOwnerService.owners()).isEmpty();

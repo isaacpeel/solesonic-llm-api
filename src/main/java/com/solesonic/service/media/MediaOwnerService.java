@@ -2,6 +2,7 @@ package com.solesonic.service.media;
 
 import com.solesonic.model.media.MediaOwner;
 import com.solesonic.repository.image.GeneratedImageRepository;
+import com.solesonic.repository.model3d.Generated3dModelRepository;
 import com.solesonic.repository.video.GeneratedVideoRepository;
 import com.solesonic.service.user.UserProfileService;
 import org.springframework.stereotype.Service;
@@ -16,20 +17,23 @@ import java.util.UUID;
 
 /**
  * Who owns generated media, for the {@code image-admin} gallery's user filter: everyone with at least
- * one image or video, by username, those without a recorded username last.
+ * one image, video or 3D model, by username, those without a recorded username last.
  */
 @Service
 public class MediaOwnerService {
 
     private final GeneratedImageRepository generatedImageRepository;
     private final GeneratedVideoRepository generatedVideoRepository;
+    private final Generated3dModelRepository generated3dModelRepository;
     private final UserProfileService userProfileService;
 
     public MediaOwnerService(GeneratedImageRepository generatedImageRepository,
                              GeneratedVideoRepository generatedVideoRepository,
+                             Generated3dModelRepository generated3dModelRepository,
                              UserProfileService userProfileService) {
         this.generatedImageRepository = generatedImageRepository;
         this.generatedVideoRepository = generatedVideoRepository;
+        this.generated3dModelRepository = generated3dModelRepository;
         this.userProfileService = userProfileService;
     }
 
@@ -37,6 +41,7 @@ public class MediaOwnerService {
     public List<MediaOwner> owners() {
         Set<UUID> ownerIds = new LinkedHashSet<>(generatedImageRepository.findOwnerIds());
         ownerIds.addAll(generatedVideoRepository.findOwnerIds());
+        ownerIds.addAll(generated3dModelRepository.findOwnerIds());
 
         Map<UUID, String> usernames = userProfileService.usernames(ownerIds);
 

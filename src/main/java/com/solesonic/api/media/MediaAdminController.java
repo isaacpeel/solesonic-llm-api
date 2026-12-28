@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * What the admin gallery needs across images and videos together.
+ * What the admin gallery needs across images, videos and 3D models together.
  */
 @RestController
 @RequestMapping("/media/admin")
@@ -25,7 +25,7 @@ public class MediaAdminController {
     }
 
     /**
-     * Everyone who owns at least one image or video, by username.
+     * Everyone who owns at least one image, video or 3D model, by username.
      */
     @PreAuthorize("hasRole('image-admin')")
     @GetMapping(path = "/owners", produces = MediaType.APPLICATION_JSON_VALUE)

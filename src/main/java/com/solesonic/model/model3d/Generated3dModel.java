@@ -37,6 +37,11 @@ public class Generated3dModel {
     @Enumerated(EnumType.STRING)
     private Model3dKind kind;
 
+    /**
+     * The display name its owner set. Null until renamed.
+     */
+    private String name;
+
     @Column(columnDefinition = "TEXT")
     private String prompt;
 
@@ -90,6 +95,14 @@ public class Generated3dModel {
 
     public void setChatId(UUID chatId) {
         this.chatId = chatId;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
     }
 
     public UUID getChatMessageId() {

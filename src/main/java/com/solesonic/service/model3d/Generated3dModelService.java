@@ -7,11 +7,15 @@ import com.solesonic.model.model3d.Model3dErrorCode;
 import com.solesonic.model.model3d.Model3dFormat;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.model.model3d.Model3dStatus;
+import com.solesonic.model.user.UserFilter;
 import com.solesonic.repository.model3d.Generated3dModelRepository;
 import com.solesonic.scope.UserRequestContext;
+import com.solesonic.service.user.UserProfileService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -39,17 +44,20 @@ public class Generated3dModelService {
 
     private final Generated3dModelRepository generated3dModelRepository;
     private final UserRequestContext userRequestContext;
+    private final UserProfileService userProfileService;
     private final Model3dServiceClient model3dServiceClient;
     private final Path storageDirectory;
     private final String contextPath;
 
     public Generated3dModelService(Generated3dModelRepository generated3dModelRepository,
                                    UserRequestContext userRequestContext,
+                                   UserProfileService userProfileService,
                                    Model3dServiceClient model3dServiceClient,
                                    @Value("${solesonic.llm.model3d.storage-directory}") Path storageDirectory,
                                    @Value("${server.servlet.context-path}") String contextPath) {
         this.generated3dModelRepository = generated3dModelRepository;
         this.userRequestContext = userRequestContext;
+        this.userProfileService = userProfileService;
         this.model3dServiceClient = model3dServiceClient;
         this.storageDirectory = storageDirectory.toAbsolutePath().normalize();
         this.contextPath = contextPath;
@@ -150,7 +158,19 @@ public class Generated3dModelService {
      */
     @Transactional(readOnly = true)
     public Path content(UUID modelId, Model3dFormat format) {
-        Generated3dModel generated3dModel = get(modelId);
+        return readyFile(get(modelId), format);
+    }
+
+    /**
+     * One of the files of any user's finished model, for the {@code image-admin} role.
+     */
+    @Transactional(readOnly = true)
+    public Path contentAny(UUID modelId, Model3dFormat format) {
+        return readyFile(require(modelId), format);
+    }
+
+    private Path readyFile(Generated3dModel generated3dModel, Model3dFormat format) {
+        UUID modelId = generated3dModel.getId();
 
         if (!generated3dModel.getKind().formats().contains(format)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "3D model " + modelId + " has no " + format.value() + " file");
@@ -217,6 +237,80 @@ public class Generated3dModelService {
         deleteAll(generated3dModelRepository.findByChatMessageId(chatMessageId), "chat message " + chatMessageId);
     }
 
+    /**
+     * The caller's own models, newest first.
+     */
+    @Transactional(readOnly = true)
+    public Page<Generated3dModelSummary> list(Pageable pageable) {
+        return generated3dModelRepository.findByUserIdOrderByCreatedDesc(userRequestContext.getUserId(), pageable).map(this::summary);
+    }
+
+    /**
+     * Every user's models with their owners' names, newest first, for the {@code image-admin} role. {@code userIdFilter}
+     * or {@code username} narrows the listing to one user.
+     */
+    @Transactional(readOnly = true)
+    public Page<Generated3dModelSummary> listAll(UUID userIdFilter, String username, Pageable pageable) {
+        UserFilter userFilter = userProfileService.filter(userIdFilter, username);
+
+        if (userFilter.matchesNobody()) {
+            return Page.empty(pageable);
+        }
+
+        Page<Generated3dModel> generated3dModels = userFilter.userId() == null
+                ? generated3dModelRepository.findAllByOrderByCreatedDesc(pageable)
+                : generated3dModelRepository.findByUserIdOrderByCreatedDesc(userFilter.userId(), pageable);
+
+        Map<UUID, String> usernames = userProfileService.usernames(generated3dModels.map(Generated3dModel::getUserId).getContent());
+
+        return generated3dModels.map(generated3dModel -> summary(generated3dModel).withUsername(usernames.get(generated3dModel.getUserId())));
+    }
+
+    /**
+     * Renames the caller's own model.
+     */
+    @Transactional
+    public Generated3dModelSummary rename(UUID modelId, String name) {
+        return rename(get(modelId), name);
+    }
+
+    /**
+     * Renames any user's model, for the {@code image-admin} role. Names the owner, like the admin listing.
+     */
+    @Transactional
+    public Generated3dModelSummary renameAny(UUID modelId, String name) {
+        Generated3dModel generated3dModel = require(modelId);
+        UUID ownerId = generated3dModel.getUserId();
+
+        return rename(generated3dModel, name).withUsername(userProfileService.usernames(List.of(ownerId)).get(ownerId));
+    }
+
+    /**
+     * Deletes the caller's own model and its files.
+     */
+    @Transactional
+    public void delete(UUID modelId) {
+        deleteAll(List.of(get(modelId)), "its owner");
+    }
+
+    /**
+     * Deletes any user's model and its files, for the {@code image-admin} role.
+     */
+    @Transactional
+    public void deleteAny(UUID modelId) {
+        deleteAll(List.of(require(modelId)), "admin request");
+    }
+
+    private Generated3dModelSummary rename(Generated3dModel generated3dModel, String name) {
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A name is required");
+        }
+
+        generated3dModel.setName(name.strip());
+
+        return summary(generated3dModelRepository.save(generated3dModel));
+    }
+
     public Generated3dModelSummary summary(Generated3dModel generated3dModel) {
         Model3dErrorCode errorCode = generated3dModel.getErrorCode();
 
@@ -237,7 +331,10 @@ public class Generated3dModelService {
                         ? null
                         : List.of(generated3dModel.getWidthMm(), generated3dModel.getDepthMm(), generated3dModel.getHeightMm()),
                 generated3dModel.getCreated(),
-                generated3dModel.getCompleted());
+                generated3dModel.getCompleted(),
+                generated3dModel.getUserId(),
+                generated3dModel.getName(),
+                null);
     }
 
     private void deleteAll(List<Generated3dModel> generated3dModels, String owner) {
