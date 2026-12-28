@@ -39,7 +39,7 @@ public class Model3dGenerationService {
     private static final Logger log = LoggerFactory.getLogger(Model3dGenerationService.class);
 
     static final int MIN_SIZE_MM = 10;
-    static final int MAX_SIZE_MM = 500;
+    static final int MAX_SIZE_MM = 1000;
 
     private final Model3dServiceClient model3dServiceClient;
     private final Generated3dModelService generated3dModelService;

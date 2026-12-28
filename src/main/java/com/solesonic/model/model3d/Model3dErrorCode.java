@@ -7,7 +7,7 @@ public enum Model3dErrorCode {
 
     INVALID_PROMPT("Describe the 3D model you want before generating one."),
 
-    INVALID_SIZE("That size is not available. The longest side can be 10 to 500 mm."),
+    INVALID_SIZE("That size is not available. The longest side can be 10 to 1000 mm."),
 
     INVALID_REFERENCE_IMAGE("That image could not be used. Use a PNG, JPEG or WebP image."),
 

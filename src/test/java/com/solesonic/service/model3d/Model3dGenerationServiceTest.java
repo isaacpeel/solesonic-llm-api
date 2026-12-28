@@ -84,7 +84,7 @@ class Model3dGenerationServiceTest {
     void refusesABlankPromptABadSizeAndASecondModelAtOnce() {
         refused(" ", 80, Model3dErrorCode.INVALID_PROMPT);
         refused("a dragon", 9, Model3dErrorCode.INVALID_SIZE);
-        refused("a dragon", 501, Model3dErrorCode.INVALID_SIZE);
+        refused("a dragon", 1001, Model3dErrorCode.INVALID_SIZE);
         when(generated3dModelService.countPendingForUser(USER)).thenReturn(1L);
         refused("a dragon", 80, Model3dErrorCode.RATE_LIMITED);
 

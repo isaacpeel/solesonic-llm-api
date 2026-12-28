@@ -61,7 +61,7 @@ public class Model3dGenerationTool implements LocalTool {
                                   @ToolParam(description = "What to make. For a part: every dimension, hole, count and position the user gave, "
                                           + "with units converted to millimetres, plus the ones you chose. For a sculpt: the single object to show, its pose "
                                           + "and its style, in the user's own words.") String prompt,
-                                  @ToolParam(required = false, description = "Only for a sculpt: its longest side in whole millimetres, from 10 to 500, "
+                                  @ToolParam(required = false, description = "Only for a sculpt: its longest side in whole millimetres, from 10 to 1000, "
                                           + "when the user gave a size. Leave it out otherwise; the default is 80.") Integer sizeMm,
                                   ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
