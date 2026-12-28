@@ -2467,7 +2467,8 @@ endpoint that starts one. The tool picks one of two kinds:
 It takes minutes, so the tool returns at once. The reference, a `Generated3dModelSummary`, is sent as a
 `CUSTOM` event with `name: "model3d"` when the job starts and again when it ends, and is stored with the
 assistant turn: every `ChatMessage` has a `generated3dModels` array. A user can have one model being made at
-a time. When it is ready the user also gets a push notification (`MODEL_3D_READY`).
+a time, except that a design approved with the 3D printing expert (`model3d`) can have up to six pieces: each is its own
+model with its own files, all on the same turn. When it is ready the user also gets a push notification (`MODEL_3D_READY`).
 
 - **`GET /3d-models/{modelId}/metadata`** — the reference with live progress, for polling. Never cached.
 - **`GET /3d-models/{modelId}/content?format=stl`** — a finished file: `stl`, `3mf`, or `step` for a part.

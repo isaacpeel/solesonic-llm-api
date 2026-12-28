@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,7 +33,10 @@ class Model3dOrderServiceTest {
     private final UUID userId = UUID.randomUUID();
     private final UUID pictureId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
-    private final A2AModel3dOrder order = new A2AModel3dOrder(Model3dKind.SCULPT, "The dog", 60, pictureId);
+    private final A2AModel3dOrder order = new A2AModel3dOrder(Model3dKind.SCULPT,
+            List.of(new A2AModel3dOrder.Piece("Dog", "The dog")), 60, pictureId);
+    private final A2AModel3dOrder box = new A2AModel3dOrder(Model3dKind.PART,
+            List.of(new A2AModel3dOrder.Piece("Box", "Box: open"), new A2AModel3dOrder.Piece("Lid", "Lid: flat")), null, null);
 
     @Mock
     private Model3dGenerationService model3dGenerationService;
@@ -61,7 +65,7 @@ class Model3dOrderServiceTest {
     @Test
     void anOrderedModelIsShownAndBoundToTheReply() {
         Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.start(Model3dKind.SCULPT, "The dog", 60, List.of(pictureId), userId, chatId)).thenReturn(summary);
+        when(model3dGenerationService.startPiece(Model3dKind.SCULPT, "The dog", 60, List.of(pictureId), userId, chatId, 0)).thenReturn(summary);
 
         assertThat(model3dOrderService.start(chatId, userId, order))
                 .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.SCULPT_STARTED));
@@ -71,8 +75,38 @@ class Model3dOrderServiceTest {
     }
 
     @Test
+    void everyPieceOfADesignIsStartedAndShown() {
+        Generated3dModelSummary boxSummary = mock(Generated3dModelSummary.class);
+        Generated3dModelSummary lidSummary = mock(Generated3dModelSummary.class);
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0)).thenReturn(boxSummary);
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1)).thenReturn(lidSummary);
+
+        assertThat(model3dOrderService.start(chatId, userId, box))
+                .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.PIECES_STARTED.formatted(2, "1. Box\n2. Lid")));
+
+        verify(notificationService).emitGenerated3dModel(chatId, boxSummary);
+        verify(notificationService).emitGenerated3dModel(chatId, lidSummary);
+        verify(generated3dModelService).bind(chatId, messageId);
+    }
+
+    @Test
+    void aPieceThatCouldNotBeStartedIsNamedAndTheOthersAreKept() {
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0))
+                .thenReturn(mock(Generated3dModelSummary.class));
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1))
+                .thenThrow(new Model3dGenerationException(Model3dErrorCode.BACKEND_UNAVAILABLE));
+
+        Model3dOrderService.Result result = model3dOrderService.start(chatId, userId, box);
+
+        assertThat(result.started()).isTrue();
+        assertThat(result.reply()).startsWith(Model3dOrderService.PIECES_STARTED.formatted(1, "1. Box"))
+                .endsWith(Model3dOrderService.PIECES_NOT_STARTED.formatted("1. Lid", Model3dErrorCode.BACKEND_UNAVAILABLE.userMessage()));
+        verify(generated3dModelService).bind(chatId, messageId);
+    }
+
+    @Test
     void aRefusedOrderSaysWhy() {
-        when(model3dGenerationService.start(any(), any(), any(), any(), any(), any()))
+        when(model3dGenerationService.startPiece(any(), any(), any(), any(), any(), any(), anyInt()))
                 .thenThrow(new Model3dGenerationException(Model3dErrorCode.RATE_LIMITED));
 
         assertThat(model3dOrderService.start(chatId, userId, order))

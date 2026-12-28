@@ -26,7 +26,10 @@ public final class A2AElicitationExtension {
     public static final String URI = "urn:solesonic:a2a:extension:elicitation:v1";
     static final String ELICITATION = "elicitation";
     static final String ELICITATION_RESPONSE = "elicitationResponse";
-    static final int MAX_PROMPT_BYTES = 16_384;
+    /**
+     * Room for a 3D design of several pieces, whose descriptions are on its card twice: as shown and as the fields' defaults.
+     */
+    static final int MAX_PROMPT_BYTES = 98_304;
 
     private static final String MODE = "mode";
     private static final String FORM_MODE = "form";

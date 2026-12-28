@@ -81,6 +81,20 @@ class Model3dGenerationServiceTest {
         verifyNoInteractions(model3dServiceClient);
     }
 
+    @Test
+    void thePiecesOfADesignDoNotBlockEachOtherButAnotherModelDoes() {
+        when(generated3dModelService.countPendingForUser(USER)).thenReturn(2L);
+
+        assertThatThrownBy(() -> model3dGenerationService.startPiece(Model3dKind.PART, "a lid", null, List.of(), USER, CHAT, 1))
+                .isInstanceOf(Model3dGenerationException.class);
+        verifyNoInteractions(model3dServiceClient);
+
+        when(generated3dModelService.create(any(), any(), any(), any(), any(), any())).thenReturn(new Generated3dModel());
+        model3dGenerationService.startPiece(Model3dKind.PART, "a lid", null, List.of(), USER, CHAT, 2);
+
+        verify(model3dServiceClient).create(Model3dKind.PART, "a lid", null, null, "ada", null);
+    }
+
     private void refused(String prompt, Integer sizeMm, Model3dErrorCode errorCode) {
         assertThatThrownBy(() -> model3dGenerationService.start(Model3dKind.SCULPT, prompt, sizeMm, List.of(), USER, CHAT))
                 .isInstanceOfSatisfying(Model3dGenerationException.class,

@@ -24,7 +24,8 @@ import static com.solesonic.model.model3d.Model3dErrorCode.RATE_LIMITED;
 
 /**
  * Starts 3D models. Making one takes minutes, so this only queues the job with the 3D service and records it;
- * {@link Model3dJobPoller} follows it to the end. A user has one at a time, because they share one GPU and one design model.
+ * {@link Model3dJobPoller} follows it to the end. A user has one design at a time,
+ * because they share one GPU and one design model; the pieces of a design are queued together.
  */
 @Service
 public class Model3dGenerationService {
@@ -61,6 +62,14 @@ public class Model3dGenerationService {
      */
     public Generated3dModelSummary start(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
                                          UUID userId, UUID chatId) {
+        return startPiece(kind, prompt, sizeMm, referenceAttachmentIds, userId, chatId, 0);
+    }
+
+    /**
+     * As {@link #start}, for one piece of a design: the {@code startedPieces} before it don't count against the user's limit.
+     */
+    public Generated3dModelSummary startPiece(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
+                                              UUID userId, UUID chatId, int startedPieces) {
         String trimmedPrompt = StringUtils.trimToNull(prompt);
 
         if (trimmedPrompt == null) {
@@ -73,7 +82,7 @@ public class Model3dGenerationService {
             throw new Model3dGenerationException(INVALID_SIZE);
         }
 
-        if (generated3dModelService.countPendingForUser(userId) >= maxPendingPerUser) {
+        if (generated3dModelService.countPendingForUser(userId) >= maxPendingPerUser + startedPieces) {
             log.info("Refusing a 3D model for user {}: {} already being made", userId, maxPendingPerUser);
             throw new Model3dGenerationException(RATE_LIMITED);
         }

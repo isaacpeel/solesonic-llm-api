@@ -12,12 +12,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
- * Starts the 3D model that a user approved with the 3D printing expert, as {@code generate_3d_model} does for the chat
- * model, and saves the reply it is shown on: a delegated turn has no chat memory advisor to do that.
+ * Starts the design that a user approved with the 3D printing expert, one 3D model for each piece, as
+ * {@code generate_3d_model} does for the chat model, and saves the reply it is shown on: a delegated turn has no chat memory advisor to do that.
  */
 @Service
 public class Model3dOrderService {
@@ -27,10 +30,14 @@ public class Model3dOrderService {
             + "Compare the finished measurements with yours before you print it.";
     static final String SCULPT_STARTED = "I've started on it. It takes a few minutes and will appear here with its files. "
             + "Sides that the picture doesn't show are guessed, so have a look at it from all around before you print it.";
+    static final String PIECES_STARTED = "I've started on %d pieces, one after another. Each takes a few minutes and will appear here "
+            + "with its own files, in this order:\n\n%s\n\nCompare the finished measurements with yours, and with each other where pieces "
+            + "join, before you print them.";
+    static final String PIECES_NOT_STARTED = "These pieces were not started:\n\n%s\n\n%s";
     static final String NOT_STARTED = "The 3D model could not be started. Please try again.";
 
     /**
-     * @param started whether the model is being made
+     * @param started whether at least one model is being made
      */
     public record Result(boolean started, String reply) {
     }
@@ -70,25 +77,69 @@ public class Model3dOrderService {
         return result;
     }
 
+    /**
+     * Stops at the first piece that can't be started. The ones before it are being made, so the reply tells the two apart.
+     */
     private Result generate(UUID chatId, UUID userId, A2AModel3dOrder order) {
+        List<A2AModel3dOrder.Piece> started = new ArrayList<>();
+        String failure = null;
+
+        for (A2AModel3dOrder.Piece piece : order.pieces()) {
+            failure = generate(chatId, userId, order, piece, started.size());
+
+            if (failure != null) {
+                break;
+            }
+
+            started.add(piece);
+        }
+
+        if (started.isEmpty()) {
+            return new Result(false, failure);
+        }
+
+        if (order.pieces().size() == 1) {
+            return new Result(true, order.kind() == Model3dKind.PART ? PART_STARTED : SCULPT_STARTED);
+        }
+
+        String reply = PIECES_STARTED.formatted(started.size(), numbered(started));
+
+        if (failure != null) {
+            List<A2AModel3dOrder.Piece> notStarted = order.pieces().subList(started.size(), order.pieces().size());
+            reply += "\n\n" + PIECES_NOT_STARTED.formatted(numbered(notStarted), failure);
+        }
+
+        return new Result(true, reply);
+    }
+
+    /**
+     * @return why the piece could not be started, for the user, or null when it is being made
+     */
+    private String generate(UUID chatId, UUID userId, A2AModel3dOrder order, A2AModel3dOrder.Piece piece, int startedPieces) {
         List<UUID> referenceAttachmentIds = order.attachmentId() == null ? List.of() : List.of(order.attachmentId());
 
         try {
-            Generated3dModelSummary generated3dModelSummary = model3dGenerationService.start(order.kind(), order.prompt(),
-                    order.sizeMm(), referenceAttachmentIds, userId, chatId);
+            Generated3dModelSummary generated3dModelSummary = model3dGenerationService.startPiece(order.kind(), piece.prompt(),
+                    order.sizeMm(), referenceAttachmentIds, userId, chatId, startedPieces);
 
             notificationService.emitGenerated3dModel(chatId, generated3dModelSummary);
 
-            return new Result(true, order.kind() == Model3dKind.PART ? PART_STARTED : SCULPT_STARTED);
+            return null;
         } catch (Model3dGenerationException model3dGenerationException) {
             log.warn("The 3D model approved in chat {} was refused: {}", chatId, model3dGenerationException.getErrorCode());
 
-            return new Result(false, model3dGenerationException.getErrorCode().userMessage());
+            return model3dGenerationException.getErrorCode().userMessage();
         } catch (RuntimeException runtimeException) {
             log.error("The 3D model approved in chat {} was not started: {}", chatId, runtimeException.getClass().getName());
             log.debug("3D model order failure detail", runtimeException);
 
-            return new Result(false, NOT_STARTED);
+            return NOT_STARTED;
         }
+    }
+
+    private static String numbered(List<A2AModel3dOrder.Piece> pieces) {
+        return IntStream.range(0, pieces.size())
+                .mapToObj(index -> "%d. %s".formatted(index + 1, pieces.get(index).name()))
+                .collect(Collectors.joining("\n"));
     }
 }

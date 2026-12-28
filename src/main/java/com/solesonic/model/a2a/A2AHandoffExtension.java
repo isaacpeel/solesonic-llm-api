@@ -7,6 +7,8 @@ import com.solesonic.model.model3d.Model3dKind;
 import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,12 +16,13 @@ import java.util.UUID;
 /**
  * The A2A extension through which an agent moves the conversation: the experts orchestrator hands a chat to another
  * agent ({@code transfer}, to the jira agent), and that agent hands it back ({@code release}) when the conversation
- * leaves its domain. The 3D printing expert ends its conversation by ordering the model that the user approved
+ * leaves its domain. The 3D printing expert ends its conversation by ordering the pieces that the user approved
  * ({@code generate_3d_model}). It arrives as an artifact whose one data part is {@code {"handoff": {...}}}:
  * <pre>
  * {"handoff": {"action": "transfer", "agent": "jira", "reason": "intent", "carry": {"message": "..."}}}
  * {"handoff": {"action": "release", "summary": "..."}}
- * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "prompt": "...", "sizeMm": 80, "attachmentId": "..."}}}
+ * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "pieces": [{"name": "...", "prompt": "..."}],
+ *                                                         "sizeMm": 80, "attachmentId": "..."}}}
  * </pre>
  * What llm-api does with one is {@code A2AHandoffService}'s decision.
  */
@@ -78,9 +81,9 @@ public final class A2AHandoffExtension {
 
     private static Optional<A2AModel3dOrder> model3dOrder(Map<?, ?> model3d) {
         Model3dKind kind = model3d.get("kind") instanceof String value ? EnumUtils.getEnumIgnoreCase(Model3dKind.class, value) : null;
-        String prompt = model3d.get("prompt") instanceof String value ? value : null;
+        List<A2AModel3dOrder.Piece> pieces = pieces(model3d.get("pieces"));
 
-        if (kind == null || StringUtils.isBlank(prompt)) {
+        if (kind == null || pieces.isEmpty()) {
             return Optional.empty();
         }
 
@@ -95,6 +98,29 @@ public final class A2AHandoffExtension {
             }
         }
 
-        return Optional.of(new A2AModel3dOrder(kind, prompt, sizeMm, attachmentId));
+        return Optional.of(new A2AModel3dOrder(kind, pieces, sizeMm, attachmentId));
+    }
+
+    /**
+     * Empty when any piece is unusable: part of a design is no use to the user.
+     */
+    private static List<A2AModel3dOrder.Piece> pieces(Object value) {
+        if (!(value instanceof List<?> entries)) {
+            return List.of();
+        }
+
+        List<A2AModel3dOrder.Piece> pieces = new ArrayList<>();
+
+        for (Object entry : entries) {
+            if (!(entry instanceof Map<?, ?> piece)
+                    || !(piece.get("name") instanceof String name) || StringUtils.isBlank(name)
+                    || !(piece.get("prompt") instanceof String prompt) || StringUtils.isBlank(prompt)) {
+                return List.of();
+            }
+
+            pieces.add(new A2AModel3dOrder.Piece(name, prompt));
+        }
+
+        return List.copyOf(pieces);
     }
 }

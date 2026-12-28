@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  *   is pinned to that agent and the carried message is sent to it in the same turn.</li>
  *   <li><b>release</b>: from the agent the chat is pinned to. The chat is unpinned and the message is answered by the
  *   default route, as if it had never been pinned.</li>
- *   <li><b>3D model order</b>: honoured only from the 3D printing expert. The model that the user approved is started for
+ *   <li><b>3D model order</b>: honoured only from the 3D printing expert. The pieces that the user approved are started for
  *   the chat's owner, and the chat is unpinned. When it can't be started the chat stays pinned, so the user can try
  *   again.</li>
  * </ul>

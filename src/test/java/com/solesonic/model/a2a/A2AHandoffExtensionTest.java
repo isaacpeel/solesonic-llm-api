@@ -6,6 +6,7 @@ import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -48,13 +49,17 @@ class A2AHandoffExtensionTest {
         UUID picture = UUID.randomUUID();
 
         assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "sculpt", "prompt", "The dog in the picture", "sizeMm", 60.0, "attachmentId", picture.toString()))))
+                Map.of("kind", "sculpt", "pieces", List.of(Map.of("name", "Dog", "prompt", "The dog in the picture")), "sizeMm", 60.0, "attachmentId", picture.toString()))))
                 .orElseThrow().model3dOrder())
-                .isEqualTo(new A2AModel3dOrder(Model3dKind.SCULPT, "The dog in the picture", 60, picture));
+                .isEqualTo(new A2AModel3dOrder(Model3dKind.SCULPT,
+                        List.of(new A2AModel3dOrder.Piece("Dog", "The dog in the picture")), 60, picture));
         assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "part", "prompt", "A 20 mm cube")))).orElseThrow().model3dOrder())
-                .isEqualTo(new A2AModel3dOrder(Model3dKind.PART, "A 20 mm cube", null, null));
+                Map.of("kind", "part", "pieces", List.of(Map.of("name", "Box", "prompt", "A box"), Map.of("name", "Lid", "prompt", "A lid")))))).orElseThrow().model3dOrder())
+                .isEqualTo(new A2AModel3dOrder(Model3dKind.PART,
+                        List.of(new A2AModel3dOrder.Piece("Box", "A box"), new A2AModel3dOrder.Piece("Lid", "A lid")), null, null));
         assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "video", "prompt", "A cube"))))).isEmpty();
+                Map.of("kind", "video", "pieces", List.of(Map.of("name", "Cube", "prompt", "A cube"))))))).isEmpty();
+        assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
+                Map.of("kind", "part", "pieces", List.of(Map.of("name", "Box", "prompt", "A box"), Map.of("name", "Lid"))))))).isEmpty();
     }
 }

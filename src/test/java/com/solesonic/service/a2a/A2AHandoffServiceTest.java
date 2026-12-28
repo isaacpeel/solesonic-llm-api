@@ -18,6 +18,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -144,7 +145,8 @@ class A2AHandoffServiceTest {
         verify(a2aAgentService).delegate(eq(chatId), eq("jira"), anyString(), any(), eq(files), any());
     }
 
-    private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(Model3dKind.SCULPT, "A sitting owl", 80, null);
+    private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(Model3dKind.SCULPT,
+            List.of(new A2AModel3dOrder.Piece("Owl", "A sitting owl")), 80, null);
     private static final A2AHandoff ORDERED = new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, ORDER);
 
     @Test

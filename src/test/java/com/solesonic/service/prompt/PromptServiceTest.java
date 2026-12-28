@@ -1737,7 +1737,8 @@ class PromptServiceTest {
     void stream_aModelOrderedOnThe3dExpertsCommandIsStarted() {
         AgentSlashCommand command = new AgentSlashCommand("model3d", "model3d", "3D printing expert");
         com.solesonic.model.a2a.A2AModel3dOrder order = new com.solesonic.model.a2a.A2AModel3dOrder(
-                com.solesonic.model.model3d.Model3dKind.PART, "A 20 mm cube", null, null);
+                com.solesonic.model.model3d.Model3dKind.PART,
+                List.of(new com.solesonic.model.a2a.A2AModel3dOrder.Piece("Cube", "A 20 mm cube")), null, null);
         when(slashCommandService.commands(Set.of("model3d"))).thenReturn(List.of(command));
         when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
