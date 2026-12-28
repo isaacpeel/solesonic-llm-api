@@ -1,7 +1,6 @@
 package com.solesonic.tools;
 
 import com.solesonic.exception.model3d.Model3dGenerationException;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.model3d.Model3dGenerationService;
@@ -45,8 +44,9 @@ public class Model3dGenerationTool implements LocalTool {
 
     @Tool(name = GENERATE_3D_MODEL, description = "Makes a 3D model the user can 3D print, and shows it with its STL and 3MF files when it is "
             + "ready (it takes minutes). Use it when the user wants something 3D printed, or asks for an STL, 3MF, STEP or CAD "
-            + "file or a 3D model. It always makes a new model; it cannot change an earlier one or a model file the user attached. The 3D printing expert does that: tell the user to ask for the change with /model3d. An image attached to this message is sent along "
-            + "automatically; never describe it in the prompt. "
+            + "file or a 3D model. It always makes a new model; it cannot change an earlier one or a model file the user attached. The 3D printing expert does that: tell the user to ask for the change with /model3d. Images attached to this message are sent along "
+            + "automatically; never describe them in the prompt. Several can be used for one model: up to four sides of the same object (front, left, back, right) "
+            + "for a sculpt, or any references for a part. "
             + "If the user names no object and attached no image, ask what to make instead of calling this. "
             + "For a part that has to fit something, ask one short question first if a dimension it depends on is missing, such "
             + "as the size of the pipe a clip goes on; choose every other dimension yourself. "
@@ -82,14 +82,16 @@ public class Model3dGenerationTool implements LocalTool {
         }
 
         try {
-            Generated3dModelSummary generated3dModelSummary =
+            Model3dGenerationService.Started started =
                     model3dGenerationService.start(kind, prompt, sizeMm, referenceAttachmentIds(context), userId, chatId);
 
             if (chatId != null) {
-                notificationService.emitGenerated3dModel(chatId, generated3dModelSummary);
+                notificationService.emitGenerated3dModel(chatId, started.summary());
             }
 
-            return started(kind, sizeMm).formatted(generated3dModelSummary.modelId());
+            String result = started(kind, sizeMm).formatted(started.summary().modelId());
+
+            return started.picturesLeftOut() == null ? result : result + " Also tell them: " + started.picturesLeftOut();
         } catch (Model3dGenerationException model3dGenerationException) {
             log.warn("generate_3d_model refused for chat {}: {}", chatId, model3dGenerationException.getErrorCode());
 
@@ -109,7 +111,7 @@ public class Model3dGenerationTool implements LocalTool {
         String tell = kind == Model3dKind.PART
                 ? "that it is being designed as CAD from their dimensions, which dimensions you chose yourself, and to check the finished "
                 + "measurements before printing."
-                : "that it is being sculpted from a picture, %d mm on its longest side, and that sides the picture does not show are guessed."
+                : "that it is being sculpted from a picture, %d mm on its longest side, and that sides no picture shows are guessed."
                 .formatted(sizeMm == null ? 80 : sizeMm);
 
         return """

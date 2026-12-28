@@ -9,8 +9,11 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -73,7 +76,12 @@ public class Generated3dModel {
 
     private Double heightMm;
 
-    private UUID referenceAttachmentId;
+    /**
+     * The chat attachments this model was made from or guided by; null without any.
+     */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(columnDefinition = "uuid[]")
+    private List<UUID> referenceAttachmentIds;
 
     /**
      * The earlier model this one is a change of. Null unless it is one.
@@ -209,12 +217,12 @@ public class Generated3dModel {
         this.heightMm = heightMm;
     }
 
-    public UUID getReferenceAttachmentId() {
-        return referenceAttachmentId;
+    public List<UUID> getReferenceAttachmentIds() {
+        return referenceAttachmentIds;
     }
 
-    public void setReferenceAttachmentId(UUID referenceAttachmentId) {
-        this.referenceAttachmentId = referenceAttachmentId;
+    public void setReferenceAttachmentIds(List<UUID> referenceAttachmentIds) {
+        this.referenceAttachmentIds = referenceAttachmentIds;
     }
 
     public UUID getPreviousModelId() {

@@ -70,8 +70,8 @@ public class Generated3dModelService {
      */
     @Transactional
     public Generated3dModel create(UUID userId, UUID chatId, Model3dKind kind, String prompt,
-                                   Model3dServiceClient.ProviderModel providerModel, UUID referenceAttachmentId) {
-        return createEdit(userId, chatId, kind, prompt, providerModel, referenceAttachmentId, null, null);
+                                   Model3dServiceClient.ProviderModel providerModel, List<UUID> referenceAttachmentIds) {
+        return createEdit(userId, chatId, kind, prompt, providerModel, referenceAttachmentIds, null, null);
     }
 
     /**
@@ -79,7 +79,7 @@ public class Generated3dModelService {
      */
     @Transactional
     public Generated3dModel createEdit(UUID userId, UUID chatId, Model3dKind kind, String prompt,
-                                       Model3dServiceClient.ProviderModel providerModel, UUID referenceAttachmentId,
+                                       Model3dServiceClient.ProviderModel providerModel, List<UUID> referenceAttachmentIds,
                                        UUID previousModelId, UUID sourceAttachmentId) {
         Generated3dModel generated3dModel = new Generated3dModel();
         generated3dModel.setUserId(userId);
@@ -89,7 +89,7 @@ public class Generated3dModelService {
         generated3dModel.setProviderModelId(providerModel.id());
         generated3dModel.setStatus(providerModel.modelStatus());
         generated3dModel.setProgress(providerModel.progress());
-        generated3dModel.setReferenceAttachmentId(referenceAttachmentId);
+        generated3dModel.setReferenceAttachmentIds(referenceAttachmentIds.isEmpty() ? null : referenceAttachmentIds);
         generated3dModel.setPreviousModelId(previousModelId);
         generated3dModel.setSourceAttachmentId(sourceAttachmentId);
         generated3dModel.setCreated(ZonedDateTime.now());

@@ -34,9 +34,9 @@ class Model3dOrderServiceTest {
     private final UUID pictureId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
     private final A2AModel3dOrder order = new A2AModel3dOrder(Model3dKind.SCULPT,
-            List.of(new A2AModel3dOrder.Piece("Dog", "The dog")), 60, pictureId);
+            List.of(new A2AModel3dOrder.Piece("Dog", "The dog")), 60, List.of(pictureId));
     private final A2AModel3dOrder box = new A2AModel3dOrder(Model3dKind.PART,
-            List.of(new A2AModel3dOrder.Piece("Box", "Box: open"), new A2AModel3dOrder.Piece("Lid", "Lid: flat")), null, null);
+            List.of(new A2AModel3dOrder.Piece("Box", "Box: open"), new A2AModel3dOrder.Piece("Lid", "Lid: flat")), null, List.of());
 
     @Mock
     private Model3dGenerationService model3dGenerationService;
@@ -65,7 +65,7 @@ class Model3dOrderServiceTest {
     @Test
     void anOrderedModelIsShownAndBoundToTheReply() {
         Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startPiece(Model3dKind.SCULPT, "The dog", 60, List.of(pictureId), userId, chatId, 0)).thenReturn(summary);
+        when(model3dGenerationService.startPiece(Model3dKind.SCULPT, "The dog", 60, List.of(pictureId), userId, chatId, 0)).thenReturn(started(summary, 1, 1));
 
         assertThat(model3dOrderService.start(chatId, userId, order))
                 .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.SCULPT_STARTED));
@@ -78,10 +78,10 @@ class Model3dOrderServiceTest {
     void aChangeStartsFromTheModelItNames() {
         UUID sourceId = UUID.randomUUID();
         Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startEdit("Remove the cord", sourceId, null, List.of(pictureId), userId, chatId)).thenReturn(summary);
+        when(model3dGenerationService.startEdit("Remove the cord", sourceId, null, List.of(pictureId), userId, chatId)).thenReturn(started(summary, 1, 1));
 
         assertThat(model3dOrderService.start(chatId, userId, new A2AModel3dOrder(null,
-                List.of(new A2AModel3dOrder.Piece("Rest", "Remove the cord")), null, pictureId, sourceId, null)))
+                List.of(new A2AModel3dOrder.Piece("Rest", "Remove the cord")), null, List.of(pictureId), sourceId, null)))
                 .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.EDIT_STARTED));
 
         verify(notificationService).emitGenerated3dModel(chatId, summary);
@@ -92,8 +92,8 @@ class Model3dOrderServiceTest {
     void everyPieceOfADesignIsStartedAndShown() {
         Generated3dModelSummary boxSummary = mock(Generated3dModelSummary.class);
         Generated3dModelSummary lidSummary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0)).thenReturn(boxSummary);
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1)).thenReturn(lidSummary);
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0)).thenReturn(started(boxSummary, 1, 1));
+        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1)).thenReturn(started(lidSummary, 1, 1));
 
         assertThat(model3dOrderService.start(chatId, userId, box))
                 .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.PIECES_STARTED.formatted(2, "1. Box\n2. Lid")));
@@ -106,7 +106,7 @@ class Model3dOrderServiceTest {
     @Test
     void aPieceThatCouldNotBeStartedIsNamedAndTheOthersAreKept() {
         when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0))
-                .thenReturn(mock(Generated3dModelSummary.class));
+                .thenReturn(started(mock(Generated3dModelSummary.class), 0, 0));
         when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1))
                 .thenThrow(new Model3dGenerationException(Model3dErrorCode.BACKEND_UNAVAILABLE));
 
@@ -116,6 +116,19 @@ class Model3dOrderServiceTest {
         assertThat(result.reply()).startsWith(Model3dOrderService.PIECES_STARTED.formatted(1, "1. Box"))
                 .endsWith(Model3dOrderService.PIECES_NOT_STARTED.formatted("1. Lid", Model3dErrorCode.BACKEND_UNAVAILABLE.userMessage()));
         verify(generated3dModelService).bind(chatId, messageId);
+    }
+
+    @Test
+    void theReplySaysWhenNotEveryPictureIsUsed() {
+        when(model3dGenerationService.startPiece(any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(started(mock(Generated3dModelSummary.class), 3, 1));
+
+        assertThat(model3dOrderService.start(chatId, userId, order).reply())
+                .startsWith(Model3dOrderService.SCULPT_STARTED).contains("1 of the 3 pictures is used");
+    }
+
+    private static Model3dGenerationService.Started started(Generated3dModelSummary summary, int attachedPictures, int usedPictures) {
+        return new Model3dGenerationService.Started(summary, attachedPictures, usedPictures);
     }
 
     @Test

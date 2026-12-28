@@ -45,8 +45,10 @@ public class Model3dServiceClient {
     private static final String IMAGES = "/images/generations";
     private static final String MODEL_PREFIX = "solesonic-3d-";
     private static final String INVALID_IMAGE = "invalid_image";
+    private static final String DIFFERENT_OBJECTS = "different_objects";
     private static final String INVALID_SOURCE = "invalid_source";
     private static final String MODEL = "/v1/3d-models/{id}";
+    private static final String PICTURES = "/v1/pictures";
     private static final String SOURCES = "/v1/sources?format={format}";
 
     private final RestClient restClient;
@@ -78,21 +80,21 @@ public class Model3dServiceClient {
     /**
      * Queues a model, which charges the user's key, and returns the job as accepted.
      *
-     * @param sizeMm the longest side of a sculpt, or null for the service's default
-     * @param image  the picture to work from, or null
+     * @param sizeMm     the longest side of a sculpt, or null for the service's default
+     * @param picturesId the pictures to work from, from {@link #uploadPictures}, or null
      */
-    public ProviderModel create(Model3dKind kind, String prompt, Integer sizeMm, byte[] image, String user, LlmApiKey llmApiKey) {
-        return create(new ModelRequest(MODEL_PREFIX + kind.value(), prompt, sizeMm, user, image, null), llmApiKey);
+    public ProviderModel create(Model3dKind kind, String prompt, Integer sizeMm, UUID picturesId, String user, LlmApiKey llmApiKey) {
+        return create(new ModelRequest(MODEL_PREFIX + kind.value(), prompt, sizeMm, user, picturesId, null), llmApiKey);
     }
 
     /**
      * Queues a change to a model, which charges the user's key what a part costs.
      *
-     * @param sourceId the model to change, from {@link #upload}
-     * @param image    a picture that shows what is meant, or null
+     * @param sourceId   the model to change, from {@link #upload}
+     * @param picturesId pictures that show what is meant, from {@link #uploadPictures}, or null
      */
-    public ProviderModel createEdit(String prompt, UUID sourceId, byte[] image, String user, LlmApiKey llmApiKey) {
-        return create(new ModelRequest(MODEL_PREFIX + Model3dKind.PART.value(), prompt, null, user, image, sourceId), llmApiKey);
+    public ProviderModel createEdit(String prompt, UUID sourceId, UUID picturesId, String user, LlmApiKey llmApiKey) {
+        return create(new ModelRequest(MODEL_PREFIX + Model3dKind.PART.value(), prompt, null, user, picturesId, sourceId), llmApiKey);
     }
 
     /**
@@ -106,6 +108,19 @@ public class Model3dServiceClient {
                 .body(model)
                 .retrieve()
                 .body(Source.class)).id();
+    }
+
+    /**
+     * Hands over the pictures to work from. Free, and refused when they can't be used, so that costs the user nothing. Directly to
+     * the service, as a model is: several photos can be larger than the proxy in front of LiteLLM lets through.
+     */
+    public Pictures uploadPictures(Model3dKind kind, List<byte[]> images) {
+        return call(() -> restClient.post()
+                .uri(PICTURES)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new PicturesRequest(kind.value(), images))
+                .retrieve()
+                .body(Pictures.class));
     }
 
     private ProviderModel create(ModelRequest modelRequest, LlmApiKey llmApiKey) {
@@ -193,6 +208,10 @@ public class Model3dServiceClient {
     private static Model3dErrorCode refused(ProviderError providerError) {
         String said = providerError == null ? "" : providerError.code() + " " + providerError.message();
 
+        if (said.contains(DIFFERENT_OBJECTS)) {
+            return Model3dErrorCode.DIFFERENT_OBJECTS;
+        }
+
         if (said.contains(INVALID_IMAGE)) {
             return Model3dErrorCode.INVALID_REFERENCE_IMAGE;
         }
@@ -232,11 +251,24 @@ public class Model3dServiceClient {
     }
 
     /**
-     * @param image  sent as base64
-     * @param source the id of the model to change, or null
+     * @param used how many of the pictures the model will be made from: fewer than were sent when a sculpt can't combine them all
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Pictures(UUID id, int used) {
+    }
+
+    /**
+     * @param images sent as base64
+     */
+    record PicturesRequest(String kind, List<byte[]> images) {
+    }
+
+    /**
+     * @param pictures the id of the pictures to work from, or null
+     * @param source   the id of the model to change, or null
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ModelRequest(String model, String prompt, @JsonProperty("size_mm") Integer sizeMm, String user, byte[] image,
+    record ModelRequest(String model, String prompt, @JsonProperty("size_mm") Integer sizeMm, String user, UUID pictures,
                         UUID source) {
     }
 

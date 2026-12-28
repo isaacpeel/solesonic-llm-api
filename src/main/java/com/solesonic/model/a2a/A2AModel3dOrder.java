@@ -13,15 +13,15 @@ import java.util.UUID;
  * @param kind               null for a change
  * @param pieces             at least one, the main one first
  * @param sizeMm             a sculpt's longest side, or null for the default
- * @param attachmentId       the picture it is made from, or null for none
+ * @param attachmentIds      the pictures it is made from, empty for none
  * @param sourceModelId      the earlier model to change, or null
  * @param sourceAttachmentId the uploaded model file to change, or null
  */
-public record A2AModel3dOrder(@Nullable Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, @Nullable UUID attachmentId,
+public record A2AModel3dOrder(@Nullable Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, List<UUID> attachmentIds,
                               @Nullable UUID sourceModelId, @Nullable UUID sourceAttachmentId) {
 
-    public A2AModel3dOrder(Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, @Nullable UUID attachmentId) {
-        this(kind, pieces, sizeMm, attachmentId, null, null);
+    public A2AModel3dOrder(Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, List<UUID> attachmentIds) {
+        this(kind, pieces, sizeMm, attachmentIds, null, null);
     }
 
     public boolean isEdit() {

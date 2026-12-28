@@ -12,6 +12,11 @@ public enum Model3dErrorCode {
     INVALID_REFERENCE_IMAGE("That image could not be used. Use a PNG, JPEG or WebP image."),
 
     /**
+     * The pictures for one sculpt show more than one object.
+     */
+    DIFFERENT_OBJECTS("Those pictures show different objects. Send pictures of one object at a time."),
+
+    /**
      * The model to change is gone, or is no closed solid.
      */
     INVALID_SOURCE_MODEL("That 3D model could not be read. Use an STL, 3MF or STEP file of a closed solid, or a finished model of this chat."),

@@ -25,9 +25,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -63,21 +65,45 @@ class Model3dGenerationServiceTest {
     }
 
     @Test
-    void sendsTheAttachedPictureAndTheSizeOfASculptOnTheUsersOwnKey() {
+    void sendsEveryAttachedPictureAndTheSizeOfASculptOnTheUsersOwnKey() {
         LlmApiKey llmApiKey = new LlmApiKey("sk-ada");
         when(userLlmKeyService.requireKey(USER)).thenReturn(llmApiKey);
-        ChatAttachment attachment = new ChatAttachment();
-        attachment.setId(UUID.randomUUID());
-        attachment.setFileData(new byte[]{1, 2});
+        ChatAttachment front = picture(1);
+        ChatAttachment back = picture(2);
+        List<UUID> pictureIds = List.of(front.getId(), back.getId());
+        UUID uploadId = UUID.randomUUID();
         Model3dServiceClient.ProviderModel providerModel = new Model3dServiceClient.ProviderModel(UUID.randomUUID(), "queued", 0, null, null, null);
-        when(referenceImageResolver.usableAttachments(USER, List.of(attachment.getId()))).thenReturn(List.of(attachment));
-        when(model3dServiceClient.create(Model3dKind.SCULPT, "a dragon", 120, attachment.getFileData(), "ada", llmApiKey)).thenReturn(providerModel);
-        when(generated3dModelService.create(USER, CHAT, Model3dKind.SCULPT, "a dragon", providerModel, attachment.getId()))
+        when(referenceImageResolver.usableAttachments(USER, pictureIds)).thenReturn(List.of(front, back));
+        when(model3dServiceClient.uploadPictures(Model3dKind.SCULPT, List.of(front.getFileData(), back.getFileData())))
+                .thenReturn(new Model3dServiceClient.Pictures(uploadId, 1));
+        when(model3dServiceClient.create(Model3dKind.SCULPT, "a dragon", 120, uploadId, "ada", llmApiKey)).thenReturn(providerModel);
+        when(generated3dModelService.create(USER, CHAT, Model3dKind.SCULPT, "a dragon", providerModel, pictureIds))
                 .thenReturn(new Generated3dModel());
 
-        model3dGenerationService.start(Model3dKind.SCULPT, " a dragon ", 120, List.of(attachment.getId()), USER, CHAT);
+        Model3dGenerationService.Started started = model3dGenerationService.start(Model3dKind.SCULPT, " a dragon ", 120, pictureIds, USER, CHAT);
 
         verify(generated3dModelService).summary(any());
+        assertThat(started.picturesLeftOut()).startsWith("1 of the 2 pictures is used");
+    }
+
+    @Test
+    void refusedPicturesAreNeverOrdered() {
+        ChatAttachment dog = picture(1);
+        when(referenceImageResolver.usableAttachments(USER, List.of(dog.getId()))).thenReturn(List.of(dog));
+        when(model3dServiceClient.uploadPictures(any(), any())).thenThrow(new Model3dGenerationException(Model3dErrorCode.DIFFERENT_OBJECTS));
+
+        assertThatThrownBy(() -> model3dGenerationService.start(Model3dKind.SCULPT, "a dog", null, List.of(dog.getId()), USER, CHAT))
+                .isInstanceOf(Model3dGenerationException.class);
+
+        verify(model3dServiceClient, never()).create(any(), any(), any(), any(), any(), any());
+    }
+
+    private static ChatAttachment picture(int content) {
+        ChatAttachment attachment = new ChatAttachment();
+        attachment.setId(UUID.randomUUID());
+        attachment.setFileData(new byte[]{(byte) content});
+
+        return attachment;
     }
 
     @Test
@@ -124,7 +150,7 @@ class Model3dGenerationServiceTest {
             model3dGenerationService.startEdit(" Remove the cord ", modelId, null, List.of(), USER, CHAT);
 
             verify(model3dServiceClient).createEdit("Remove the cord", sourceId, null, "ada", llmApiKey);
-            verify(generated3dModelService).createEdit(USER, CHAT, kind, "Remove the cord", null, null, modelId, null);
+            verify(generated3dModelService).createEdit(USER, CHAT, kind, "Remove the cord", null, List.of(), modelId, null);
         }
     }
 
@@ -139,7 +165,7 @@ class Model3dGenerationServiceTest {
         model3dGenerationService.startEdit("Remove the cord", null, upload.getId(), List.of(), USER, CHAT);
 
         verify(model3dServiceClient).upload(upload.getFileData(), Model3dFormat.STL);
-        verify(generated3dModelService).createEdit(USER, CHAT, Model3dKind.SCULPT, "Remove the cord", null, null, null, upload.getId());
+        verify(generated3dModelService).createEdit(USER, CHAT, Model3dKind.SCULPT, "Remove the cord", null, List.of(), null, upload.getId());
     }
 
     @Test
@@ -160,12 +186,12 @@ class Model3dGenerationServiceTest {
     private void refusedEdit(UUID modelId, UUID attachmentId, Model3dErrorCode errorCode) {
         assertThatThrownBy(() -> model3dGenerationService.startEdit("Remove the cord", modelId, attachmentId, List.of(), USER, CHAT))
                 .isInstanceOfSatisfying(Model3dGenerationException.class,
-                        exception -> org.assertj.core.api.Assertions.assertThat(exception.getErrorCode()).isEqualTo(errorCode));
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(errorCode));
     }
 
     private void refused(String prompt, Integer sizeMm, Model3dErrorCode errorCode) {
         assertThatThrownBy(() -> model3dGenerationService.start(Model3dKind.SCULPT, prompt, sizeMm, List.of(), USER, CHAT))
                 .isInstanceOfSatisfying(Model3dGenerationException.class,
-                        exception -> org.assertj.core.api.Assertions.assertThat(exception.getErrorCode()).isEqualTo(errorCode));
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(errorCode));
     }
 }

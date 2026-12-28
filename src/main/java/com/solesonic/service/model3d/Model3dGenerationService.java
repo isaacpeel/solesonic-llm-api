@@ -20,7 +20,6 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -66,11 +65,11 @@ public class Model3dGenerationService {
     }
 
     /**
-     * The first usable image attached to the message is what a sculpt is made from, or a part's reference picture.
+     * The usable images attached to the message are what a sculpt is made from, or a part's reference pictures.
      *
      * @param sizeMm the longest side of a sculpt, or null for the default; ignored for a part, whose prompt holds its dimensions
      */
-    public Generated3dModelSummary start(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
+    public Started start(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
                                          UUID userId, UUID chatId) {
         return startPiece(kind, prompt, sizeMm, referenceAttachmentIds, userId, chatId, 0);
     }
@@ -78,7 +77,7 @@ public class Model3dGenerationService {
     /**
      * As {@link #start}, for one piece of a design: the {@code startedPieces} before it don't count against the user's limit.
      */
-    public Generated3dModelSummary startPiece(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
+    public Started startPiece(Model3dKind kind, String prompt, Integer sizeMm, List<UUID> referenceAttachmentIds,
                                               UUID userId, UUID chatId, int startedPieces) {
         String trimmedPrompt = requirePrompt(prompt);
         Integer sculptSizeMm = kind == Model3dKind.SCULPT ? sizeMm : null;
@@ -89,15 +88,16 @@ public class Model3dGenerationService {
 
         requireRoom(userId, startedPieces);
 
-        Optional<ChatAttachment> attachment = picture(userId, referenceAttachmentIds);
+        LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
+        Pictures pictures = pictures(kind, userId, referenceAttachmentIds);
 
         Model3dServiceClient.ProviderModel providerModel = model3dServiceClient.create(kind, trimmedPrompt, sculptSizeMm,
-                attachment.map(ChatAttachment::getFileData).orElse(null), username(userId), userLlmKeyService.requireKey(userId));
+                pictures.id(), username(userId), llmApiKey);
 
         Generated3dModel generated3dModel = generated3dModelService.create(userId, chatId, kind, trimmedPrompt, providerModel,
-                attachment.map(ChatAttachment::getId).orElse(null));
+                pictures.attachmentIds());
 
-        return generated3dModelService.summary(generated3dModel);
+        return new Started(generated3dModelService.summary(generated3dModel), pictures.attachmentIds().size(), pictures.used());
     }
 
     /**
@@ -105,25 +105,42 @@ public class Model3dGenerationService {
      * {@code sourceAttachmentId} they uploaded, whichever is given. CAD stays CAD, so it is recorded as a part; triangles, which come
      * without a STEP file, as a sculpt.
      */
-    public Generated3dModelSummary startEdit(String prompt, UUID previousModelId, UUID sourceAttachmentId,
+    public Started startEdit(String prompt, UUID previousModelId, UUID sourceAttachmentId,
                                              List<UUID> referenceAttachmentIds, UUID userId, UUID chatId) {
         String trimmedPrompt = requirePrompt(prompt);
 
         requireRoom(userId, 0);
 
         Source source = previousModelId == null ? uploaded(sourceAttachmentId, userId) : earlier(previousModelId, userId);
-        Optional<ChatAttachment> attachment = picture(userId, referenceAttachmentIds);
         LlmApiKey llmApiKey = userLlmKeyService.requireKey(userId);
+        Pictures pictures = pictures(Model3dKind.PART, userId, referenceAttachmentIds);
         UUID sourceId = model3dServiceClient.upload(source.data(), source.format());
 
         Model3dServiceClient.ProviderModel providerModel = model3dServiceClient.createEdit(trimmedPrompt, sourceId,
-                attachment.map(ChatAttachment::getFileData).orElse(null), username(userId), llmApiKey);
+                pictures.id(), username(userId), llmApiKey);
 
         Generated3dModel generated3dModel = generated3dModelService.createEdit(userId, chatId,
                 source.format() == Model3dFormat.STEP ? Model3dKind.PART : Model3dKind.SCULPT, trimmedPrompt, providerModel,
-                attachment.map(ChatAttachment::getId).orElse(null), previousModelId, sourceAttachmentId);
+                pictures.attachmentIds(), previousModelId, sourceAttachmentId);
 
-        return generated3dModelService.summary(generated3dModel);
+        return new Started(generated3dModelService.summary(generated3dModel), pictures.attachmentIds().size(), pictures.used());
+    }
+
+    /**
+     * @param attachedPictures how many usable pictures came with the request
+     * @param usedPictures     how many of them the model is made from: fewer when a sculpt can't combine them all
+     */
+    public record Started(Generated3dModelSummary summary, int attachedPictures, int usedPictures) {
+
+        /**
+         * What to tell the user about pictures that are not used, or null when all of them are.
+         */
+        public String picturesLeftOut() {
+            return usedPictures < attachedPictures
+                    ? "%d of the %d pictures %s used. The others show the same side again, or an angle that can't be combined."
+                    .formatted(usedPictures, attachedPictures, usedPictures == 1 ? "is" : "are")
+                    : null;
+        }
     }
 
     private record Source(byte[] data, Model3dFormat format) {
@@ -168,8 +185,23 @@ public class Model3dGenerationService {
         }
     }
 
-    private Optional<ChatAttachment> picture(UUID userId, List<UUID> referenceAttachmentIds) {
-        return referenceImageResolver.usableAttachments(userId, referenceAttachmentIds).stream().findFirst();
+    /**
+     * @param id the uploaded pictures, or null without any
+     */
+    private record Pictures(UUID id, int used, List<UUID> attachmentIds) {
+    }
+
+    private Pictures pictures(Model3dKind kind, UUID userId, List<UUID> referenceAttachmentIds) {
+        List<ChatAttachment> attachments = referenceImageResolver.usableAttachments(userId, referenceAttachmentIds);
+
+        if (attachments.isEmpty()) {
+            return new Pictures(null, 0, List.of());
+        }
+
+        Model3dServiceClient.Pictures uploaded = model3dServiceClient.uploadPictures(kind,
+                attachments.stream().map(ChatAttachment::getFileData).toList());
+
+        return new Pictures(uploaded.id(), uploaded.used(), attachments.stream().map(ChatAttachment::getId).toList());
     }
 
     private String username(UUID userId) {

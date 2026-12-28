@@ -22,7 +22,7 @@ import java.util.UUID;
  * {"handoff": {"action": "transfer", "agent": "jira", "reason": "intent", "carry": {"message": "..."}}}
  * {"handoff": {"action": "release", "summary": "..."}}
  * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "pieces": [{"name": "...", "prompt": "..."}],
- *                                                         "sizeMm": 80, "attachmentId": "..."}}}
+ *                                                         "sizeMm": 80, "attachmentIds": ["..."]}}}
  * {"handoff": {"action": "generate_3d_model", "model3d": {"pieces": [{"name": "...", "prompt": "the change"}], "sourceModelId": "..."}}}
  * </pre>
  * The last one changes a model that exists; {@code sourceAttachmentId} in place of {@code sourceModelId} names a file the user uploaded.
@@ -89,7 +89,7 @@ public final class A2AHandoffExtension {
         A2AModel3dOrder order;
 
         try {
-            order = new A2AModel3dOrder(kind, pieces, sizeMm, id(model3d.get("attachmentId")),
+            order = new A2AModel3dOrder(kind, pieces, sizeMm, attachmentIds(model3d),
                     id(model3d.get("sourceModelId")), id(model3d.get("sourceAttachmentId")));
         } catch (IllegalArgumentException _) {
             return Optional.empty();
@@ -100,6 +100,19 @@ public final class A2AHandoffExtension {
                 : kind != null && !pieces.isEmpty();
 
         return usable ? Optional.of(order) : Optional.empty();
+    }
+
+    /**
+     * An expert from before a model could have several pictures sends {@code attachmentId}.
+     */
+    private static List<UUID> attachmentIds(Map<?, ?> model3d) {
+        if (model3d.get("attachmentIds") instanceof List<?> values) {
+            return values.stream().map(value -> UUID.fromString(String.valueOf(value))).toList();
+        }
+
+        UUID attachmentId = id(model3d.get("attachmentId"));
+
+        return attachmentId == null ? List.of() : List.of(attachmentId);
     }
 
     private static UUID id(Object value) {

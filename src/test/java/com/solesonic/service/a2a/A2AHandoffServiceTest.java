@@ -146,7 +146,7 @@ class A2AHandoffServiceTest {
     }
 
     private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(Model3dKind.SCULPT,
-            List.of(new A2AModel3dOrder.Piece("Owl", "A sitting owl")), 80, null);
+            List.of(new A2AModel3dOrder.Piece("Owl", "A sitting owl")), 80, java.util.List.of());
     private static final A2AHandoff ORDERED = new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, ORDER);
 
     @Test

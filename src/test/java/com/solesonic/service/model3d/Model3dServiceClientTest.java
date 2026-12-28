@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class Model3dServiceClientTest {
 
     private static final UUID ID = UUID.fromString("00000000-0000-0000-0000-0000000000d1");
+    private static final UUID PICTURES_ID = UUID.fromString("00000000-0000-0000-0000-0000000000d2");
 
     private HttpServer httpServer;
     private Model3dServiceClient model3dServiceClient;
@@ -68,14 +70,27 @@ class Model3dServiceClientTest {
                 {"created": 1, "data": [{"url": "%s", "b64_json": null}]}""".formatted(ID);
 
         Model3dServiceClient.ProviderModel providerModel =
-                model3dServiceClient.create(Model3dKind.SCULPT, "a dragón", 120, "PNG".getBytes(StandardCharsets.UTF_8), "ada", new LlmApiKey("sk-ada"));
+                model3dServiceClient.create(Model3dKind.SCULPT, "a dragón", 120, PICTURES_ID, "ada", new LlmApiKey("sk-ada"));
 
         assertThat(providerModel.id()).isEqualTo(ID);
         assertThat(providerModel.modelStatus()).isEqualTo(Model3dStatus.QUEUED);
         assertThat(request).isEqualTo("POST /v1/images/generations");
         assertThat(authorization).isEqualTo("Bearer sk-ada");
         assertThat(body).contains("\"model\":\"solesonic-3d-sculpt\"").contains("a dragón").contains("\"size_mm\":120")
-                .contains("\"user\":\"ada\"").contains("\"image\":\"UE5H\"");
+                .contains("\"user\":\"ada\"").contains("\"pictures\":\"" + PICTURES_ID + "\"");
+    }
+
+    @Test
+    void uploadsPicturesDirectlyAsBase64() {
+        answer = """
+                {"id": "%s", "used": 1}""".formatted(PICTURES_ID);
+
+        assertThat(model3dServiceClient.uploadPictures(Model3dKind.SCULPT,
+                List.of("PNG".getBytes(StandardCharsets.UTF_8), "JPG".getBytes(StandardCharsets.UTF_8))))
+                .isEqualTo(new Model3dServiceClient.Pictures(PICTURES_ID, 1));
+        assertThat(request).isEqualTo("POST /v1/pictures");
+        assertThat(authorization).isEqualTo("Bearer secret");
+        assertThat(body).contains("\"kind\":\"sculpt\"").contains("\"images\":[\"UE5H\",\"SlBH\"]");
     }
 
     @Test
@@ -92,7 +107,7 @@ class Model3dServiceClientTest {
         model3dServiceClient.createEdit("Remove the cord", ID, null, "ada", new LlmApiKey("sk-ada"));
         assertThat(request).isEqualTo("POST /v1/images/generations");
         assertThat(authorization).isEqualTo("Bearer sk-ada");
-        assertThat(body).contains("\"model\":\"solesonic-3d-part\"").contains("\"source\":\"" + ID + "\"").doesNotContain("size_mm").doesNotContain("image");
+        assertThat(body).contains("\"model\":\"solesonic-3d-part\"").contains("\"source\":\"" + ID + "\"").doesNotContain("size_mm").doesNotContain("pictures");
     }
 
     @Test
@@ -126,6 +141,9 @@ class Model3dServiceClientTest {
         answer = """
                 {"error": {"code": "400", "message": "litellm.BadRequestError: OpenAIException - invalid_image: x"}}""";
         fails(400, Model3dErrorCode.INVALID_REFERENCE_IMAGE);
+        answer = """
+                {"error": {"code": "different_objects", "message": "different_objects: The pictures show different objects."}}""";
+        fails(400, Model3dErrorCode.DIFFERENT_OBJECTS);
         answer = """
                 {"error": {"code": "invalid_source", "message": "the model is not a closed solid"}}""";
         fails(400, Model3dErrorCode.INVALID_SOURCE_MODEL);

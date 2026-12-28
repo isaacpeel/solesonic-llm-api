@@ -52,21 +52,22 @@ class Model3dGenerationToolTest {
     @Test
     void aModelCallsJsonStartsAPartAndAnnouncesIt() {
         Generated3dModelSummary summary = summary(Model3dKind.PART);
-        when(model3dGenerationService.start(Model3dKind.PART, "a 60 x 40 mm plate", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary);
+        when(model3dGenerationService.start(Model3dKind.PART, "a 60 x 40 mm plate", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(started(summary, 1, 1));
 
         ToolCallback toolCallback = ToolCallbacks.from(model3dGenerationTool)[0];
         String result = toolCallback.call("""
                 {"kind": "part", "prompt": "a 60 x 40 mm plate"}""", context(true));
 
         verify(notificationService).emitGenerated3dModel(CHAT, summary);
-        assertThat(result).contains("has been started").contains(summary.modelId().toString()).contains("CAD").contains("You cannot see it");
+        assertThat(result).contains("has been started").contains(summary.modelId().toString()).contains("CAD").contains("You cannot see it")
+                .doesNotContain("pictures");
         assertThat(toolCallback.getToolDefinition().inputSchema()).containsIgnoringCase("\"sculpt\"").containsIgnoringCase("\"part\"");
     }
 
     @Test
     void acceptsTheKindInCapitalsAsTheSchemaOffersIt() {
         Generated3dModelSummary summary = summary(Model3dKind.SCULPT);
-        when(model3dGenerationService.start(Model3dKind.SCULPT, "a french fry", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(summary);
+        when(model3dGenerationService.start(Model3dKind.SCULPT, "a french fry", null, List.of(ATTACHMENT), USER, CHAT)).thenReturn(started(summary, 1, 1));
 
         String result = ToolCallbacks.from(model3dGenerationTool)[0].call("""
                 {"kind": "SCULPT", "prompt": "a french fry"}""", context(true));
@@ -76,9 +77,9 @@ class Model3dGenerationToolTest {
 
     @Test
     void tellsTheModelTheSizeOfASculpt() {
-        when(model3dGenerationService.start(any(), any(), any(), any(), any(), any())).thenReturn(summary(Model3dKind.SCULPT));
+        when(model3dGenerationService.start(any(), any(), any(), any(), any(), any())).thenReturn(started(summary(Model3dKind.SCULPT), 4, 3));
 
-        assertThat(model3dGenerationTool.generate3dModel(Model3dKind.SCULPT, "a dragon", null, context(true))).contains("80 mm");
+        assertThat(model3dGenerationTool.generate3dModel(Model3dKind.SCULPT, "a dragon", null, context(true))).contains("80 mm").contains("3 of the 4 pictures are used");
         assertThat(model3dGenerationTool.generate3dModel(Model3dKind.SCULPT, "a dragon", 120, context(true))).contains("120 mm");
     }
 
@@ -97,6 +98,10 @@ class Model3dGenerationToolTest {
         assertThat(model3dGenerationTool.generate3dModel(Model3dKind.PART, "a box", null, context(false))).contains("could not be started");
         assertThat(model3dGenerationTool.generate3dModel(null, "a box", null, context(true))).contains("kind must be");
         verifyNoInteractions(model3dGenerationService);
+    }
+
+    private static Model3dGenerationService.Started started(Generated3dModelSummary summary, int attachedPictures, int usedPictures) {
+        return new Model3dGenerationService.Started(summary, attachedPictures, usedPictures);
     }
 
     private static ToolContext context(boolean withUser) {

@@ -32,7 +32,7 @@ public final class AttachmentContextFormatter {
     private static final String REFERENCE_HEADER =
             "The user attached %d image(s) to the message that follows: %s. They are inputs for the image, video or 3D model the "
             + "user wants created, edited or animated, and are sent automatically to " + GENERATE_IMAGE + " as reference "
-            + "images, to " + GENERATE_VIDEO + " as the video's first frame or to " + GENERATE_3D_MODEL + " as its picture. You cannot see them; do not describe them, "
+            + "images, to " + GENERATE_VIDEO + " as the video's first frame or to " + GENERATE_3D_MODEL + " as its pictures. You cannot see them; do not describe them, "
             + "and do not ask the user to upload them again.";
 
     private static final String REFERENCE_HISTORY_HEADER =

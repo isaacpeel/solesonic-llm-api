@@ -3,7 +3,6 @@ package com.solesonic.service.model3d;
 import com.solesonic.exception.model3d.Model3dGenerationException;
 import com.solesonic.model.a2a.A2AModel3dOrder;
 import com.solesonic.model.chat.history.ChatMessage;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.events.NotificationService;
@@ -29,7 +28,7 @@ public class Model3dOrderService {
     static final String PART_STARTED = "I've started on it. It takes a few minutes and will appear here with its files. "
             + "Compare the finished measurements with yours before you print it.";
     static final String SCULPT_STARTED = "I've started on it. It takes a few minutes and will appear here with its files. "
-            + "Sides that the picture doesn't show are guessed, so have a look at it from all around before you print it.";
+            + "Sides that no picture shows are guessed, so have a look at it from all around before you print it.";
     static final String EDIT_STARTED = "I've started on the change. It takes a few minutes, and the changed model will appear here with its files. "
             + "The earlier one stays as it is. Look at it from all around before you print it.";
     static final String PIECES_STARTED = "I've started on %d pieces, one after another. Each takes a few minutes and will appear here "
@@ -85,15 +84,18 @@ public class Model3dOrderService {
     private Result generate(UUID chatId, UUID userId, A2AModel3dOrder order) {
         List<A2AModel3dOrder.Piece> started = new ArrayList<>();
         String failure = null;
+        String picturesLeftOut = null;
 
         for (A2AModel3dOrder.Piece piece : order.pieces()) {
-            failure = generate(chatId, userId, order, piece, started.size());
+            Outcome outcome = generate(chatId, userId, order, piece, started.size());
+            failure = outcome.failure();
 
             if (failure != null) {
                 break;
             }
 
             started.add(piece);
+            picturesLeftOut = outcome.picturesLeftOut();
         }
 
         if (started.isEmpty()) {
@@ -105,7 +107,9 @@ public class Model3dOrderService {
         }
 
         if (order.pieces().size() == 1) {
-            return new Result(true, order.kind() == Model3dKind.PART ? PART_STARTED : SCULPT_STARTED);
+            String reply = order.kind() == Model3dKind.PART ? PART_STARTED : SCULPT_STARTED;
+
+            return new Result(true, picturesLeftOut == null ? reply : reply + "\n\n" + picturesLeftOut);
         }
 
         String reply = PIECES_STARTED.formatted(started.size(), numbered(started));
@@ -119,30 +123,32 @@ public class Model3dOrderService {
     }
 
     /**
-     * @return why the piece could not be started, for the user, or null when it is being made
+     * @param failure         why the piece could not be started, for the user, or null when it is being made
+     * @param picturesLeftOut what to tell the user about pictures that are not used, or null
      */
-    private String generate(UUID chatId, UUID userId, A2AModel3dOrder order, A2AModel3dOrder.Piece piece, int startedPieces) {
-        List<UUID> referenceAttachmentIds = order.attachmentId() == null ? List.of() : List.of(order.attachmentId());
+    private record Outcome(String failure, String picturesLeftOut) {
+    }
 
+    private Outcome generate(UUID chatId, UUID userId, A2AModel3dOrder order, A2AModel3dOrder.Piece piece, int startedPieces) {
         try {
-            Generated3dModelSummary generated3dModelSummary = order.isEdit()
+            Model3dGenerationService.Started started = order.isEdit()
                     ? model3dGenerationService.startEdit(piece.prompt(), order.sourceModelId(), order.sourceAttachmentId(),
-                            referenceAttachmentIds, userId, chatId)
+                            order.attachmentIds(), userId, chatId)
                     : model3dGenerationService.startPiece(order.kind(), piece.prompt(),
-                            order.sizeMm(), referenceAttachmentIds, userId, chatId, startedPieces);
+                            order.sizeMm(), order.attachmentIds(), userId, chatId, startedPieces);
 
-            notificationService.emitGenerated3dModel(chatId, generated3dModelSummary);
+            notificationService.emitGenerated3dModel(chatId, started.summary());
 
-            return null;
+            return new Outcome(null, started.picturesLeftOut());
         } catch (Model3dGenerationException model3dGenerationException) {
             log.warn("The 3D model approved in chat {} was refused: {}", chatId, model3dGenerationException.getErrorCode());
 
-            return model3dGenerationException.getErrorCode().userMessage();
+            return new Outcome(model3dGenerationException.getErrorCode().userMessage(), null);
         } catch (RuntimeException runtimeException) {
             log.error("The 3D model approved in chat {} was not started: {}", chatId, runtimeException.getClass().getName());
             log.debug("3D model order failure detail", runtimeException);
 
-            return NOT_STARTED;
+            return new Outcome(NOT_STARTED, null);
         }
     }
 
