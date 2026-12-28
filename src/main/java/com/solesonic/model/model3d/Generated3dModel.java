@@ -59,6 +59,12 @@ public class Generated3dModel {
     private Model3dErrorCode errorCode;
 
     /**
+     * What the 3D service said was wrong, shown in place of the text of {@link #errorCode}. Null when that text says it all.
+     */
+    @Column(columnDefinition = "TEXT")
+    private String errorDetail;
+
+    /**
      * The measured size along X, Y and Z as the model stands on the print bed. Null until completed.
      */
     private Double widthMm;
@@ -169,6 +175,14 @@ public class Generated3dModel {
 
     public void setErrorCode(Model3dErrorCode errorCode) {
         this.errorCode = errorCode;
+    }
+
+    public String getErrorDetail() {
+        return errorDetail;
+    }
+
+    public void setErrorDetail(String errorDetail) {
+        this.errorDetail = errorDetail;
     }
 
     public Double getWidthMm() {

@@ -88,7 +88,11 @@ public class Model3dJobPoller {
                 String providerErrorCode = providerModel.error() == null ? null : providerModel.error().code();
 
                 log.warn("3D model {} failed in the 3D service: {}", generated3dModel.getId(), providerErrorCode);
-                ended(generated3dModelService.fail(generated3dModel.getId(), errorCode(providerErrorCode)));
+                Model3dErrorCode errorCode = errorCode(providerErrorCode);
+                //Only a change's message says more than the code does.
+                String errorDetail = errorCode == Model3dErrorCode.EDIT_FAILED ? providerModel.error().message() : null;
+
+                ended(generated3dModelService.fail(generated3dModel.getId(), errorCode, errorDetail));
             }
             default -> {
                 if (providerModel.modelStatus() != generated3dModel.getStatus() || providerModel.progress() != generated3dModel.getProgress()) {

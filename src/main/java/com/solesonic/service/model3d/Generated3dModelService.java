@@ -128,9 +128,18 @@ public class Generated3dModelService {
 
     @Transactional
     public Generated3dModel fail(UUID modelId, Model3dErrorCode errorCode) {
+        return fail(modelId, errorCode, null);
+    }
+
+    /**
+     * @param errorDetail user-safe text to show in place of the error code's own, or null
+     */
+    @Transactional
+    public Generated3dModel fail(UUID modelId, Model3dErrorCode errorCode, String errorDetail) {
         Generated3dModel generated3dModel = require(modelId);
         generated3dModel.setStatus(Model3dStatus.FAILED);
         generated3dModel.setErrorCode(errorCode);
+        generated3dModel.setErrorDetail(errorDetail);
         generated3dModel.setCompleted(ZonedDateTime.now());
 
         return generated3dModelRepository.save(generated3dModel);
@@ -381,8 +390,6 @@ public class Generated3dModelService {
     }
 
     public Generated3dModelSummary summary(Generated3dModel generated3dModel) {
-        Model3dErrorCode errorCode = generated3dModel.getErrorCode();
-
         return new Generated3dModelSummary(
                 generated3dModel.getId(),
                 generated3dModel.getChatId(),
@@ -394,8 +401,8 @@ public class Generated3dModelService {
                 generated3dModel.getStatus(),
                 generated3dModel.getProgress(),
                 null,
-                errorCode,
-                errorCode == null ? null : errorCode.userMessage(),
+                generated3dModel.getErrorCode(),
+                errorMessage(generated3dModel),
                 generated3dModel.getWidthMm() == null
                         ? null
                         : List.of(generated3dModel.getWidthMm(), generated3dModel.getDepthMm(), generated3dModel.getHeightMm()),
@@ -405,6 +412,14 @@ public class Generated3dModelService {
                 generated3dModel.getName(),
                 generated3dModel.getPreviousModelId() != null || generated3dModel.getSourceAttachmentId() != null,
                 null);
+    }
+
+    private static String errorMessage(Generated3dModel generated3dModel) {
+        if (generated3dModel.getErrorDetail() != null) {
+            return generated3dModel.getErrorDetail();
+        }
+
+        return generated3dModel.getErrorCode() == null ? null : generated3dModel.getErrorCode().userMessage();
     }
 
     private void deleteAll(List<Generated3dModel> generated3dModels, String owner) {

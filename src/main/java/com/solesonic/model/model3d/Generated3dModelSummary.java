@@ -13,7 +13,7 @@ import java.util.UUID;
  * @param progress        0 to 100
  * @param progressMessage what is being done now; only on the status the client polls, while the model is pending
  * @param errorCode       why it failed; null unless failed
- * @param errorMessage    user-safe text for {@code errorCode}
+ * @param errorMessage    user-safe text for {@code errorCode}, or what the 3D service said was wrong with a change
  * @param dimensionsMm    measured width, depth and height; null until completed
  * @param name            the display name the owner set; null until renamed
  * @param edited          whether it is a change of an earlier or uploaded model

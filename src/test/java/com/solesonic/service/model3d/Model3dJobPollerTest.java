@@ -109,12 +109,23 @@ class Model3dJobPollerTest {
     void recordsAFailureWithItsCodeAndDoesNotPush() {
         Generated3dModel model = model(Model3dKind.SCULPT, ZonedDateTime.now());
         when(model3dServiceClient.retrieve(model.getProviderModelId())).thenReturn(answer("failed", 50, "not_printable"));
-        when(generated3dModelService.fail(model.getId(), Model3dErrorCode.NOT_PRINTABLE)).thenReturn(model);
+        when(generated3dModelService.fail(model.getId(), Model3dErrorCode.NOT_PRINTABLE, null)).thenReturn(model);
 
         model3dJobPoller.follow(model);
 
         verify(notificationService).emitGenerated3dModel(eq(model.getChatId()), any());
         verifyNoInteractions(pushNotificationService);
+    }
+
+    @Test
+    void recordsWhatWasWrongWithAChange() {
+        Generated3dModel model = model(Model3dKind.PART, ZonedDateTime.now());
+        when(model3dServiceClient.retrieve(model.getProviderModelId())).thenReturn(answer("failed", 74, "edit_failed"));
+        when(generated3dModelService.fail(model.getId(), Model3dErrorCode.EDIT_FAILED, "x")).thenReturn(model);
+
+        model3dJobPoller.follow(model);
+
+        verify(notificationService).emitGenerated3dModel(eq(model.getChatId()), any());
     }
 
     @Test
