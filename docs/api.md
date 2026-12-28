@@ -2473,6 +2473,8 @@ model with its own files, all on the same turn. When it is ready the user also g
 - **`GET /3d-models/{modelId}/metadata`** — the reference with live progress, for polling. Never cached.
 - **`GET /3d-models/{modelId}/content?format=stl`** — a finished file: `stl`, `3mf`, or `step` for a part.
   `400` for any other format, `404` while it is not ready or has no such file.
+- **`GET /3d-models/{modelId}/thumbnail`** — a PNG still of a finished model, drawn on first request. `409` while
+  it is not ready, `404` when it cannot be drawn.
 - **`GET /3d-models?page=0&size=20`** — the caller's own models, newest first, as a page.
 - **`PATCH /3d-models/{modelId}`** — `{"name": "..."}` sets the display name.
 - **`DELETE /3d-models/{modelId}`** — deletes the model and its files.
@@ -2481,7 +2483,7 @@ Another user's model is a `404` on all of these. The **`image-admin`** role can 
 
 - **`GET /3d-models/admin?userId=&username=&page=0&size=20`** — every user's models, with `username`; either
   filter narrows it to one user.
-- **`GET /3d-models/admin/{modelId}/content?format=stl`**, **`PATCH /3d-models/admin/{modelId}`** and
+- **`GET /3d-models/admin/{modelId}/content?format=stl`**, **`GET /3d-models/admin/{modelId}/thumbnail`**, **`PATCH /3d-models/admin/{modelId}`** and
   **`DELETE /3d-models/admin/{modelId}`** — as above, for any user's model.
 
 ```json

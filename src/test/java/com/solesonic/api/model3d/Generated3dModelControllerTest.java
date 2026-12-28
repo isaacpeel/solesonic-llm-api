@@ -26,6 +26,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -130,6 +132,7 @@ class Generated3dModelControllerTest {
 
         mockMvc.perform(get(URL + "/metadata")).andExpect(status().isNotFound());
         mockMvc.perform(get(URL + "/content")).andExpect(status().isNotFound());
+        mockMvc.perform(get(URL + "/thumbnail")).andExpect(status().isNotFound());
     }
 
     @Test
@@ -153,6 +156,40 @@ class Generated3dModelControllerTest {
         mockMvc.perform(get("/3d-models/admin")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].userId").value(USER.toString()))
                 .andExpect(jsonPath("$.content[0].username").value("ada"));
+    }
+
+    @Test
+    void drawsAThumbnailOnceAndDeletesItWithTheModel() throws Exception {
+        mockMvc.perform(get(URL + "/thumbnail")).andExpect(status().isConflict());
+
+        model.setStatus(Model3dStatus.COMPLETED);
+        Path stl = Files.write(tempDir.resolve(MODEL + ".stl"), oneTriangleStl());
+        Path thumbnail = tempDir.resolve(MODEL + ".png");
+
+        mockMvc.perform(get(URL + "/thumbnail")).andExpect(status().isOk()).andExpect(content().contentType(MediaType.IMAGE_PNG));
+        assertThat(thumbnail).isNotEmptyFile();
+
+        Files.writeString(thumbnail, "kept");
+        mockMvc.perform(get(URL + "/thumbnail")).andExpect(content().string("kept"));
+
+        when(generated3dModelRepository.findById(MODEL)).thenReturn(Optional.of(model));
+        mockMvc.perform(get("/3d-models/admin/" + MODEL + "/thumbnail")).andExpect(content().string("kept"));
+
+        Files.delete(thumbnail);
+        Files.writeString(stl, "not an STL");
+        mockMvc.perform(get(URL + "/thumbnail")).andExpect(status().isNotFound());
+
+        Files.writeString(thumbnail, "kept");
+        mockMvc.perform(delete(URL)).andExpect(status().isNoContent());
+        assertThat(tempDir).isEmptyDirectory();
+    }
+
+    private static byte[] oneTriangleStl() {
+        ByteBuffer bytes = ByteBuffer.allocate(134).order(ByteOrder.LITTLE_ENDIAN);
+        bytes.putInt(80, 1);
+        bytes.putFloat(84 + 24, 10).putFloat(84 + 36, 10).putFloat(84 + 40, 10);
+
+        return bytes.array();
     }
 
     @Test
@@ -199,8 +236,8 @@ class Generated3dModelControllerTest {
     @Test
     void theAdminPathsAreForImageAdminsOnly() {
         assertThat(Arrays.stream(Generated3dModelController.class.getDeclaredMethods())
-                .filter(method -> List.of("listAll", "contentAny", "renameAny", "deleteAny").contains(method.getName())))
-                .hasSize(4)
+                .filter(method -> List.of("listAll", "contentAny", "thumbnailAny", "renameAny", "deleteAny").contains(method.getName())))
+                .hasSize(5)
                 .allSatisfy(method -> assertThat(method.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasRole('image-admin')"));
     }
 

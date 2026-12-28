@@ -63,6 +63,14 @@ public class Generated3dModelController {
     }
 
     /**
+     * A PNG still of the caller's own finished model.
+     */
+    @GetMapping("/{modelId}/thumbnail")
+    public ResponseEntity<Resource> thumbnail(@PathVariable UUID modelId) {
+        return thumbnailResponse(generated3dModelService.thumbnail(modelId));
+    }
+
+    /**
      * The caller's own models, newest first: the gallery listing.
      */
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -108,6 +116,15 @@ public class Generated3dModelController {
     }
 
     /**
+     * A PNG still of any user's finished model.
+     */
+    @PreAuthorize("hasRole('image-admin')")
+    @GetMapping("/admin/{modelId}/thumbnail")
+    public ResponseEntity<Resource> thumbnailAny(@PathVariable UUID modelId) {
+        return thumbnailResponse(generated3dModelService.thumbnailAny(modelId));
+    }
+
+    /**
      * Renames any user's model.
      */
     @PreAuthorize("hasRole('image-admin')")
@@ -134,6 +151,13 @@ public class Generated3dModelController {
     private static Model3dFormat requireFormat(String format) {
         return Model3dFormat.of(format)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "The format must be stl, 3mf or step"));
+    }
+
+    private static ResponseEntity<Resource> thumbnailResponse(Path thumbnail) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePrivate())
+                .body(new FileSystemResource(thumbnail));
     }
 
     private static ResponseEntity<Resource> fileResponse(UUID modelId, Model3dFormat model3dFormat, Path file) {

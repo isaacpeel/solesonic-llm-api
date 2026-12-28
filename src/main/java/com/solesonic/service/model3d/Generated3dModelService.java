@@ -41,6 +41,7 @@ public class Generated3dModelService {
 
     private static final String MODELS_PATH = "/3d-models/";
     private static final String CONTENT_SUFFIX = "/content";
+    private static final String THUMBNAIL_EXTENSION = ".png";
 
     private final Generated3dModelRepository generated3dModelRepository;
     private final UserRequestContext userRequestContext;
@@ -183,6 +184,44 @@ public class Generated3dModelService {
         }
 
         return file;
+    }
+
+    /**
+     * A still of the caller's own finished model, drawn from its STL on first request and kept after that.
+     * Deliberately not transactional, like {@link #thumbnailAny}: no pooled connection is held while it is drawn.
+     */
+    public Path thumbnail(UUID modelId) {
+        return thumbnail(get(modelId));
+    }
+
+    /**
+     * A still of any user's finished model, for the {@code image-admin} role.
+     */
+    public Path thumbnailAny(UUID modelId) {
+        return thumbnail(require(modelId));
+    }
+
+    private Path thumbnail(Generated3dModel generated3dModel) {
+        UUID modelId = generated3dModel.getId();
+        Path stl = readyFile(generated3dModel, Model3dFormat.STL);
+        Path thumbnail = thumbnailPath(modelId);
+
+        if (Files.isRegularFile(thumbnail)) {
+            return thumbnail;
+        }
+
+        try {
+            StlThumbnailRenderer.render(stl, thumbnail);
+        } catch (IOException ioException) {
+            log.warn("Could not draw a thumbnail of 3D model {}: {}", modelId, ioException.getMessage());
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No thumbnail for 3D model " + modelId, ioException);
+        }
+
+        return thumbnail;
+    }
+
+    private Path thumbnailPath(UUID modelId) {
+        return storageDirectory.resolve(modelId + THUMBNAIL_EXTENSION);
     }
 
     /**
@@ -355,6 +394,12 @@ public class Generated3dModelService {
             } catch (IOException ioException) {
                 log.warn("Could not delete the {} file of 3D model {}: {}", format.value(), generated3dModel.getId(), ioException.getMessage());
             }
+        }
+
+        try {
+            Files.deleteIfExists(thumbnailPath(generated3dModel.getId()));
+        } catch (IOException ioException) {
+            log.warn("Could not delete the thumbnail of 3D model {}: {}", generated3dModel.getId(), ioException.getMessage());
         }
     }
 
