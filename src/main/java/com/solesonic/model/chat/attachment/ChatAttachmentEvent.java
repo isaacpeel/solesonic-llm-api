@@ -17,7 +17,7 @@ import java.util.UUID;
  *
  * @param reason           null when {@code described} is true, and on every document
  * @param indexed          whether a document attachment's text reached the vector store
- * @param extractionReason null when {@code indexed} is true, and on every image
+ * @param extractionReason null when {@code indexed} is true, and on every image and 3D model
  * @param chunkCount       how many chunks a document was indexed as, null when it was not
  */
 public record ChatAttachmentEvent(UUID attachmentId,

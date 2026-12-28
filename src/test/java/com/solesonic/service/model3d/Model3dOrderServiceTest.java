@@ -75,6 +75,20 @@ class Model3dOrderServiceTest {
     }
 
     @Test
+    void aChangeStartsFromTheModelItNames() {
+        UUID sourceId = UUID.randomUUID();
+        Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
+        when(model3dGenerationService.startEdit("Remove the cord", sourceId, null, List.of(pictureId), userId, chatId)).thenReturn(summary);
+
+        assertThat(model3dOrderService.start(chatId, userId, new A2AModel3dOrder(null,
+                List.of(new A2AModel3dOrder.Piece("Rest", "Remove the cord")), null, pictureId, sourceId, null)))
+                .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.EDIT_STARTED));
+
+        verify(notificationService).emitGenerated3dModel(chatId, summary);
+        verify(generated3dModelService).bind(chatId, messageId);
+    }
+
+    @Test
     void everyPieceOfADesignIsStartedAndShown() {
         Generated3dModelSummary boxSummary = mock(Generated3dModelSummary.class);
         Generated3dModelSummary lidSummary = mock(Generated3dModelSummary.class);

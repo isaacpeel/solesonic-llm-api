@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -70,6 +71,16 @@ public class Generated3dModelService {
     @Transactional
     public Generated3dModel create(UUID userId, UUID chatId, Model3dKind kind, String prompt,
                                    Model3dServiceClient.ProviderModel providerModel, UUID referenceAttachmentId) {
+        return createEdit(userId, chatId, kind, prompt, providerModel, referenceAttachmentId, null, null);
+    }
+
+    /**
+     * As {@link #create}, for a change of an earlier model or of an uploaded one: one of the last two is set.
+     */
+    @Transactional
+    public Generated3dModel createEdit(UUID userId, UUID chatId, Model3dKind kind, String prompt,
+                                       Model3dServiceClient.ProviderModel providerModel, UUID referenceAttachmentId,
+                                       UUID previousModelId, UUID sourceAttachmentId) {
         Generated3dModel generated3dModel = new Generated3dModel();
         generated3dModel.setUserId(userId);
         generated3dModel.setChatId(chatId);
@@ -79,6 +90,8 @@ public class Generated3dModelService {
         generated3dModel.setStatus(providerModel.modelStatus());
         generated3dModel.setProgress(providerModel.progress());
         generated3dModel.setReferenceAttachmentId(referenceAttachmentId);
+        generated3dModel.setPreviousModelId(previousModelId);
+        generated3dModel.setSourceAttachmentId(sourceAttachmentId);
         generated3dModel.setCreated(ZonedDateTime.now());
 
         Generated3dModel stored = generated3dModelRepository.save(generated3dModel);
@@ -240,6 +253,23 @@ public class Generated3dModelService {
     }
 
     /**
+     * The user's finished models of this conversation, newest first.
+     */
+    @Transactional(readOnly = true)
+    public List<Generated3dModel> completedForChat(UUID chatId, UUID userId) {
+        return generated3dModelRepository.findByChatIdAndUserIdAndStatusOrderByCreatedDesc(chatId, userId, Model3dStatus.COMPLETED);
+    }
+
+    /**
+     * The user's own finished model, to be changed. Not request-scoped.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Generated3dModel> completed(UUID modelId, UUID userId) {
+        return generated3dModelRepository.findByIdAndUserId(modelId, userId)
+                .filter(generated3dModel -> generated3dModel.getStatus() == Model3dStatus.COMPLETED);
+    }
+
+    /**
      * Models requested since a turn began: what that turn's {@code RUN_FINISHED} payload carries.
      */
     @Transactional(readOnly = true)
@@ -373,6 +403,7 @@ public class Generated3dModelService {
                 generated3dModel.getCompleted(),
                 generated3dModel.getUserId(),
                 generated3dModel.getName(),
+                generated3dModel.getPreviousModelId() != null || generated3dModel.getSourceAttachmentId() != null,
                 null);
     }
 

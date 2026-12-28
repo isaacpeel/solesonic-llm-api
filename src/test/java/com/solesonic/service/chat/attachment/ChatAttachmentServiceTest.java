@@ -278,6 +278,19 @@ class ChatAttachmentServiceTest {
     }
 
     @Test
+    void a3dModelIsAcceptedAndPassedOnButNeverADocumentToIndex() {
+        assertThat(chatAttachmentService.stage(file("model/stl"), null).contentType()).isEqualTo("model/stl");
+        ChatAttachment model = attachment("model/step");
+        when(chatAttachmentRepository.findByIdInAndUserIdOrderByCreatedAsc(Set.of(model.getId()), userId)).thenReturn(List.of(model));
+        UUID chatId = UUID.randomUUID();
+        when(chatAttachmentRepository.findIndexStatesByChatId(chatId)).thenReturn(List.of(new ChatAttachmentIndexState(model.getId(), userId,
+                chatId, "model/step", 10, null, null, false, null, null)));
+
+        assertThat(chatAttachmentService.partition(userId, Set.of(model.getId())).documentIds()).containsExactly(model.getId());
+        assertThat(chatAttachmentService.documentIndexStates(chatId)).isEmpty();
+    }
+
+    @Test
     void documentIndexStatesLeavesImagesOut() {
         UUID chatId = UUID.randomUUID();
         ChatAttachmentIndexState image = new ChatAttachmentIndexState(UUID.randomUUID(), userId, chatId,

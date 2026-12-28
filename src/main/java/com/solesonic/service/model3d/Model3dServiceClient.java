@@ -10,7 +10,6 @@ import com.solesonic.model.model3d.Model3dFormat;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.model.model3d.Model3dStatus;
 import com.solesonic.service.litellm.LiteLlmSessionId;
-import org.apache.commons.lang3.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,7 +45,9 @@ public class Model3dServiceClient {
     private static final String IMAGES = "/images/generations";
     private static final String MODEL_PREFIX = "solesonic-3d-";
     private static final String INVALID_IMAGE = "invalid_image";
+    private static final String INVALID_SOURCE = "invalid_source";
     private static final String MODEL = "/v1/3d-models/{id}";
+    private static final String SOURCES = "/v1/sources?format={format}";
 
     private final RestClient restClient;
     private final RestClient liteLlmRestClient;
@@ -81,8 +82,33 @@ public class Model3dServiceClient {
      * @param image  the picture to work from, or null
      */
     public ProviderModel create(Model3dKind kind, String prompt, Integer sizeMm, byte[] image, String user, LlmApiKey llmApiKey) {
-        ModelRequest modelRequest = new ModelRequest(MODEL_PREFIX + kind.value(), prompt, sizeMm, user, image);
+        return create(new ModelRequest(MODEL_PREFIX + kind.value(), prompt, sizeMm, user, image, null), llmApiKey);
+    }
 
+    /**
+     * Queues a change to a model, which charges the user's key what a part costs.
+     *
+     * @param sourceId the model to change, from {@link #upload}
+     * @param image    a picture that shows what is meant, or null
+     */
+    public ProviderModel createEdit(String prompt, UUID sourceId, byte[] image, String user, LlmApiKey llmApiKey) {
+        return create(new ModelRequest(MODEL_PREFIX + Model3dKind.PART.value(), prompt, null, user, image, sourceId), llmApiKey);
+    }
+
+    /**
+     * Hands over a model to change. Free, and refused when the file is no usable model, so that costs the user nothing. Directly to
+     * the service: it can be larger than the proxy in front of LiteLLM lets through.
+     */
+    public UUID upload(byte[] model, Model3dFormat format) {
+        return call(() -> restClient.post()
+                .uri(SOURCES, format.value())
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(model)
+                .retrieve()
+                .body(Source.class)).id();
+    }
+
+    private ProviderModel create(ModelRequest modelRequest, LlmApiKey llmApiKey) {
         ModelResponse modelResponse = call(() -> liteLlmRestClient.post()
                 .uri(IMAGES)
                 .header(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
@@ -149,9 +175,7 @@ public class Model3dServiceClient {
             log.warn("The 3D service answered {}: {}", status, providerError);
 
             throw new Model3dGenerationException(switch (status) {
-                case 400, 413 -> providerError != null && Strings.CS.contains(providerError.message(), INVALID_IMAGE)
-                        ? Model3dErrorCode.INVALID_REFERENCE_IMAGE
-                        : Model3dErrorCode.GENERATION_FAILED;
+                case 400, 413 -> refused(providerError);
                 case 404, 422 -> Model3dErrorCode.GENERATION_FAILED;
                 case 429 -> Model3dErrorCode.RATE_LIMITED;
                 default -> Model3dErrorCode.BACKEND_UNAVAILABLE;
@@ -161,6 +185,19 @@ public class Model3dServiceClient {
 
             throw new Model3dGenerationException(Model3dErrorCode.BACKEND_UNAVAILABLE, restClientException);
         }
+    }
+
+    /**
+     * The service's own code, or LiteLLM's message with that code in it.
+     */
+    private static Model3dErrorCode refused(ProviderError providerError) {
+        String said = providerError == null ? "" : providerError.code() + " " + providerError.message();
+
+        if (said.contains(INVALID_IMAGE)) {
+            return Model3dErrorCode.INVALID_REFERENCE_IMAGE;
+        }
+
+        return said.contains(INVALID_SOURCE) ? Model3dErrorCode.INVALID_SOURCE_MODEL : Model3dErrorCode.GENERATION_FAILED;
     }
 
     private static ProviderError providerError(RestClientResponseException restClientResponseException) {
@@ -195,10 +232,12 @@ public class Model3dServiceClient {
     }
 
     /**
-     * @param image sent as base64
+     * @param image  sent as base64
+     * @param source the id of the model to change, or null
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ModelRequest(String model, String prompt, @JsonProperty("size_mm") Integer sizeMm, String user, byte[] image) {
+    record ModelRequest(String model, String prompt, @JsonProperty("size_mm") Integer sizeMm, String user, byte[] image,
+                        UUID source) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -206,6 +245,10 @@ public class Model3dServiceClient {
         @JsonIgnoreProperties(ignoreUnknown = true)
         record Job(UUID url) {
         }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Source(UUID id) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

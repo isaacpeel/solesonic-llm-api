@@ -12,6 +12,11 @@ public enum Model3dErrorCode {
     INVALID_REFERENCE_IMAGE("That image could not be used. Use a PNG, JPEG or WebP image."),
 
     /**
+     * The model to change is gone, or is no closed solid.
+     */
+    INVALID_SOURCE_MODEL("That 3D model could not be read. Use an STL, 3MF or STEP file of a closed solid, or a finished model of this chat."),
+
+    /**
      * The user already has one being made, or the service's queue is full.
      */
     RATE_LIMITED("A 3D model is already being made. Wait for it to finish, then try again."),
@@ -27,6 +32,11 @@ public enum Model3dErrorCode {
      * No design for a part passed its own checks.
      */
     DESIGN_FAILED("No design passed its checks. Try a simpler part, or give more of its dimensions."),
+
+    /**
+     * No change to a model passed its own checks.
+     */
+    EDIT_FAILED("The change did not pass its checks. Try one change at a time, and say where it goes, with sizes."),
 
     GENERATION_FAILED("The 3D model could not be generated. Please try again."),
 

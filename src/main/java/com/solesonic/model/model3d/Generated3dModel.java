@@ -69,6 +69,16 @@ public class Generated3dModel {
 
     private UUID referenceAttachmentId;
 
+    /**
+     * The earlier model this one is a change of. Null unless it is one.
+     */
+    private UUID previousModelId;
+
+    /**
+     * The uploaded model file this one is a change of. Null unless it is one.
+     */
+    private UUID sourceAttachmentId;
+
     private ZonedDateTime created;
 
     private ZonedDateTime completed;
@@ -191,6 +201,22 @@ public class Generated3dModel {
 
     public void setReferenceAttachmentId(UUID referenceAttachmentId) {
         this.referenceAttachmentId = referenceAttachmentId;
+    }
+
+    public UUID getPreviousModelId() {
+        return previousModelId;
+    }
+
+    public void setPreviousModelId(UUID previousModelId) {
+        this.previousModelId = previousModelId;
+    }
+
+    public UUID getSourceAttachmentId() {
+        return sourceAttachmentId;
+    }
+
+    public void setSourceAttachmentId(UUID sourceAttachmentId) {
+        this.sourceAttachmentId = sourceAttachmentId;
     }
 
     public ZonedDateTime getCreated() {

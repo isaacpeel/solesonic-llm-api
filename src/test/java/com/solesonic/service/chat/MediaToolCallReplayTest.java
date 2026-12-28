@@ -98,7 +98,7 @@ class MediaToolCallReplayTest {
     @Test
     void a3dModelIsReplayedWithItsKind() {
         when(generated3dModelService.forChat(chatId)).thenReturn(List.of(new Generated3dModelSummary(UUID.randomUUID(), chatId, messageId,
-                Model3dKind.PART, "a bracket", null, List.of(), Model3dStatus.COMPLETED, 100, null, null, null, null, ZonedDateTime.now(), null, null, null, null)));
+                Model3dKind.PART, "a bracket", null, List.of(), Model3dStatus.COMPLETED, 100, null, null, null, null, ZonedDateTime.now(), null, null, null, false, null)));
 
         List<Message> messages = mediaToolCallReplay.byMessageId(chatId).get(messageId);
 

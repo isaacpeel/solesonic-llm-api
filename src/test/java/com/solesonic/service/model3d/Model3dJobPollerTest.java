@@ -142,6 +142,12 @@ class Model3dJobPollerTest {
         verifyNoInteractions(model3dServiceClient);
     }
 
+    @Test
+    void theFailuresOfAChangeAreToldApart() {
+        assertThat(Model3dJobPoller.errorCode("invalid_source")).isEqualTo(Model3dErrorCode.INVALID_SOURCE_MODEL);
+        assertThat(Model3dJobPoller.errorCode("edit_failed")).isEqualTo(Model3dErrorCode.EDIT_FAILED);
+    }
+
     private static Model3dServiceClient.ProviderModel answer(String status, int progress, String errorCode) {
         return new Model3dServiceClient.ProviderModel(UUID.randomUUID(), status, progress, null,
                 "completed".equals(status) ? List.of(60.0, 40.0, 5.0) : null,

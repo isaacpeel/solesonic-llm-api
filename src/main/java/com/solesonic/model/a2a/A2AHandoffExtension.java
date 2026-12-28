@@ -23,7 +23,9 @@ import java.util.UUID;
  * {"handoff": {"action": "release", "summary": "..."}}
  * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "pieces": [{"name": "...", "prompt": "..."}],
  *                                                         "sizeMm": 80, "attachmentId": "..."}}}
+ * {"handoff": {"action": "generate_3d_model", "model3d": {"pieces": [{"name": "...", "prompt": "the change"}], "sourceModelId": "..."}}}
  * </pre>
+ * The last one changes a model that exists; {@code sourceAttachmentId} in place of {@code sourceModelId} names a file the user uploaded.
  * What llm-api does with one is {@code A2AHandoffService}'s decision.
  */
 public final class A2AHandoffExtension {
@@ -83,22 +85,25 @@ public final class A2AHandoffExtension {
         Model3dKind kind = model3d.get("kind") instanceof String value ? EnumUtils.getEnumIgnoreCase(Model3dKind.class, value) : null;
         List<A2AModel3dOrder.Piece> pieces = pieces(model3d.get("pieces"));
 
-        if (kind == null || pieces.isEmpty()) {
+        Integer sizeMm = model3d.get("sizeMm") instanceof Number value ? value.intValue() : null;
+        A2AModel3dOrder order;
+
+        try {
+            order = new A2AModel3dOrder(kind, pieces, sizeMm, id(model3d.get("attachmentId")),
+                    id(model3d.get("sourceModelId")), id(model3d.get("sourceAttachmentId")));
+        } catch (IllegalArgumentException _) {
             return Optional.empty();
         }
 
-        Integer sizeMm = model3d.get("sizeMm") instanceof Number value ? value.intValue() : null;
-        UUID attachmentId = null;
+        boolean usable = order.isEdit()
+                ? pieces.size() == 1 && (order.sourceModelId() == null || order.sourceAttachmentId() == null)
+                : kind != null && !pieces.isEmpty();
 
-        if (model3d.get("attachmentId") instanceof String value) {
-            try {
-                attachmentId = UUID.fromString(value);
-            } catch (IllegalArgumentException _) {
-                return Optional.empty();
-            }
-        }
+        return usable ? Optional.of(order) : Optional.empty();
+    }
 
-        return Optional.of(new A2AModel3dOrder(kind, pieces, sizeMm, attachmentId));
+    private static UUID id(Object value) {
+        return value instanceof String id ? UUID.fromString(id) : null;
     }
 
     /**

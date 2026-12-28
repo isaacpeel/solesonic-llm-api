@@ -142,6 +142,8 @@ public class Model3dJobPoller {
             case "generation_timeout" -> Model3dErrorCode.GENERATION_TIMEOUT;
             case "backend_unavailable" -> Model3dErrorCode.BACKEND_UNAVAILABLE;
             case "not_printable" -> Model3dErrorCode.NOT_PRINTABLE;
+            case "invalid_source" -> Model3dErrorCode.INVALID_SOURCE_MODEL;
+            case "edit_failed" -> Model3dErrorCode.EDIT_FAILED;
             case "design_failed" -> Model3dErrorCode.DESIGN_FAILED;
             default -> Model3dErrorCode.GENERATION_FAILED;
         };

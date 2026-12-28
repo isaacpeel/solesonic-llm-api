@@ -45,7 +45,7 @@ public class Model3dGenerationTool implements LocalTool {
 
     @Tool(name = GENERATE_3D_MODEL, description = "Makes a 3D model the user can 3D print, and shows it with its STL and 3MF files when it is "
             + "ready (it takes minutes). Use it when the user wants something 3D printed, or asks for an STL, 3MF, STEP or CAD "
-            + "file or a 3D model. It always makes a new model; it cannot change an earlier one. An image attached to this message is sent along "
+            + "file or a 3D model. It always makes a new model; it cannot change an earlier one or a model file the user attached. The 3D printing expert does that: tell the user to ask for the change with /model3d. An image attached to this message is sent along "
             + "automatically; never describe it in the prompt. "
             + "If the user names no object and attached no image, ask what to make instead of calling this. "
             + "For a part that has to fit something, ask one short question first if a dimension it depends on is missing, such "

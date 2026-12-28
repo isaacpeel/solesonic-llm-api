@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,6 +43,25 @@ class A2AHandoffExtensionTest {
         assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "steal")))).isEmpty();
         assertThat(A2AHandoffExtension.handoff(Artifact.builder().artifactId("a").name("answer")
                 .parts(new TextPart("hello")).build())).isEmpty();
+    }
+
+    @Test
+    void aChangeToA3dModelNamesTheModelOrTheFile() {
+        UUID source = UUID.randomUUID();
+        List<Map<String, String>> change = List.of(Map.of("name", "Wrist rest", "prompt", "Remove the cord"));
+
+        assertThat(order(Map.of("pieces", change, "sourceModelId", source.toString())))
+                .contains(new A2AModel3dOrder(null, List.of(new A2AModel3dOrder.Piece("Wrist rest", "Remove the cord")), null, null, source, null));
+        assertThat(order(Map.of("pieces", change, "sourceAttachmentId", source.toString()))).get()
+                .returns(source, A2AModel3dOrder::sourceAttachmentId).returns(true, A2AModel3dOrder::isEdit);
+        assertThat(order(Map.of("pieces", change))).isEmpty();
+        assertThat(order(Map.of("pieces", change, "sourceModelId", "the last one"))).isEmpty();
+        assertThat(order(Map.of("pieces", change, "sourceModelId", source.toString(), "sourceAttachmentId", source.toString()))).isEmpty();
+        assertThat(order(Map.of("pieces", List.of(change.getFirst(), change.getFirst()), "sourceModelId", source.toString()))).isEmpty();
+    }
+
+    private static Optional<A2AModel3dOrder> order(Map<String, Object> model3d) {
+        return A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d", model3d))).map(A2AHandoff::model3dOrder);
     }
 
     @Test

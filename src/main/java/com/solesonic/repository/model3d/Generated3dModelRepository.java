@@ -1,6 +1,7 @@
 package com.solesonic.repository.model3d;
 
 import com.solesonic.model.model3d.Generated3dModel;
+import com.solesonic.model.model3d.Model3dStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -69,6 +70,8 @@ public interface Generated3dModelRepository extends JpaRepository<Generated3dMod
     List<UUID> findOwnerIds();
 
     List<Generated3dModel> findByChatId(UUID chatId);
+
+    List<Generated3dModel> findByChatIdAndUserIdAndStatusOrderByCreatedDesc(UUID chatId, UUID userId, Model3dStatus status);
 
     List<Generated3dModel> findByChatMessageId(UUID chatMessageId);
 

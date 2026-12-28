@@ -1717,7 +1717,7 @@ class PromptServiceTest {
     void stream_aRequestToMakeSomethingWithA3dPrinterGoesToItsExpert() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
-        when(model3dRoute.applies("I want to build an stl")).thenReturn(true);
+        when(model3dRoute.applies(chatId, userId, "I want to build an stl", Set.of())).thenReturn(true);
         theChatsLatestFileIsALog();
         when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What for?"));
 
@@ -1729,6 +1729,28 @@ class PromptServiceTest {
         verify(a2aStickyAgentService).activate(chatId, "model3d");
         verify(a2aAgentService).delegate(eq(chatId), eq("model3d"), eq("I want to build an stl"), eq("token-abc"), eq(FILES), any());
         verifyNoInteractions(chatClient);
+    }
+
+    /** A model file sent without a word: the expert hears so, and which models it can have changed. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_the3dExpertIsToldWhichModelsItCanChange() {
+        UUID modelId = UUID.randomUUID();
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(model3dRoute.applies(chatId, userId, "", Set.of(FILE_ID))).thenReturn(true);
+        when(model3dRoute.models(chatId, userId)).thenReturn(List.of(
+                new Model3dRoute.Model(modelId, false, "A wrist rest", com.solesonic.model.model3d.Model3dKind.SCULPT, List.of(80.0, 40.0, 20.0)),
+                new Model3dRoute.Model(FILE_ID, true, "clip.stl", null, null)));
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What should change?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("", Set.of(), Set.of(FILE_ID), null), authentication))
+                .expectNext("What should change?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("model3d"), eq("(sent without any text)"), any(), eq(Map.of("solesonic/models", List.of(
+                Map.of("id", modelId.toString(), "uploaded", false, "description", "A wrist rest", "kind", "sculpt", "dimensionsMm", List.of(80.0, 40.0, 20.0)),
+                Map.of("id", FILE_ID.toString(), "uploaded", true, "description", "clip.stl")))), any());
     }
 
     /** Its command takes the same way, so what it orders on the first message is made. */

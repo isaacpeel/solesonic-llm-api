@@ -30,6 +30,8 @@ public class Model3dOrderService {
             + "Compare the finished measurements with yours before you print it.";
     static final String SCULPT_STARTED = "I've started on it. It takes a few minutes and will appear here with its files. "
             + "Sides that the picture doesn't show are guessed, so have a look at it from all around before you print it.";
+    static final String EDIT_STARTED = "I've started on the change. It takes a few minutes, and the changed model will appear here with its files. "
+            + "The earlier one stays as it is. Look at it from all around before you print it.";
     static final String PIECES_STARTED = "I've started on %d pieces, one after another. Each takes a few minutes and will appear here "
             + "with its own files, in this order:\n\n%s\n\nCompare the finished measurements with yours, and with each other where pieces "
             + "join, before you print them.";
@@ -98,6 +100,10 @@ public class Model3dOrderService {
             return new Result(false, failure);
         }
 
+        if (order.isEdit()) {
+            return new Result(true, EDIT_STARTED);
+        }
+
         if (order.pieces().size() == 1) {
             return new Result(true, order.kind() == Model3dKind.PART ? PART_STARTED : SCULPT_STARTED);
         }
@@ -119,8 +125,11 @@ public class Model3dOrderService {
         List<UUID> referenceAttachmentIds = order.attachmentId() == null ? List.of() : List.of(order.attachmentId());
 
         try {
-            Generated3dModelSummary generated3dModelSummary = model3dGenerationService.startPiece(order.kind(), piece.prompt(),
-                    order.sizeMm(), referenceAttachmentIds, userId, chatId, startedPieces);
+            Generated3dModelSummary generated3dModelSummary = order.isEdit()
+                    ? model3dGenerationService.startEdit(piece.prompt(), order.sourceModelId(), order.sourceAttachmentId(),
+                            referenceAttachmentIds, userId, chatId)
+                    : model3dGenerationService.startPiece(order.kind(), piece.prompt(),
+                            order.sizeMm(), referenceAttachmentIds, userId, chatId, startedPieces);
 
             notificationService.emitGenerated3dModel(chatId, generated3dModelSummary);
 

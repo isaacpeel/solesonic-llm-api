@@ -16,6 +16,7 @@ import java.util.UUID;
  * @param errorMessage    user-safe text for {@code errorCode}
  * @param dimensionsMm    measured width, depth and height; null until completed
  * @param name            the display name the owner set; null until renamed
+ * @param edited          whether it is a change of an earlier or uploaded model
  * @param username        the owner's username, filled in only for the {@code image-admin} role
  */
 public record Generated3dModelSummary(UUID modelId,
@@ -35,17 +36,18 @@ public record Generated3dModelSummary(UUID modelId,
                                       ZonedDateTime completed,
                                       UUID userId,
                                       String name,
+                                      boolean edited,
                                       String username) {
 
     public Generated3dModelSummary withLiveProgress(int liveProgress, String liveProgressMessage) {
         return new Generated3dModelSummary(modelId, chatId, chatMessageId, kind, prompt, contentUrl, formats, status,
                 liveProgress, liveProgressMessage, errorCode, errorMessage, dimensionsMm, created, completed,
-                userId, name, username);
+                userId, name, edited, username);
     }
 
     public Generated3dModelSummary withUsername(String username) {
         return new Generated3dModelSummary(modelId, chatId, chatMessageId, kind, prompt, contentUrl, formats, status,
                 progress, progressMessage, errorCode, errorMessage, dimensionsMm, created, completed,
-                userId, name, username);
+                userId, name, edited, username);
     }
 }

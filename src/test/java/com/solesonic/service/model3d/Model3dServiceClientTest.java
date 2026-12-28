@@ -79,6 +79,23 @@ class Model3dServiceClientTest {
     }
 
     @Test
+    void uploadsAModelDirectlyAndOrdersItsChangeAsAPart() {
+        answer = """
+                {"id": "%s"}""".formatted(ID);
+        assertThat(model3dServiceClient.upload("solid".getBytes(StandardCharsets.UTF_8), Model3dFormat.THREE_MF)).isEqualTo(ID);
+        assertThat(request).isEqualTo("POST /v1/sources?format=3mf");
+        assertThat(authorization).isEqualTo("Bearer secret");
+        assertThat(body).isEqualTo("solid");
+
+        answer = """
+                {"data": [{"url": "%s"}]}""".formatted(ID);
+        model3dServiceClient.createEdit("Remove the cord", ID, null, "ada", new LlmApiKey("sk-ada"));
+        assertThat(request).isEqualTo("POST /v1/images/generations");
+        assertThat(authorization).isEqualTo("Bearer sk-ada");
+        assertThat(body).contains("\"model\":\"solesonic-3d-part\"").contains("\"source\":\"" + ID + "\"").doesNotContain("size_mm").doesNotContain("image");
+    }
+
+    @Test
     void readsAFinishedJobAndDownloadsAFile() throws Exception {
         answer = """
                 {"id": "%s", "status": "completed", "progress": 100, "dimensions_mm": [60.0, 40, 5.5]}""".formatted(ID);
@@ -109,6 +126,10 @@ class Model3dServiceClientTest {
         answer = """
                 {"error": {"code": "400", "message": "litellm.BadRequestError: OpenAIException - invalid_image: x"}}""";
         fails(400, Model3dErrorCode.INVALID_REFERENCE_IMAGE);
+        answer = """
+                {"error": {"code": "invalid_source", "message": "the model is not a closed solid"}}""";
+        fails(400, Model3dErrorCode.INVALID_SOURCE_MODEL);
+        fails(413, Model3dErrorCode.INVALID_SOURCE_MODEL);
         fails(404, Model3dErrorCode.GENERATION_FAILED);
         fails(429, Model3dErrorCode.RATE_LIMITED);
         fails(401, Model3dErrorCode.BACKEND_UNAVAILABLE);

@@ -198,6 +198,11 @@ public class PromptService {
     /** Message metadata for the jira agent and the 3D printing expert: the whole conversation before the message, oldest first. */
     static final String CONVERSATION_KEY = "solesonic/conversation";
 
+    /**
+     * The chat's 3D models that the 3D printing expert can have changed.
+     */
+    static final String MODELS_KEY = "solesonic/models";
+
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
 
@@ -339,13 +344,13 @@ public class PromptService {
                 && flaggedCommands.enabled(FeatureFlag.JIRA_EXPERT, userId, chatId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
 
-        //A private message that asks to make something with a 3D printer, or the expert's own command, pins the chat to the
+        //A private message that asks to make something with a 3D printer or to change a 3D model, or the expert's own command, pins the chat to the
         //3D printing expert (Model3dRoute). The command goes this way too, so its orders and releases are acted on.
         boolean model3d = shared == null && !jira
                 && (slashCommand instanceof AgentSlashCommand agentCommand
                 ? agentCommand.command().equals(model3dRoute.agentName())
                 : slashCommand == null && stickyAgent.isEmpty()
-                && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatMessage.chatMessage())));
+                && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatId, userId, chatMessage.chatMessage(), chatMessage.attachmentIds())));
 
         Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !model3d
                 && CollectionUtils.isEmpty(chatMessage.attachmentIds())
@@ -393,9 +398,10 @@ public class PromptService {
         if (model3d) {
             String expert = model3dRoute.agentName();
 
+            //A model file can come without a word, and an agent refuses an empty message.
             return a2aStickyAgentService.activate(chatId, expert)
                     .thenMany(a2aHandoffService.delegate(chatId, userId, expert,
-                            AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                            AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
                             agentContext(chatId, userId, expert),
                             () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
                                     attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone)));
@@ -415,7 +421,7 @@ public class PromptService {
             //A remote agent takes a single string, so the block is inlined here rather than carried as a
             //message of its own. When the agent releases the chat, the message is answered on the default route.
             return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
-                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                    AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
                     agentContext(chatId, userId, stickyAgent.get()),
                     () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
                             attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
@@ -457,9 +463,35 @@ public class PromptService {
      * What a pinned agent is told of the chat: the jira agent and the 3D printing expert, all of it; any other, nothing.
      */
     private Map<String, Object> agentContext(UUID chatId, UUID userId, String agentName) {
-        return agentName.equals(model3dRoute.agentName())
-                ? chatContext(chatMessageService, chatId, userId)
-                : jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
+        if (!agentName.equals(model3dRoute.agentName())) {
+            return jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
+        }
+
+        Map<String, Object> context = chatContext(chatMessageService, chatId, userId);
+        List<Map<String, Object>> models = model3dRoute.models(chatId, userId).stream().map(PromptService::modelContext).toList();
+
+        if (!models.isEmpty()) {
+            context.put(MODELS_KEY, models);
+        }
+
+        return context;
+    }
+
+    private static Map<String, Object> modelContext(Model3dRoute.Model model) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("id", model.id().toString());
+        context.put("uploaded", model.uploaded());
+        context.put("description", model.description());
+
+        if (model.kind() != null) {
+            context.put("kind", model.kind().value());
+        }
+
+        if (model.dimensionsMm() != null) {
+            context.put("dimensionsMm", model.dimensionsMm());
+        }
+
+        return context;
     }
 
     /**

@@ -169,6 +169,19 @@ class ChatDocumentIngestionServiceTest {
      * count, release. Pre-clean runs before the row is opened, which is what makes a retry safe.
      */
     @Test
+    void test_a_3d_model_is_signalled_without_a_failure_and_never_read() {
+        ChatAttachment model = attachment("clip.stl", 10);
+        model.setContentType("model/stl");
+        sent(model);
+
+        assertThat(chatDocumentIngestionService.ingest(chatId, userId, Set.of(model.getId()))).isEmpty();
+
+        verify(notificationService).emitAttachment(chatId, ChatAttachmentEvent.notIndexed(chatId, model.getId(), null));
+        verifyNoMoreInteractions(notificationService);
+        verifyNoInteractions(documentService, ingestedDocumentService, vectorStoreService);
+    }
+
+    @Test
     void test_ingest_claims_precleans_indexes_and_releases() {
         ChatAttachment attachment = attachment("notes.pdf", 100);
         sent(attachment);

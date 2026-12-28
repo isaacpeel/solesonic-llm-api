@@ -30,6 +30,10 @@ public enum Model3dFormat {
         return contentType;
     }
 
+    public static Optional<Model3dFormat> ofContentType(String contentType) {
+        return Arrays.stream(values()).filter(format -> format.contentType.equalsIgnoreCase(contentType)).findFirst();
+    }
+
     public static Optional<Model3dFormat> of(String value) {
         return Arrays.stream(values()).filter(format -> format.value.equalsIgnoreCase(value)).findFirst();
     }
