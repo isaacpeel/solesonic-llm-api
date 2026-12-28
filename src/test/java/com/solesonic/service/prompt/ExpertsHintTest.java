@@ -26,7 +26,7 @@ class ExpertsHintTest {
 
     @BeforeEach
     void setUp() {
-        expertsHint = new ExpertsHint(decisionModel, 0.8);
+        expertsHint = new ExpertsHint(decisionModel, 0.65);
     }
 
     private void decisionModelAnswers(String message, OptionalDouble probability) {

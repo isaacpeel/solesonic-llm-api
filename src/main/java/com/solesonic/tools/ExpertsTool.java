@@ -62,9 +62,10 @@ public class ExpertsTool implements LocalTool {
         this.timeout = timeout;
     }
 
-    @Tool(name = ASK_EXPERTS, description = "Asks a panel of expert agents (news, sports, web research) and returns their "
-            + "combined answer with sources. Use it for current events, live or recent sports, and specialised or "
-            + "time-sensitive questions you can't answer confidently from what you know. It takes 10 to 60 seconds; for "
+    @Tool(name = ASK_EXPERTS, description = "Asks a panel of expert agents (news, sports, products, travel, streaming, "
+            + "movies, TV, games, music, cooking, restaurants, web research) and returns their combined answer with "
+            + "sources. Use it whenever the user asks for information, a recipe, a recommendation or advice on one of "
+            + "those topics, even if you could answer from what you know. It takes 10 to 60 seconds; for "
             + "one quick fact, use web search instead. What is saved about the user is sent along with the question, so "
             + "don't add it yourself.")
     public String askExperts(@ToolParam(description = "The question on its own, because the experts can't see this "
@@ -74,7 +75,8 @@ public class ExpertsTool implements LocalTool {
                                      + "releases. Give a date only when the user's question is about a time, as in 'last night' or "
                                      + "'this month'.")
                              String question,
-                             @ToolParam(required = false, description = "Domains you think apply: news, sports, research. "
+                             @ToolParam(required = false, description = "Domains you think apply: news, sports, products, travel, "
+                                     + "streaming, movies, TV, games, music, cooking, restaurants, research. "
                                      + "Leave out if unsure.") List<String> domains,
                              ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
