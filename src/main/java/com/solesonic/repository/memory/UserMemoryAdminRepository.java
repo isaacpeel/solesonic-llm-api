@@ -39,4 +39,39 @@ public interface UserMemoryAdminRepository extends Repository<UserMemory, UUID> 
                                                       Collection<MemoryStatus> statuses,
                                                       Collection<MemoryKind> kinds,
                                                       Pageable pageable);
+
+    /**
+     * Memories in any of {@code paths}, each once however many of them it is in.
+     */
+    @Query("""
+            select memory
+              from UserMemory memory
+             where memory.status in :statuses
+               and memory.kind in :kinds
+               and exists (select category
+                             from UserMemoryCategory category
+                            where category.memoryId = memory.id
+                              and category.path in :paths)
+           """)
+    Page<UserMemory> findInCategories(Collection<String> paths,
+                                      Collection<MemoryStatus> statuses,
+                                      Collection<MemoryKind> kinds,
+                                      Pageable pageable);
+
+    @Query("""
+            select memory
+              from UserMemory memory
+             where memory.userId = :userId
+               and memory.status in :statuses
+               and memory.kind in :kinds
+               and exists (select category
+                             from UserMemoryCategory category
+                            where category.memoryId = memory.id
+                              and category.path in :paths)
+           """)
+    Page<UserMemory> findByUserIdInCategories(UUID userId,
+                                              Collection<String> paths,
+                                              Collection<MemoryStatus> statuses,
+                                              Collection<MemoryKind> kinds,
+                                              Pageable pageable);
 }

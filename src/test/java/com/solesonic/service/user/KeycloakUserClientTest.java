@@ -1,6 +1,7 @@
 package com.solesonic.service.user;
 
 import com.solesonic.model.user.KeycloakAccount;
+import com.solesonic.model.user.Passkey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -8,11 +9,15 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withNoContent;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -75,5 +80,105 @@ class KeycloakUserClientTest {
         keycloakUserClient.verifyRealm();
 
         server.verify();
+    }
+
+    @Test
+    void updatePictureSetsTheAttributeAndPreservesTheOthers() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withSuccess("""
+                        {"id":"%s","username":"sam","attributes":{"location":["Austin"]}}
+                        """.formatted(USER_ID), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andExpect(content().json("""
+                        {"username":"sam","attributes":{"location":["Austin"],"picture":["data:image/webp;base64,AAA="]}}
+                        """))
+                .andRespond(withNoContent());
+
+        keycloakUserClient.updatePicture(USER_ID, "data:image/webp;base64,AAA=");
+
+        server.verify();
+    }
+
+    @Test
+    void updatePictureWithNullClearsTheAttribute() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withSuccess("""
+                        {"id":"%s","username":"sam","attributes":{"picture":["data:image/webp;base64,AAA="],"location":["Austin"]}}
+                        """.formatted(USER_ID), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andExpect(jsonPath("$.attributes.location").isArray())
+                .andExpect(jsonPath("$.attributes.picture").doesNotExist())
+                .andRespond(withNoContent());
+
+        keycloakUserClient.updatePicture(USER_ID, null);
+
+        server.verify();
+    }
+
+    /**
+     * Unlike {@link #find}, a 404 on a write is a failure: a vanished account must not read as a
+     * successful upload.
+     */
+    @Test
+    void updatePictureFailsOnAMissingUser() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> keycloakUserClient.updatePicture(USER_ID, "data:image/webp;base64,AAA="))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void findPictureReturnsTheFirstStoredValue() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withSuccess("""
+                        {"id":"%s","username":"sam","attributes":{"picture":["data:image/webp;base64,AAA="]}}
+                        """.formatted(USER_ID), MediaType.APPLICATION_JSON));
+
+        assertThat(keycloakUserClient.findPicture(USER_ID)).contains("data:image/webp;base64,AAA=");
+    }
+
+    @Test
+    void findPictureIsEmptyWhenTheUserHasNoneOrIsGone() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withSuccess("""
+                        {"id":"%s","username":"sam"}
+                        """.formatted(USER_ID), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(keycloakUserClient.findPicture(USER_ID)).isEmpty();
+        assertThat(keycloakUserClient.findPicture(USER_ID)).isEmpty();
+    }
+
+    @Test
+    void findPasskeysKeepsOnlyPasswordlessCredentials() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withSuccess("""
+                        [
+                          {"id":"password-1","type":"password","createdDate":1,"credentialData":"{}"},
+                          {"id":"second-factor-1","type":"webauthn","userLabel":"Key","createdDate":2,"credentialData":"{}"},
+                          {"id":"passkey-1","type":"webauthn-passwordless","userLabel":"Phone","createdDate":1766361600000,"credentialData":"{}"}
+                        ]
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(keycloakUserClient.findPasskeys(USER_ID))
+                .containsExactly(new Passkey("passkey-1", "Phone", Instant.ofEpochMilli(1766361600000L)));
+    }
+
+    @Test
+    void findPasskeysIsEmptyForAMissingUser() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(keycloakUserClient.findPasskeys(USER_ID)).isEmpty();
+    }
+
+    @Test
+    void findPasskeysThrowsOnAnyOtherFailure() {
+        server.expect(requestTo(ADMIN_URI + "/users/" + USER_ID + "/credentials"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> keycloakUserClient.findPasskeys(USER_ID)).isInstanceOf(IllegalStateException.class);
     }
 }

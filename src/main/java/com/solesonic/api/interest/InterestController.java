@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -57,6 +58,20 @@ public class InterestController {
         requireCaller(userId, request, InterestException::offerNotFound);
 
         return interestOfferService.pending(userId);
+    }
+
+    /**
+     * The question a conversation is still waiting on: {@code 204} when there is none, the usual case.
+     * A client asks once after a turn that ended without the {@code interest_offer} frame, and once when it
+     * opens a chat.
+     */
+    @GetMapping("/interest-offers/by-chat/{chatId}")
+    public ResponseEntity<InterestOfferSummary> offerByChat(@PathVariable UUID userId, @PathVariable UUID chatId, HttpServletRequest request) {
+        requireCaller(userId, request, InterestException::offerNotFound);
+
+        return interestOfferService.pendingForChat(userId, chatId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @GetMapping("/interest-offers/{offerId}")

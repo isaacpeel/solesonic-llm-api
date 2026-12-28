@@ -37,6 +37,17 @@ public class McpIdentityProvider implements ToolCallbackProvider {
     private final ToolActivityReporter toolActivityReporter;
     private final Map<String, Tool> toolsByName;
 
+    /**
+     * MCP tools only the agents may call, never the chat model: the Jira operation tools ({@code jira_*}), whose
+     * writes must pass a Jira agent's approval step first (solesonic-agents, jira-agent). They are left out of
+     * every catalog this provider builds.
+     */
+    static final List<String> AGENT_ONLY_TOOL_PREFIXES = List.of("jira_");
+
+    static boolean agentOnly(String toolName) {
+        return AGENT_ONLY_TOOL_PREFIXES.stream().anyMatch(toolName::startsWith);
+    }
+
     public McpIdentityProvider(McpSyncClient mcpClient,
                                JwtDecoder jwtDecoder,
                                JwtAuthenticationConverter jwtAuthenticationConverter,
@@ -76,6 +87,11 @@ public class McpIdentityProvider implements ToolCallbackProvider {
         Map<Tool, ToolCallback> callbacks = new LinkedHashMap<>();
 
         for (Tool tool : tools) {
+            if (agentOnly(tool.name())) {
+                log.info("MCP tool for the agents only, not offered to the chat model: {}", tool.name());
+                continue;
+            }
+
             log.info("Available MCP tool: {}", tool.name());
             toolsByName.put(tool.name(), tool);
             callbacks.put(tool, SyncMcpToolCallback.builder()

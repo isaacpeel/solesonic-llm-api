@@ -26,7 +26,7 @@ public class AtlassianTokenBrokerController {
     }
 
     @PostMapping("/token")
-    @PreAuthorize("hasRole('token-mint-jira')")
+    @PreAuthorize("@brokerAccess.mayMint(authentication, #request.subjectToken(), 'jira')")
     public ResponseEntity<TokenResponse> token(@Validated @RequestBody TokenExchange request) {
         log.info("Token mint request received");
         log.debug("Token mint request received for userId: {}", request.subjectToken());

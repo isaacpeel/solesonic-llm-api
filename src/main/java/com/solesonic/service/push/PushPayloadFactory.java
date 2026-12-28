@@ -24,9 +24,13 @@ public class PushPayloadFactory {
 
     private static final String TURN_FINISHED_BODY = "Your reply is ready";
     private static final String TURN_FAILED_BODY = "Your request couldn't be completed";
+    private static final String VIDEO_READY_BODY = "Your video is ready";
+    private static final String MODEL_3D_READY_BODY = "Your 3D model is ready";
     private static final String ELICITATION_WAITING_BODY = "A tool is waiting for your answer";
     private static final String INTEREST_OFFER_BODY = "I can keep you posted on something you're interested in";
     private static final String INTEREST_UPDATE_BODY = "There's news on one of your interests";
+    private static final String JOB_UPDATE_BODY = "There are new job matches";
+    private static final String AGENT_UPDATE_BODY = "An agent has an update for you";
     private static final String SESSION_INVITE_BODY = "You've been invited to a shared session";
     private static final String SESSION_TURN_BODY = "It's your turn";
     private static final String SESSION_STARTED_BODY = "Your shared session has started";
@@ -53,6 +57,10 @@ public class PushPayloadFactory {
         PushPayload pushPayload = switch (pushEvent) {
             case PushEvent.TurnFinished turnFinished ->
                     payload(PushPayloadType.TURN_FINISHED, TURN_FINISHED_BODY, chatUrl(turnFinished.chatId()), chatTag(turnFinished.chatId()));
+            case PushEvent.VideoReady videoReady ->
+                    payload(PushPayloadType.VIDEO_READY, VIDEO_READY_BODY, chatUrl(videoReady.chatId()), chatTag(videoReady.chatId()));
+            case PushEvent.Model3dReady model3dReady ->
+                    payload(PushPayloadType.MODEL_3D_READY, MODEL_3D_READY_BODY, chatUrl(model3dReady.chatId()), chatTag(model3dReady.chatId()));
             case PushEvent.TurnFailed turnFailed ->
                     payload(PushPayloadType.TURN_FAILED, TURN_FAILED_BODY, chatUrl(turnFailed.chatId()), chatTag(turnFailed.chatId()));
             case PushEvent.ElicitationWaiting elicitationWaiting ->
@@ -64,6 +72,9 @@ public class PushPayloadFactory {
             case PushEvent.InterestUpdated interestUpdated ->
                     payload(PushPayloadType.INTEREST_UPDATE, INTEREST_UPDATE_BODY, chatUrl(interestUpdated.chatId()),
                             "interest:" + interestUpdated.agentId());
+            case PushEvent.AgentUpdated agentUpdated ->
+                    payload(PushPayloadType.AGENT_UPDATE, "jobs".equals(agentUpdated.agent()) ? JOB_UPDATE_BODY : AGENT_UPDATE_BODY,
+                            chatUrl(agentUpdated.chatId()), chatTag(agentUpdated.chatId()));
             case PushEvent.SessionInvited sessionInvited ->
                     payload(PushPayloadType.SESSION_INVITE, SESSION_INVITE_BODY, "/shared-sessions/invites/" + sessionInvited.inviteId(),
                             "session-invite:" + sessionInvited.inviteId());

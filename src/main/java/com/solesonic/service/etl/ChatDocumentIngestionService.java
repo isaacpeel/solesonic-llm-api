@@ -240,7 +240,7 @@ public class ChatDocumentIngestionService {
         if (indexState.isEmpty()
                 || !chatId.equals(indexState.get().chatId())
                 || !userId.equals(indexState.get().userId())
-                || ChatAttachmentService.isImage(indexState.get().contentType())) {
+                || !ChatAttachmentService.isDocument(indexState.get().contentType())) {
             log.warn("Refusing to heal attachment {}: not a document of chat {}", attachmentId, chatId);
 
             return false;
@@ -306,8 +306,17 @@ public class ChatDocumentIngestionService {
                                    UUID userId,
                                    Set<UUID> attachmentIds,
                                    Set<UUID> unsignalled) {
-        List<ChatAttachment> documents = chatAttachmentService.attachments(userId, attachmentIds).stream()
-                .filter(attachment -> !ChatAttachmentService.isImage(attachment.getContentType()))
+        List<ChatAttachment> attachments = chatAttachmentService.attachments(userId, attachmentIds);
+
+        // A 3D model has no text to index. That is no failure, so its event gives no reason.
+        for (ChatAttachment attachment : attachments) {
+            if (ChatAttachmentService.isModel3d(attachment.getContentType()) && unsignalled.remove(attachment.getId())) {
+                notificationService.emitAttachment(chatId, ChatAttachmentEvent.notIndexed(chatId, attachment.getId(), null));
+            }
+        }
+
+        List<ChatAttachment> documents = attachments.stream()
+                .filter(attachment -> ChatAttachmentService.isDocument(attachment.getContentType()))
                 .toList();
 
         if (documents.size() > MAX_DOCUMENTS_PER_MESSAGE) {

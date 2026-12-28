@@ -26,7 +26,7 @@ public class GoogleTokenBrokerController {
     }
 
     @PostMapping("/token")
-    @PreAuthorize("hasRole('token-mint-gmail')")
+    @PreAuthorize("@brokerAccess.mayMint(authentication, #request.subjectToken(), 'gmail')")
     public ResponseEntity<GoogleTokenResponse> token(@Validated @RequestBody GoogleTokenExchange request) {
         log.info("Google token mint request received");
         log.debug("Google token mint request received for userId: {}", request.subjectToken());

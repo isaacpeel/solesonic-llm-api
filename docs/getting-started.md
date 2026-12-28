@@ -130,7 +130,7 @@ ETL_OPENAI_HOST=http://localhost:8080/v1
 ETL_MODEL=llama3.1:8b
 EMBEDDING_OPENAI_HOST=http://localhost:8081/v1
 VISION_OPENAI_HOST=http://localhost:8082/v1
-VISION_MODEL=qwen2.5vl
+VISION_MODEL=vision-model
 RAG_TASK_OPENAI_HOST=http://localhost:8080/v1
 TOOL_CALL_OPENAI_HOST=http://localhost:8080/v1
 ```

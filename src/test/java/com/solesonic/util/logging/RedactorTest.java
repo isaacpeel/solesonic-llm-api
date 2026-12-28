@@ -35,6 +35,14 @@ class RedactorTest {
         assertFalse(redacted.contains("secret"));
     }
 
+    /**
+     * A memory category can say something about the person whose memory it is on.
+     */
+    @Test
+    void redactsMemoryCategories() {
+        assertEquals("kind=FACT&category=*****", Redactor.redactQuery("kind=FACT&category=health&category=tv"));
+    }
+
     @Test
     void isCaseInsensitiveOnParameterNames() {
         assertEquals("Code=*****", Redactor.redactQuery("Code=abc123"));

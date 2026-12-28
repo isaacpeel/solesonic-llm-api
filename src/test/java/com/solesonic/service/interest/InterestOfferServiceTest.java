@@ -2,6 +2,8 @@ package com.solesonic.service.interest;
 
 import com.solesonic.exception.interest.InterestException;
 import com.solesonic.model.chat.group.ChatGroup;
+import com.solesonic.model.chat.history.Chat;
+import com.solesonic.model.interest.OfferChannel;
 import com.solesonic.model.interest.AgentCadence;
 import com.solesonic.model.interest.AgentStatus;
 import com.solesonic.model.interest.AgentType;
@@ -12,10 +14,12 @@ import com.solesonic.model.interest.InterestErrorCode;
 import com.solesonic.model.interest.InterestOffer;
 import com.solesonic.model.interest.OfferStatus;
 import com.solesonic.repository.chat.ChatGroupRepository;
+import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.interest.InterestAgentRepository;
 import com.solesonic.repository.interest.InterestOfferRepository;
 import com.solesonic.repository.memory.UserMemoryRepository;
 import com.solesonic.service.security.ResourceOwnershipService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -64,9 +68,14 @@ class InterestOfferServiceTest {
     private ChatGroupRepository chatGroupRepository;
 
     @Mock
+    private ChatRepository chatRepository;
+
+    @Mock
     private ResourceOwnershipService resourceOwnershipService;
 
     private InterestOfferService interestOfferService;
+
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
     @BeforeEach
     void setUp() {
@@ -74,8 +83,10 @@ class InterestOfferServiceTest {
                 interestAgentRepository,
                 userMemoryRepository,
                 chatGroupRepository,
+                chatRepository,
                 resourceOwnershipService,
                 InterestSettingsFixture.settings(),
+                meterRegistry,
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         when(resourceOwnershipService.hasAuthority(InterestOfferService.WEB_SEARCH_AUTHORITY)).thenReturn(true);
@@ -205,6 +216,63 @@ class InterestOfferServiceTest {
         assertThat(offer.getStatus()).isEqualTo(OfferStatus.WITHDRAWN);
         assertThat(offer.getDecided()).isEqualTo(NOW_ZONED);
         assertNothingCreated();
+    }
+
+    @Test
+    void anInChatOfferLivesAsLongAsItsConversationNotItsMemories() {
+        UUID chatId = UUID.randomUUID();
+        InterestOffer offer = pendingOffer(USER_ID);
+        offer.setChannel(OfferChannel.CHAT);
+        offer.setChatId(chatId);
+        offer.setSourceMemoryIds(List.of());
+        when(interestOfferRepository.lockByIdAndUserId(offer.getId(), USER_ID)).thenReturn(Optional.of(offer));
+        when(chatRepository.findByIdAndUserId(chatId, USER_ID)).thenReturn(Optional.of(new Chat()));
+
+        interestOfferService.accept(USER_ID, offer.getId(), null);
+
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.ACCEPTED);
+    }
+
+    @Test
+    void acceptingAnInChatOfferWhoseConversationIsGoneWithdrawsIt() {
+        InterestOffer offer = pendingOffer(USER_ID);
+        offer.setChannel(OfferChannel.CHAT);
+        offer.setChatId(UUID.randomUUID());
+        when(interestOfferRepository.lockByIdAndUserId(offer.getId(), USER_ID)).thenReturn(Optional.of(offer));
+        when(chatRepository.findByIdAndUserId(any(), eq(USER_ID))).thenReturn(Optional.empty());
+
+        assertError(() -> interestOfferService.accept(USER_ID, offer.getId(), null), InterestErrorCode.OFFER_WITHDRAWN);
+
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.WITHDRAWN);
+        assertNothingCreated();
+    }
+
+    @Test
+    void decisionsAreCountedByChannelAndStatus() {
+        InterestOffer offer = pendingOffer(USER_ID);
+        offer.setChannel(OfferChannel.CHAT);
+        when(interestOfferRepository.lockByIdAndUserId(offer.getId(), USER_ID)).thenReturn(Optional.of(offer));
+
+        interestOfferService.decline(USER_ID, offer.getId());
+
+        assertThat(meterRegistry.get("interest.offer.decided").tag("channel", "chat").tag("status", "declined").counter().count())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void thePendingOfferOfAChatIsItsSummary() {
+        UUID chatId = UUID.randomUUID();
+        InterestOffer offer = pendingOffer(USER_ID);
+        offer.setChannel(OfferChannel.CHAT);
+        offer.setChatId(chatId);
+        when(interestOfferRepository.findFirstByChatIdAndUserIdAndStatusAndExpiresAfter(chatId, USER_ID, OfferStatus.PENDING, NOW_ZONED))
+                .thenReturn(Optional.of(offer));
+
+        assertThat(interestOfferService.pendingForChat(USER_ID, chatId)).hasValueSatisfying(summary -> {
+            assertThat(summary.chatId()).isEqualTo(chatId);
+            assertThat(summary.channel()).isEqualTo(OfferChannel.CHAT);
+        });
+        assertThat(interestOfferService.pendingForChat(USER_ID, UUID.randomUUID())).isEmpty();
     }
 
     @Test

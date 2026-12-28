@@ -1,5 +1,6 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.mcp.client.IdentityToolCallback;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.chat.ResponseMetadataCapture;
 import com.solesonic.model.llm.LlmApiKey;
@@ -16,12 +17,16 @@ import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.util.AttachmentContextFormatter;
+import com.solesonic.service.user.UserPreferencesService;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
@@ -31,7 +36,11 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -42,6 +51,7 @@ import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlu
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.service.prompt.PromptService.AGENT_NAME;
 import static com.solesonic.service.prompt.PromptService.USER_MESSAGE;
+import static com.solesonic.service.prompt.PromptService.jiraContext;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
@@ -65,6 +75,7 @@ public class SlashCommandRouter {
     private final VectorStoreService vectorStoreService;
     private final ChatMessageService chatMessageService;
     private final LiteLlmHeaderRegistry liteLlmHeaderRegistry;
+    private final JiraRoute jiraRoute;
     private final String agentName;
     private final Duration chatTimeout;
 
@@ -77,6 +88,7 @@ public class SlashCommandRouter {
                               VectorStoreService vectorStoreService,
                               ChatMessageService chatMessageService,
                               LiteLlmHeaderRegistry liteLlmHeaderRegistry,
+                              JiraRoute jiraRoute,
                               @Value("${solesonic.llm.bot.name}") String agentName,
                               @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -88,6 +100,7 @@ public class SlashCommandRouter {
         this.vectorStoreService = vectorStoreService;
         this.chatMessageService = chatMessageService;
         this.liteLlmHeaderRegistry = liteLlmHeaderRegistry;
+        this.jiraRoute = jiraRoute;
         this.agentName = agentName;
         this.chatTimeout = chatTimeout;
     }
@@ -154,20 +167,22 @@ public class SlashCommandRouter {
                                LlmApiKey llmApiKey,
                                Set<String> sharedTools) {
 
+        String timeZoneRule = timeZoneRule(contextMap, sharedTools != null);
+
         return switch (slashCommand) {
             case PromptSlashCommand promptCommand -> releasingStickyAgent(chatId,
-                    streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools));
+                    streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools, timeZoneRule));
 
             case ToolSlashCommand toolCommand -> {
                 requireSharedTool(sharedTools, toolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey));
+                yield releasingStickyAgent(chatId, toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey, timeZoneRule));
             }
 
             case LocalToolSlashCommand localToolCommand -> {
                 requireSharedTool(sharedTools, localToolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey));
+                yield releasingStickyAgent(chatId, toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey, timeZoneRule));
             }
 
             case AgentSlashCommand agentCommand -> {
@@ -178,7 +193,7 @@ public class SlashCommandRouter {
                 log.info("A2A agent invoke: {}", agentCommand.command());
 
                 yield a2aStickyAgentService.activate(chatId, agentCommand.command())
-                        .thenMany(delegate(chatId, agentCommand.command(), message, attachments));
+                        .thenMany(delegate(chatId, userId, agentCommand.command(), message, attachments, userToken(contextMap)));
             }
 
             case ModelSlashCommand _ -> throw new IllegalStateException(
@@ -201,7 +216,8 @@ public class SlashCommandRouter {
                                          Map<String, Object> contextMap,
                                          String model,
                                          LlmApiKey llmApiKey,
-                                         Set<String> sharedTools) {
+                                         Set<String> sharedTools,
+                                         String timeZoneRule) {
 
         log.info("Prompt invoke: {}", promptCommand.name());
 
@@ -221,7 +237,7 @@ public class SlashCommandRouter {
 
         McpSchema.GetPromptResult getPromptResult = mcpClient.getPrompt(getPromptRequest);
 
-        Prompt prompt = promptCommand.buildPrompt(getPromptResult, message, attachments.attachmentContext());
+        Prompt prompt = leadingWith(timeZoneRule, promptCommand.buildPrompt(getPromptResult, message, attachments.attachmentContext()));
         ToolCallback[] toolCallbacks = sharedTools == null
                 ? mcpIdentityProvider.getToolCallbacks()
                 : mcpIdentityProvider.getToolCallbacks(sharedTools).toArray(new ToolCallback[0]);
@@ -245,6 +261,24 @@ public class SlashCommandRouter {
                 liteLlmHeaderRegistry, chatId, since, correlationId);
     }
 
+    /**
+     * The block for the zone {@code PromptService} put in the turn's tool context.
+     */
+    private static String timeZoneRule(Map<String, Object> contextMap, boolean shared) {
+        ZoneId zone = contextMap.get(A2AAgentService.TIME_ZONE_METADATA_KEY) instanceof String name ? ZoneId.of(name)
+                : UserPreferencesService.DEFAULT_TIME_ZONE;
+
+        return shared ? UserTimeZoneRule.forSharedChat(zone, Instant.now()) : UserTimeZoneRule.forUser(zone, Instant.now());
+    }
+
+    private static Prompt leadingWith(String systemText, Prompt prompt) {
+        List<Message> messages = new ArrayList<>();
+        messages.add(new SystemMessage(systemText));
+        messages.addAll(prompt.getInstructions());
+
+        return new Prompt(messages);
+    }
+
     private static void requireSharedTool(Set<String> sharedTools, String tool) {
         if (sharedTools != null && !sharedTools.contains(tool)) {
             throw new IllegalStateException("A shared conversation does not allow the tool " + tool);
@@ -256,12 +290,23 @@ public class SlashCommandRouter {
      * user's words rather than carried as a message of its own.
      */
     private Flux<String> delegate(UUID chatId,
+                                  UUID userId,
                                   String agentCommand,
                                   String message,
-                                  AttachmentResolution attachments) {
+                                  AttachmentResolution attachments,
+                                  @Nullable String userToken) {
 
         return a2aAgentService.delegate(chatId, agentCommand,
-                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()));
+                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken,
+                jiraContext(chatMessageService, jiraRoute, chatId, userId, agentCommand), _ -> {
+                });
+    }
+
+    /**
+     * The signed-in user's token from the turn's tool context, for carrying their identity to an agent.
+     */
+    private static @Nullable String userToken(Map<String, Object> contextMap) {
+        return contextMap.get(IdentityToolCallback.USER_TOKEN) instanceof String token ? token : null;
     }
 
     /**

@@ -1,7 +1,10 @@
 package com.solesonic.tools;
 
+import com.solesonic.model.image.MediaOrientation;
 import com.solesonic.exception.image.ImageGenerationException;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.image.ImageGenerationProgress;
+import com.solesonic.service.chat.events.NotificationEventMessage;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.image.ImageGenerationService;
 import org.slf4j.Logger;
@@ -19,6 +22,7 @@ import java.util.UUID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
+import static com.solesonic.service.prompt.PromptService.TYPED_MESSAGE;
 
 /**
  * {@code generate_image}: the chat model deciding to make an image, or the user asking with
@@ -35,6 +39,8 @@ public class ImageGenerationTool implements LocalTool {
 
     public static final String GENERATE_IMAGE = "generate_image";
 
+    private static final String PERCENT_TOTAL = "100";
+
     private static final String NO_IMAGE = "The image could not be generated. Tell the user it failed and offer to try again.";
 
     private final ImageGenerationService imageGenerationService;
@@ -46,9 +52,26 @@ public class ImageGenerationTool implements LocalTool {
     }
 
     @Tool(name = GENERATE_IMAGE, description = "Generates an image from a text prompt and shows it to the user. "
+            + "Every new image and every change to an earlier one needs its own call. "
             + "Images the user attached to this message are sent automatically as reference images; never describe "
-            + "them in the prompt.")
-    public String generateImage(@ToolParam(description = "What the image should show, in the user's own words.") String prompt,
+            + "them in the prompt. "
+            + "If the user names no subject and attached no image, such as only 'make a picture' or 'can you make me a picture?', "
+            + "do not call this and do not invent a subject: reply with one short question asking what it should show. "
+            + "In every other case, including 'surprise me', call it straight away and choose any missing detail yourself. "
+            + "Never ask when an image is attached, or about style, shape, mood, setting or colours.")
+    public String generateImage(@ToolParam(description = "What the image should show, in the user's own words. When changing "
+                                        + "the previous image, only the change, such as 'give the truck tinted windows'.") String prompt,
+                                @ToolParam(description = "true when the user wants the last image generated in this chat changed "
+                                        + "(a detail, colour, style, pose, background or shape of it): that image is sent along "
+                                        + "to be edited. false for a new or different image.") Boolean changePreviousImage,
+                                @ToolParam(description = "true when the user's latest message asks for another shape: landscape, portrait, "
+                                        + "square, wide, tall, horizontal or vertical. false for every other change, such as a colour, "
+                                        + "background, style or added object, and for a new image.") Boolean changeShape,
+                                @ToolParam(description = "The shape of the image, always given: landscape (a phone held sideways), portrait (held "
+                                        + "upright) or square. Use the shape the user asked for. When they did not say, choose landscape, "
+                                        + "unless the subject is clearly taller than wide (one standing person, a tower, a poster, a phone "
+                                        + "wallpaper, a story or reel): then portrait. Square only for logos, icons and avatars. Never ask the user "
+                                        + "about it.") String orientation,
                                 ToolContext toolContext) {
         Map<String, Object> context = toolContext.getContext();
 
@@ -65,9 +88,23 @@ public class ImageGenerationTool implements LocalTool {
         log.info("generate_image called for chat {} with {} reference image(s)", chatId, referenceAttachmentIds.size());
         log.debug("generate_image prompt for chat {}: {}", chatId, prompt);
 
+        boolean madeFromAnImage = Boolean.TRUE.equals(changePreviousImage) || !referenceAttachmentIds.isEmpty();
+
+        // The model names a shape on every call, so one made from an image keeps that image's shape unless the model
+        // also says that the user asked for another.
+        MediaOrientation requestedOrientation = madeFromAnImage && !Boolean.TRUE.equals(changeShape)
+                ? null
+                : MediaOrientation.requested(orientation).orElse(null);
+
         try {
-            GeneratedImageSummary generatedImageSummary =
-                    imageGenerationService.generateInChat(prompt, referenceAttachmentIds, userId, chatId);
+            String progressToken = "image-generation-" + UUID.randomUUID();
+
+            GeneratedImageSummary generatedImageSummary = imageGenerationService.generateInChat(prompt,
+                    referenceAttachmentIds, Boolean.TRUE.equals(changePreviousImage), requestedOrientation,
+                    context.get(TYPED_MESSAGE) instanceof String userMessage ? userMessage : null, userId, chatId,
+                    chatId == null ? null : imageGenerationProgress -> notificationService.emitProgress(chatId,
+                            new NotificationEventMessage(progressToken, chatLabel(imageGenerationProgress),
+                                    String.valueOf(imageGenerationProgress.percent()), PERCENT_TOTAL)));
 
             if (chatId != null) {
                 notificationService.emitGeneratedImage(chatId, generatedImageSummary);
@@ -93,6 +130,22 @@ public class ImageGenerationTool implements LocalTool {
 
             return NO_IMAGE;
         }
+    }
+
+    /**
+     * One label per stage, not the image service's step-by-step text: chat collapses frames whose
+     * label is unchanged into one row that counts up, so a label per step would stack a row per step.
+     * The queue label keeps its count of jobs ahead, which changes rarely and is worth seeing.
+     */
+    static String chatLabel(ImageGenerationProgress imageGenerationProgress) {
+        return switch (imageGenerationProgress.stage()) {
+            case "WAITING" -> "Waiting for another image to finish";
+            case "PREPARING" -> "Preparing the image";
+            case "UPLOADING" -> "Uploading the reference image";
+            case "QUEUED" -> imageGenerationProgress.message() == null ? "Waiting for the GPU" : imageGenerationProgress.message();
+            case "FINISHING", "SAVING" -> "Finishing the image";
+            default -> "Generating the image";
+        };
     }
 
     private static List<UUID> referenceAttachmentIds(Map<String, Object> context) {

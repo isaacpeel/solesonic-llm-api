@@ -242,6 +242,23 @@ Load-bearing details:
 - **`chat_message_timestamp` on evidence** is what lets reflection refuse to let an older statement
   replace a newer one during backfill.
 
+### Memory categories (V3_54)
+
+| Table | Holds |
+|---|---|
+| `user_memory_category` | One category of one memory: `memory_id`, `user_id`, `path` (`tv.favorites`, without the kind) |
+| `memory_category` | Only the categories an administrator added: `path`, `created` |
+
+- **The list of categories is the union of the two.** One the model made disappears with the last
+  memory that has it; one an administrator added stays.
+- **`(memory_id, user_id) → user_memory (id, user_id)` with `on delete cascade`**, as for evidence, so
+  deleting a memory or purging a user needs nothing extra.
+- **`user_memory.category_hash`** is the md5 of the text that was categorised; a memory whose text no
+  longer matches is categorised again. `category_attempts` counts failures on the text whose md5 is
+  `category_attempt_hash`. Like the embedding columns, none is mapped in the `UserMemory` entity. To
+  redo the categories, clear `category_hash` and set `category_attempts` to `0`.
+- **A group is a prefix match** on `path`, served by a `text_pattern_ops` index.
+
 ### User profile (V3_38, V3_39, V3_40)
 
 `user_profile` holds who each user id belongs to, as their identity provider last described them:
@@ -320,6 +337,25 @@ Load-bearing details:
 - **No foreign key to `chat`, `chat_group` or `user_memory`**, consistent with the rest of the schema.
   `ChatService.delete` removes a news chat's update row; the forget paths in `UserMemoryService` withdraw
   pending offers whose memories are gone.
+
+### Trace ID — `chat_message.trace_id` (V3_55)
+
+The trace of the request that produced an `ASSISTANT` row, set at the end of the turn and copied when a
+chat is shared. Null on every other row, on rows older than the column, and on turns that were not traced.
+A failed turn's id is in `progress_data` on its `SYSTEM` row instead.
+
+### Speech settings — `user_preferences` (V3_56)
+
+`auto_speak` (default `false`) and `speech_speed` (default `0.9`, checked to be between 0.5 and 1.5) are each
+user's settings for reading replies aloud. Both are not null, so a write that leaves them out keeps the stored
+values.
+
+### 3D models — `generated_3d_model` (V3_58)
+
+One row per printable 3D model, written when the job is accepted. `provider_model_id` is the 3D service's id for the
+job; the poller works through the rows that are `QUEUED` or `IN_PROGRESS`. `chat_message_id` is null until the
+assistant message is written, as in `generated_image`. The files are on disk, not in the table
+(`MODEL3D_STORAGE_DIRECTORY`), and `DELETE /chats/{chatId}` removes both. Deleting a row in SQL leaves its files.
 
 ### Shared sessions — three tables (V3_42)
 

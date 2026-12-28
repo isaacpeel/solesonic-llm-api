@@ -1,6 +1,14 @@
 package com.solesonic.service.prompt;
 
+import java.util.HashMap;
+import com.solesonic.tools.LiveAnswer;
+import com.solesonic.config.chat.MediaClaimAdvisor;
+import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.config.session.SharedSessionSettings;
+import com.solesonic.security.SecurityConfig;
+import com.solesonic.exception.ChatException;
+import com.solesonic.service.flags.FeatureFlag;
+import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.address.Address;
 import com.solesonic.model.chat.ChatRequest;
@@ -13,6 +21,7 @@ import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
 import com.solesonic.service.a2a.A2AAgentService;
+import com.solesonic.service.a2a.A2AHandoffService;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.address.AddressService;
 import com.solesonic.service.chat.ChatMessageService;
@@ -27,6 +36,7 @@ import com.solesonic.service.prompt.AttachmentContextResolver.ImageHandling;
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.LocalToolRegistry;
+import com.solesonic.tools.UndatedWebResultToolCallback;
 import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.AuthenticationTokens;
 import com.solesonic.util.SharedMessageText;
@@ -37,6 +47,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.tool.ToolCallback;
@@ -44,16 +55,18 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,7 +81,10 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlux;
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
+import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
+import static com.solesonic.tools.Model3dGenerationTool.GENERATE_3D_MODEL;
+import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
@@ -97,10 +113,27 @@ public class PromptService {
      * request's {@code _meta}.
      */
     public static final String REFERENCE_ATTACHMENT_IDS = "referenceAttachmentIds";
+
+    /**
+     * Tool context key for the user's message as they typed it, which the image tool sends along with a change to an
+     * earlier image. Stripped before an MCP call leaves, like {@link #REFERENCE_ATTACHMENT_IDS}.
+     */
+    public static final String TYPED_MESSAGE = "typedMessage";
+
     /**
      * Left out of a shared conversation's prompt, where only some commands run.
      */
-    private static final String SLASH_COMMAND_HINT = "If a request needs a capability you don't have in plain chat, tell the user they "
+    /**
+     * What the model does before saying it doesn't know: the system prompt's {@code unknownAnswerRule}.
+     */
+    private static final String SEARCH_RULE = "Before responding \"I don't know\" search the web.";
+    private static final String EXPERTS_RULE = """
+            **When you don't know:**
+            - For a single quick fact, use web search.
+            - For current events, live or recent sports, or a specialised or time-sensitive question you can't answer \
+            confidently, call ask_experts with a question that stands on its own.
+            - Never answer "I don't know" without trying one of these first.""";
+    private static final String SLASH_COMMAND_HINT ="If a request needs a capability you don't have in plain chat, tell the user they "
             + "can type \"/\" to browse available slash commands, tools, and agents.";
     private static final DateTimeFormatter CURRENT_DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy 'at' h:mm a (zzz)", Locale.US);
@@ -114,6 +147,18 @@ public class PromptService {
             "web_search_news",
             "web_extract_content"
     );
+
+    /**
+     * The Gmail MCP tools the default chat path offers a user who has connected Google and holds
+     * {@link #GMAIL_AUTHORITY}, the role the MCP server checks on each of them.
+     */
+    private static final Set<String> GMAIL_TOOLS = Set.of(
+            "search_gmail_messages",
+            "list_gmail_messages",
+            "list_gmail_messages_by_label",
+            "get_gmail_message_body"
+    );
+    static final String GMAIL_AUTHORITY = SecurityConfig.ROLE + "mcp-gmail-list";
 
     private final ChatClient chatClient;
     private final SlashCommandService slashCommandService;
@@ -132,6 +177,31 @@ public class PromptService {
     private final LocalToolRegistry localToolRegistry;
     private final ChatDocumentHealer chatDocumentHealer;
     private final SharedSessionSettings sharedSessionSettings;
+    private final FlaggedCommands flaggedCommands;
+    private final ExpertsHint expertsHint;
+    private final MediaClaimCheck mediaClaimCheck;
+    private final NbaAgentRoute nbaAgentRoute;
+    private final JiraRoute jiraRoute;
+    private final A2AHandoffService a2aHandoffService;
+    private final Model3dRoute model3dRoute;
+
+    /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
+    static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
+
+    /**
+     * Message metadata for the jira agent and the 3D printing expert: the chat's latest files, by id, so they can be put on
+     * an issue or a model made from them. Never their content, which the MCP server fetches as the user.
+     */
+    static final String ATTACHMENTS_KEY = "solesonic/attachments";
+    static final String INTENT_KEY = "solesonic/intent";
+
+    /** Message metadata for the jira agent and the 3D printing expert: the whole conversation before the message, oldest first. */
+    static final String CONVERSATION_KEY = "solesonic/conversation";
+
+    /**
+     * The chat's 3D models that the 3D printing expert can have changed.
+     */
+    static final String MODELS_KEY = "solesonic/models";
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -163,6 +233,13 @@ public class PromptService {
             LocalToolRegistry localToolRegistry,
             ChatDocumentHealer chatDocumentHealer,
             SharedSessionSettings sharedSessionSettings,
+            FlaggedCommands flaggedCommands,
+            ExpertsHint expertsHint,
+            MediaClaimCheck mediaClaimCheck,
+            NbaAgentRoute nbaAgentRoute,
+            JiraRoute jiraRoute,
+            A2AHandoffService a2aHandoffService,
+            Model3dRoute model3dRoute,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -182,6 +259,13 @@ public class PromptService {
         this.localToolRegistry = localToolRegistry;
         this.chatDocumentHealer = chatDocumentHealer;
         this.sharedSessionSettings = sharedSessionSettings;
+        this.flaggedCommands = flaggedCommands;
+        this.expertsHint = expertsHint;
+        this.mediaClaimCheck = mediaClaimCheck;
+        this.nbaAgentRoute = nbaAgentRoute;
+        this.jiraRoute = jiraRoute;
+        this.a2aHandoffService = a2aHandoffService;
+        this.model3dRoute = model3dRoute;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -192,7 +276,7 @@ public class PromptService {
      * calls this for every message.
      * <p>
      * It is the same turn as {@link #stream} with the private parts taken out ({@link SharedPromptOptions}):
-     * no memory, no address or time zone, no sticky agent, retrieval from the conversation's own documents
+     * no memory, no address, no sticky agent, times in the chat owner's zone (never the sender's), retrieval from the conversation's own documents
      * and the global corpus (never the sender's library), and only the tools the session's allowlist
      * names. The message may carry the sender's attachments, which are described and indexed exactly as in
      * a private chat, and any slash command {@code SharedCommandPolicy} let through, which the router runs
@@ -242,7 +326,7 @@ public class PromptService {
         Set<String> commands = chatMessage.commands();
 
         //Ahead of the attachment work: the route decides whether images are described at all.
-        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands);
+        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands, userId);
 
         if (shared != null && slashCommand instanceof AgentSlashCommand) {
             //Refused when the message was sent; this is the backstop for a plan that got past it.
@@ -250,8 +334,32 @@ public class PromptService {
         }
 
         //A shared conversation has no sticky agent: agents are refused there.
-        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId) : Optional.empty();
-        ImageHandling imageHandling = imageHandling(slashCommand, stickyAgent.isPresent());
+        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId, userId) : Optional.empty();
+
+        //A plain private message with nothing attached that asks for current NBA standings, scores or games goes to
+        //the NBA agent, which reads live data, rather than to the chat model, which searches the web (NbaAgentRoute).
+        //A plain private message that asks to read or change something in Jira goes to the experts orchestrator with the
+        //Jira intent, which hands the conversation to the jira agent (JiraRoute, A2AHandoffService).
+        boolean jira = slashCommand == null && shared == null && stickyAgent.isEmpty()
+                && flaggedCommands.enabled(FeatureFlag.JIRA_EXPERT, userId, chatId)
+                && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
+
+        //A private message that asks to make something with a 3D printer or to change a 3D model, or the expert's own command, pins the chat to the
+        //3D printing expert (Model3dRoute). The command goes this way too, so its orders and releases are acted on.
+        boolean model3d = shared == null && !jira
+                && (slashCommand instanceof AgentSlashCommand agentCommand
+                ? agentCommand.command().equals(model3dRoute.agentName())
+                : slashCommand == null && stickyAgent.isEmpty()
+                && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatId, userId, chatMessage.chatMessage(), chatMessage.attachmentIds())));
+
+        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !model3d
+                && CollectionUtils.isEmpty(chatMessage.attachmentIds())
+                && flaggedCommands.allowed(nbaAgentRoute.agentName(), userId)
+                && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
+                ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
+
+        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira || model3d;
+        ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
         //is what lets the scope carry the key to them. A shared message with nothing attached has none.
@@ -262,23 +370,42 @@ public class PromptService {
                                 chatMessage.attachmentIds(), imageHandling));
 
         log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
+                chatId, jira ? "Jira route" : model3d ? "3D printing expert" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
                 attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
         //After the send path has indexed this turn's documents, so the background run never contends
         //with it for their lease. Only the routes that retrieve: the others would not use the result.
         //In a shared chat it heals the sender's own uploads, under their key.
-        if (retrieves(slashCommand, stickyAgent.isPresent())) {
+        if (retrieves(slashCommand, agentRoute)) {
             chatDocumentHealer.schedule(chatId, userId, chatMessage.attachmentIds());
         }
+
+        //Read once, so the clock, the prompt's rule and the tools agree. A shared reply is read by everyone, so it
+        //has one zone, the owner's; the sender's is never read.
+        ZoneId zone = shared == null ? userPreferencesService.getZone(userId) : a2aAgentService.timeZone(chatId);
 
         Map<String, Object> contextMap = Map.of(
                 USER_TOKEN, authToken,
                 USER_ID, userId,
                 CHAT_ID, chatId,
                 PROGRESS_TOKEN, chatId,
-                REFERENCE_ATTACHMENT_IDS, attachments.imageIds());
+                REFERENCE_ATTACHMENT_IDS, attachments.imageIds(),
+                TYPED_MESSAGE, StringUtils.defaultString(chatMessage.chatMessage()),
+                //Reaches the MCP tools as request metadata, so no model has to pass it on.
+                A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
+
+        if (model3d) {
+            String expert = model3dRoute.agentName();
+
+            //A model file can come without a word, and an agent refuses an empty message.
+            return a2aStickyAgentService.activate(chatId, expert)
+                    .thenMany(a2aHandoffService.delegate(chatId, userId, expert,
+                            AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
+                            agentContext(chatId, userId, expert),
+                            () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                                    attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone)));
+        }
 
         if (slashCommand != null) {
             return shared == null
@@ -292,9 +419,32 @@ public class PromptService {
             log.info("Routing to sticky A2A agent '{}' for chat {}", stickyAgent.get(), chatId);
 
             //A remote agent takes a single string, so the block is inlined here rather than carried as a
-            //message of its own.
-            return a2aAgentService.delegate(chatId, stickyAgent.get(),
-                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()));
+            //message of its own. When the agent releases the chat, the message is answered on the default route.
+            return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
+                    AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
+                    agentContext(chatId, userId, stickyAgent.get()),
+                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
+        }
+
+        if (jira) {
+            log.info("Routing chat {} to '{}' with the Jira intent: the message asks to read or change something in Jira",
+                    chatId, jiraRoute.orchestratorName());
+
+            return a2aHandoffService.delegate(chatId, userId, jiraRoute.orchestratorName(),
+                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
+                    Map.of(HANDOFF_ALLOWED_KEY, true, INTENT_KEY, jiraRoute.agentName()),
+                    target -> jiraContext(chatMessageService, jiraRoute, chatId, userId, target),
+                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
+                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
+        }
+
+        if (nbaAgent.isPresent()) {
+            log.info("Routing to A2A agent '{}' for chat {}: the message asks for current NBA standings, scores or games",
+                    nbaAgent.get(), chatId);
+
+            //Not pinned: the next message takes its own route.
+            return a2aAgentService.delegate(chatId, nbaAgent.get(), chatMessage.chatMessage(), authToken);
         }
 
         log.info("No command or sticky agent, using default system prompt.");
@@ -306,13 +456,97 @@ public class PromptService {
         //Tools act as the sender in a shared chat, so generated images and tool progress belong to the
         //sender and the shared chat.
         return streamDefaultSystemPrompt(chatId, userId, message,
-                attachments.attachmentContext(), contextMap, model, llmApiKey, shared);
+                attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared, zone);
     }
 
-    private SlashCommand slashCommand(Set<String> commands) {
-        return slashCommandService.commands(commands).stream()
+    /**
+     * What a pinned agent is told of the chat: the jira agent and the 3D printing expert, all of it; any other, nothing.
+     */
+    private Map<String, Object> agentContext(UUID chatId, UUID userId, String agentName) {
+        if (!agentName.equals(model3dRoute.agentName())) {
+            return jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
+        }
+
+        Map<String, Object> context = chatContext(chatMessageService, chatId, userId);
+        List<Map<String, Object>> models = model3dRoute.models(chatId, userId).stream().map(PromptService::modelContext).toList();
+
+        if (!models.isEmpty()) {
+            context.put(MODELS_KEY, models);
+        }
+
+        return context;
+    }
+
+    private static Map<String, Object> modelContext(Model3dRoute.Model model) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("id", model.id().toString());
+        context.put("uploaded", model.uploaded());
+        context.put("description", model.description());
+
+        if (model.kind() != null) {
+            context.put("kind", model.kind().value());
+        }
+
+        if (model.dimensionsMm() != null) {
+            context.put("dimensionsMm", model.dimensionsMm());
+        }
+
+        return context;
+    }
+
+    /**
+     * What the jira agent is told of the chat; empty for any other agent.
+     */
+    static Map<String, Object> jiraContext(ChatMessageService chatMessageService, JiraRoute jiraRoute,
+                                           UUID chatId, UUID userId, String agentName) {
+        if (!agentName.equals(jiraRoute.agentName())) {
+            return Map.of();
+        }
+
+        return chatContext(chatMessageService, chatId, userId);
+    }
+
+    /**
+     * Everything said before the message, and the chat's latest files; without the one that there is none of.
+     */
+    private static Map<String, Object> chatContext(ChatMessageService chatMessageService, UUID chatId, UUID userId) {
+        List<Map<String, Object>> files = chatMessageService.latestAttachments(chatId, userId).stream()
+                .map(attachment -> Map.<String, Object>of(
+                        "id", attachment.id().toString(),
+                        "fileName", StringUtils.defaultIfBlank(attachment.fileName(), "attachment"),
+                        "contentType", attachment.contentType(),
+                        "sizeBytes", attachment.fileSizeBytes()))
+                .toList();
+
+        List<Map<String, String>> conversation = chatMessageService.conversationSoFar(chatId);
+        Map<String, Object> context = new LinkedHashMap<>();
+
+        if (!files.isEmpty()) {
+            context.put(ATTACHMENTS_KEY, files);
+        }
+
+        if (!conversation.isEmpty()) {
+            context.put(CONVERSATION_KEY, conversation);
+        }
+
+        return context;
+    }
+
+    /**
+     * A command whose feature flag is off for this user is treated as unknown, the same as a command that doesn't
+     * exist: it isn't listed for them either.
+     */
+    private SlashCommand slashCommand(Set<String> commands, UUID userId) {
+        List<SlashCommand> matched = slashCommandService.commands(commands);
+
+        if (matched.isEmpty()) {
+            throw new IllegalStateException();
+        }
+
+        return matched.stream()
+                .filter(slashCommand -> flaggedCommands.allowed(slashCommand.command(), userId))
                 .findFirst()
-                .orElseThrow(IllegalStateException::new);
+                .orElseThrow(() -> new ChatException("No commands found for commands: " + commands));
     }
 
     /**
@@ -339,10 +573,25 @@ public class PromptService {
      * Read before the attachment work, because a pinned conversation goes to a remote agent, which
      * takes a single string and so needs every image described.
      */
-    private Optional<String> stickyAgent(UUID chatId) {
-        return a2aStickyAgentService.getActiveAgent(chatId)
+    private Optional<String> stickyAgent(UUID chatId, UUID userId) {
+        Optional<String> stickyAgent = a2aStickyAgentService.getActiveAgent(chatId)
                 .blockOptional()
                 .flatMap(activeAgent -> activeAgent);
+
+        if (stickyAgent.isPresent() && !flaggedCommands.allowed(stickyAgent.get(), userId)) {
+            //The agent's flag was turned off for this user after the chat was pinned to it: release the chat, so
+            //this message and the next take the default route.
+            log.info("Chat {} was pinned to agent '{}', whose feature flag is now off for this user: releasing it",
+                    chatId, stickyAgent.get());
+
+            a2aStickyAgentService.deactivate(chatId)
+                    .then(a2aStickyAgentService.deactivateTask(chatId))
+                    .block();
+
+            return Optional.empty();
+        }
+
+        return stickyAgent;
     }
 
     /**
@@ -398,6 +647,7 @@ public class PromptService {
      * @param llmApiKey    the user's own key, which every model call of the turn carries
      * @param shared       null for a private chat; for a shared conversation, what is left out of the
      *                     prompt and who is in the room
+     * @param zone         the zone times are shown in
      */
     private Flux<String> streamDefaultSystemPrompt(UUID chatId,
                                                    UUID userId,
@@ -406,7 +656,9 @@ public class PromptService {
                                                    Map<String, Object> contextMap,
                                                    String model,
                                                    LlmApiKey llmApiKey,
-                                                   SharedPromptOptions shared) {
+                                                   Authentication authentication,
+                                                   SharedPromptOptions shared,
+                                                   ZoneId zone) {
 
         //Taken before the call, so the lookup that attaches the turn's accounting finds the row the
         //chat memory advisor is about to write rather than the previous turn's.
@@ -418,13 +670,31 @@ public class PromptService {
 
         ResponseMetadataCapture responseMetadataCapture = new ResponseMetadataCapture();
 
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message) : sharedSystemPrompt(shared);
+        //Read once, so the prompt's rule and the tool it names always agree. Never in a shared conversation.
+        boolean experts = shared == null && flaggedCommands.enabled(FeatureFlag.EXPERTS_ORCHESTRATOR, userId, chatId);
 
-        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks() : sharedToolCallbacks();
+        //The decision model's hint toward ask_experts (ExpertsHint), asked only when the tool is offered, on the user's key.
+        boolean expertsLikely = experts && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
+
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts, zone)
+                : sharedSystemPrompt(shared, zone);
+
+        //Never in a shared conversation: the tools would read the sender's mailbox into the room.
+        boolean gmail = shared == null && gmailConnected(userId, authentication);
+
+        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts, gmail) : sharedToolCallbacks();
 
         Advisor retrievalAdvisor = shared == null
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
                 : vectorStoreService.sharedRetrievalAugmentationAdvisor(chatId, llmApiKey);
+
+        //Lets ask_experts write the reply itself, as its answer arrives.
+        LiveAnswer liveAnswer = experts ? new LiveAnswer() : null;
+        Map<String, Object> toolContext = new HashMap<>(contextMap);
+
+        if (liveAnswer != null) {
+            toolContext.put(LiveAnswer.LIVE_ANSWER, liveAnswer);
+        }
 
         var promptSpec = chatClient.prompt()
                 .system(defaultSystemPrompt.getContents())
@@ -435,39 +705,59 @@ public class PromptService {
                         .param(CONVERSATION_ID, chatId)
                         .param(RESPONSE_METADATA_CAPTURE, responseMetadataCapture)
                 )
-                .toolContext(contextMap)
+                .toolContext(toolContext)
                 .options(chatOptions(model, chatTimeout, correlationId, llmApiKey));
 
         if (StringUtils.isNotEmpty(attachmentContext)) {
             promptSpec = promptSpec.messages(new UserMessage(attachmentContext));
         }
 
-        return capturingContentFlux(promptSpec.stream().chatResponse(), responseMetadataCapture, chatMessageService,
-                liteLlmHeaderRegistry, chatId, since, correlationId);
+        //Last thing the model reads, for this call only: in the system prompt the chat model ignored it.
+        if (expertsLikely) {
+            promptSpec = promptSpec.advisors(new TrailingUserNoteAdvisor(ExpertsHint.LINE));
+        }
+
+        List<ToolCallback> mediaToolCallbacks = mediaToolCallbacks(shared != null);
+
+        //A turn that asks for an image or video is not answered with a claim that one was made (MediaClaimCheck).
+        if (!mediaToolCallbacks.isEmpty()
+                && LlmCredentialScope.asUser(llmApiKey, () -> mediaClaimCheck.asksForMedia(chatId, message))) {
+            promptSpec = promptSpec.advisors(new MediaClaimAdvisor(mediaToolCallbacks,
+                    reply -> LlmCredentialScope.asUser(llmApiKey, () -> mediaClaimCheck.claimsMedia(reply))));
+        }
+
+        Flux<ChatResponse> responses = promptSpec.stream().chatResponse();
+
+        if (liveAnswer != null) {
+            responses = responses.doOnComplete(() -> responseMetadataCapture.replyWrittenBy(liveAnswer.modelCalls()));
+        }
+
+        Flux<String> content = capturingContentFlux(responses, responseMetadataCapture,
+                chatMessageService, liteLlmHeaderRegistry, chatId, since, correlationId);
+
+        return liveAnswer == null ? content : liveAnswer.mergedInto(content);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts, ZoneId zone) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
                 .map(Object::toString)
                 .orElse(AddressService.TEMPLATE_ADDRESS_NOT_FOUND);
 
-        ZoneId zone = userPreferencesService.getZone(userId);
-        String templateDateTime = ZonedDateTime.now(zone).format(CURRENT_DATE_TIME_FORMATTER);
-
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
-        //tool arguments, and A2A agents are external.
-        return systemPrompt(templateAddress, templateDateTime, userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT);
+        //tool arguments, and experts are sent the memories with the question (ExpertMemories).
+        return systemPrompt(templateAddress, currentDateTime(zone), UserTimeZoneRule.forUser(zone, Instant.now()), userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
+                experts ? EXPERTS_RULE : SEARCH_RULE);
     }
 
     /**
-     * The default prompt without the sender's address, time zone or memory, which the whole room would
-     * read in the reply, followed by the group-conversation addendum.
+     * The default prompt without the sender's address or memory, which the whole room would read in the
+     * reply, followed by the group-conversation addendum. Its clock and times are in the chat owner's zone.
      */
-    private Prompt sharedSystemPrompt(SharedPromptOptions shared) {
+    private Prompt sharedSystemPrompt(SharedPromptOptions shared, ZoneId zone) {
         Prompt base = systemPrompt(SharedPromptOptions.ADDRESS_WITHHELD,
-                ZonedDateTime.now(ZoneOffset.UTC).format(CURRENT_DATE_TIME_FORMATTER), "", "");
+                currentDateTime(zone), UserTimeZoneRule.forSharedChat(zone, Instant.now()), "", "", SEARCH_RULE);
 
         Prompt addendum = PromptTemplate.builder()
                 .resource(sharedSystemPromptResource)
@@ -478,13 +768,23 @@ public class PromptService {
         return new Prompt(base.getContents() + System.lineSeparator() + System.lineSeparator() + addendum.getContents());
     }
 
-    private Prompt systemPrompt(String address, String dateTime, String memory, String slashCommandHint) {
+    /**
+     * The date and time in {@code zone}, or in UTC, labelled as such, with none: without today's date a model
+     * can't tell what "today" or "latest" means.
+     */
+    private static String currentDateTime(ZoneId zone) {
+        return ZonedDateTime.now(zone).format(CURRENT_DATE_TIME_FORMATTER);
+    }
+
+    private Prompt systemPrompt(String address, String dateTime, String timeZoneRule, String memory, String slashCommandHint, String unknownAnswerRule) {
         Map<String, Object> systemPromptContext = Map.of(
                 AGENT_NAME, agentName,
                 USER_ADDRESS, address,
                 CURRENT_DATE_TIME, dateTime,
+                "timeZoneRule", timeZoneRule,
                 USER_MEMORY, memory,
-                "slashCommandHint", slashCommandHint
+                "slashCommandHint", slashCommandHint,
+                "unknownAnswerRule", unknownAnswerRule
         );
 
         return PromptTemplate.builder()
@@ -494,9 +794,35 @@ public class PromptService {
                 .create();
     }
 
-    private List<ToolCallback> privateToolCallbacks() {
-        List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS));
+    /**
+     * Whether the Gmail tools are offered: the user has a Google grant stored and holds the role
+     * the MCP server requires, so the model never sees a tool that could only refuse.
+     */
+    private boolean gmailConnected(UUID userId, Authentication authentication) {
+        boolean hasRole = authentication != null && authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(GMAIL_AUTHORITY::equals);
+
+        return hasRole && userPreferencesService.get(userId).isGoogleAuthentication();
+    }
+
+    /**
+     * @param experts whether the {@code experts-orchestrator} flag is on for this turn, which adds {@code ask_experts}
+     * @param gmail   whether the user has Gmail connected, which adds the {@link #GMAIL_TOOLS}
+     */
+    private List<ToolCallback> privateToolCallbacks(boolean experts, boolean gmail) {
+        List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS)));
+
+        if (gmail) {
+            toolCallbacks.addAll(mcpIdentityProvider.getToolCallbacks(GMAIL_TOOLS));
+        }
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
+        toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
+        toolCallbacks.add(localToolRegistry.callback(GENERATE_3D_MODEL));
+
+        if (experts) {
+            toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
+        }
 
         return toolCallbacks;
     }
@@ -512,13 +838,39 @@ public class PromptService {
                 .filter(tool -> !GENERATE_IMAGE.equals(tool))
                 .collect(Collectors.toUnmodifiableSet());
 
-        List<ToolCallback> toolCallbacks = new ArrayList<>(mcpIdentityProvider.getToolCallbacks(mcpTools));
+        List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(mcpTools)));
 
         if (allowed.contains(GENERATE_IMAGE)) {
             toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         }
 
         return toolCallbacks;
+    }
+
+    /**
+     * The image, video and 3D model tools among those a turn offers.
+     */
+    private List<ToolCallback> mediaToolCallbacks(boolean shared) {
+        if (!shared) {
+            return List.of(localToolRegistry.callback(GENERATE_IMAGE), localToolRegistry.callback(GENERATE_VIDEO),
+                    localToolRegistry.callback(GENERATE_3D_MODEL));
+        }
+
+        return sharedSessionSettings.conversation().tools().contains(GENERATE_IMAGE)
+                ? List.of(localToolRegistry.callback(GENERATE_IMAGE))
+                : List.of();
+    }
+
+    /**
+     * The web tools' results end with a note that they are undated unless they say otherwise (see
+     * {@link UndatedWebResultToolCallback}); any other tool is left as it is.
+     */
+    private static List<ToolCallback> undated(List<ToolCallback> toolCallbacks) {
+        return toolCallbacks.stream()
+                .map(toolCallback -> DEFAULT_PROMPT_TOOLS.contains(toolCallback.getToolDefinition().name())
+                        ? new UndatedWebResultToolCallback(toolCallback)
+                        : toolCallback)
+                .toList();
     }
 
     /**

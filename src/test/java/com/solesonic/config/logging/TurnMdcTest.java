@@ -3,6 +3,7 @@ package com.solesonic.config.logging;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import reactor.core.publisher.Hooks;
@@ -31,6 +32,7 @@ class TurnMdcTest {
         Hooks.disableAutomaticContextPropagation();
     }
 
+    @BeforeEach
     @AfterEach
     void clear() {
         MDC.clear();

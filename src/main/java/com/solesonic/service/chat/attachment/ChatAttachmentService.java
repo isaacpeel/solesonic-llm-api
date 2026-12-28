@@ -6,6 +6,7 @@ import com.solesonic.model.chat.attachment.ChatAttachmentIndexState;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.chat.attachment.ExtractionFailureReason;
 import com.solesonic.model.chat.attachment.VisionFailureReason;
+import com.solesonic.model.model3d.Model3dFormat;
 import com.solesonic.repository.chat.ChatAttachmentRepository;
 import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.ingestion.IngestedDocumentService;
@@ -24,12 +25,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class ChatAttachmentService {
@@ -69,11 +72,19 @@ public class ChatAttachmentService {
             "application/vnd.oasis.opendocument.text",
             "application/vnd.oasis.opendocument.spreadsheet");
 
+    /**
+     * 3D models are neither described nor indexed: the 3D printing expert has them changed.
+     */
+    static final Set<String> MODEL_3D_CONTENT_TYPES = Arrays.stream(Model3dFormat.values())
+            .map(Model3dFormat::contentType)
+            .collect(Collectors.toUnmodifiableSet());
+
     static final Set<String> ACCEPTED_CONTENT_TYPES = acceptedContentTypes();
 
     private static Set<String> acceptedContentTypes() {
         Set<String> accepted = new HashSet<>(IMAGE_CONTENT_TYPES);
         accepted.addAll(DOCUMENT_CONTENT_TYPES);
+        accepted.addAll(MODEL_3D_CONTENT_TYPES);
 
         return Set.copyOf(accepted);
     }
@@ -84,6 +95,17 @@ public class ChatAttachmentService {
      */
     public static boolean isImage(String contentType) {
         return contentType != null && IMAGE_CONTENT_TYPES.contains(contentType.toLowerCase());
+    }
+
+    public static boolean isModel3d(String contentType) {
+        return contentType != null && MODEL_3D_CONTENT_TYPES.contains(contentType.toLowerCase());
+    }
+
+    /**
+     * Whether it is one to extract and index: all that is neither an image nor a 3D model.
+     */
+    public static boolean isDocument(String contentType) {
+        return !isImage(contentType) && !isModel3d(contentType);
     }
 
     private final ChatAttachmentRepository chatAttachmentRepository;
@@ -133,8 +155,15 @@ public class ChatAttachmentService {
 
     @Transactional(readOnly = true)
     public ChatAttachment get(UUID attachmentId) {
-        UUID userId = userRequestContext.getUserId();
+        return getOwned(attachmentId, userRequestContext.getUserId());
+    }
 
+    /**
+     * {@link #get} for a caller that has no request-scoped user: the broker endpoint, whose user is its token's
+     * subject.
+     */
+    @Transactional(readOnly = true)
+    public ChatAttachment getOwned(UUID attachmentId, UUID userId) {
         return chatAttachmentRepository.findByIdAndUserId(attachmentId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Attachment not found: " + attachmentId));
@@ -188,6 +217,14 @@ public class ChatAttachmentService {
     @Transactional(readOnly = true)
     public List<ChatAttachmentSummary> forChat(UUID chatId) {
         return chatAttachmentRepository.findSummariesByChatId(chatId);
+    }
+
+    /**
+     * The user's files on the newest message of a chat that has any, in upload order.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachmentSummary> latestForChat(UUID chatId, UUID userId) {
+        return chatAttachmentRepository.findLatestSummariesByChatIdAndUserId(chatId, userId);
     }
 
     /**
@@ -267,6 +304,8 @@ public class ChatAttachmentService {
      * Each pass guarantees exactly one {@code attachment} SSE event per id it is given, so the two
      * sets must be disjoint and must together cover every requested id — a client cannot tell a
      * missing event from a failure.
+     * <p>
+     * A 3D model goes with the documents, whose pass signals it without reading it.
      * <p>
      * An id that resolves to no row lands in {@code imageIds}. It has to land somewhere to be
      * signalled at all, and that is where an unresolvable id was already reported from before
@@ -376,12 +415,12 @@ public class ChatAttachmentService {
     }
 
     /**
-     * The index lifecycle of every document attachment of one conversation, images excluded.
+     * The index lifecycle of every document attachment of one conversation, images and 3D models excluded.
      */
     @Transactional(readOnly = true)
     public List<ChatAttachmentIndexState> documentIndexStates(UUID chatId) {
         return chatAttachmentRepository.findIndexStatesByChatId(chatId).stream()
-                .filter(state -> !isImage(state.contentType()))
+                .filter(state -> isDocument(state.contentType()))
                 .toList();
     }
 
@@ -392,7 +431,7 @@ public class ChatAttachmentService {
     @Transactional(readOnly = true)
     public List<ChatAttachmentIndexState> documentsClaimingIndexed() {
         return chatAttachmentRepository.findClaimingIndexed().stream()
-                .filter(state -> !isImage(state.contentType()))
+                .filter(state -> isDocument(state.contentType()))
                 .toList();
     }
 

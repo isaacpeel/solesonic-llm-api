@@ -8,13 +8,19 @@ import com.solesonic.service.user.UserPreferencesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -28,7 +34,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 public class UserPreferencesServiceTest {
 
     @Mock
@@ -187,6 +193,200 @@ public class UserPreferencesServiceTest {
         when(addressRepository.existsById(addressId)).thenReturn(false);
 
         assertThatThrownBy(() -> userPreferencesService.linkAddress(userId, addressId))
+                .isInstanceOf(ResponseStatusException.class);
+
+        verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void testPatchTimeZoneLeavesOtherFieldsAlone() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch("America/Chicago", null, null, null));
+
+        assertThat(result.getTimeZone()).isEqualTo("America/Chicago");
+        assertThat(result.getChatSimilarityThreshold()).isEqualTo(defaultChatSimilarityThreshold);
+        assertThat(result.getAtlassianAccessToken()).isNotNull();
+    }
+
+    @Test
+    void testPatchRejectsInvalidTimeZone() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+
+        assertThatThrownBy(() -> userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch("Not/AZone", null, null, null)))
+                .isInstanceOf(ResponseStatusException.class);
+
+        verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void testPatchRejectsEmptyPatch() {
+        assertThatThrownBy(() -> userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+
+        verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void patchTurnsInChatInterestSuggestionsOffAndLeavesTheTimeZoneAlone() {
+        userPreferences.setTimeZone("Europe/Paris");
+        userPreferences.setInterestSuggestionsInChat(true);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, false, null, null));
+
+        assertThat(result.getInterestSuggestionsInChat()).isFalse();
+        assertThat(result.getTimeZone()).isEqualTo("Europe/Paris");
+    }
+
+    @Test
+    void aFullUpdateWithoutTheSuggestionsFlagKeepsTheStoredValue() {
+        UserPreferences stored = new UserPreferences();
+        stored.setUserId(userId);
+        stored.setInterestSuggestionsInChat(false);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(stored));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences fromAnOlderClient = new UserPreferences();
+        fromAnOlderClient.setTimeZone("America/Chicago");
+
+        UserPreferences result = userPreferencesService.update(userId, fromAnOlderClient);
+
+        assertThat(result.getInterestSuggestionsInChat()).isFalse();
+    }
+
+    @Test
+    void aFirstSaveWithoutTheSuggestionsFlagTurnsThemOn() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(userPreferencesRepository.saveAndFlush(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.save(userId, new UserPreferences());
+
+        assertThat(result.getInterestSuggestionsInChat()).isTrue();
+    }
+
+    @Test
+    void patchChangesAutoSpeakAlone() {
+        userPreferences.setSpeechSpeed(1.2);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, true, null));
+
+        assertThat(result.getAutoSpeak()).isTrue();
+        assertThat(result.getSpeechSpeed()).isEqualTo(1.2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.5, 0.9, 1.5})
+    void patchChangesTheSpeechSpeedAlone(double speed) {
+        userPreferences.setAutoSpeak(true);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, speed));
+
+        assertThat(result.getSpeechSpeed()).isEqualTo(speed);
+        assertThat(result.getAutoSpeak()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.49, 1.51, 0, -1, Double.NaN})
+    void aSpeechSpeedOutOfRangeIsRefused(double speed) {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+
+        assertThatThrownBy(() -> userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(null, null, null, speed)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+
+        UserPreferences fullUpdate = new UserPreferences();
+        fullUpdate.setSpeechSpeed(speed);
+
+        assertThatThrownBy(() -> userPreferencesService.update(userId, fullUpdate))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("400");
+
+        verify(userPreferencesRepository, never()).save(any(UserPreferences.class));
+    }
+
+    @Test
+    void aFullUpdateWithoutTheSpeechFieldsKeepsTheStoredValues() {
+        UserPreferences stored = new UserPreferences();
+        stored.setUserId(userId);
+        stored.setAutoSpeak(true);
+        stored.setSpeechSpeed(0.7);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(stored));
+        when(userPreferencesRepository.save(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserPreferences result = userPreferencesService.update(userId, new UserPreferences());
+
+        assertThat(result.getAutoSpeak()).isTrue();
+        assertThat(result.getSpeechSpeed()).isEqualTo(0.7);
+    }
+
+    @Test
+    void aFirstSaveOrLoadHasTheSpeechDefaults() {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(userPreferencesRepository.saveAndFlush(any(UserPreferences.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        assertThat(List.of(userPreferencesService.save(userId, new UserPreferences()), userPreferencesService.get(userId)))
+                .allSatisfy(result -> {
+                    assertThat(result.getAutoSpeak()).isFalse();
+                    assertThat(result.getSpeechSpeed()).isEqualTo(0.9);
+                });
+    }
+
+    private ZoneId zone(String saved) {
+        userPreferences.setTimeZone(saved);
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+
+        return userPreferencesService.getZone(userId);
+    }
+
+    @Test
+    void theZoneIsTheSavedOne(CapturedOutput output) {
+        assertThat(zone("America/Chicago")).isEqualTo(ZoneId.of("America/Chicago"));
+        assertThat(output).doesNotContain("saved time zone");
+    }
+
+    @Test
+    void noSavedZoneIsEasternAndLogsNothing(CapturedOutput output) {
+        assertThat(zone(null)).isEqualTo(ZoneId.of("America/New_York"));
+        assertThat(zone("")).isEqualTo(ZoneId.of("America/New_York"));
+        assertThat(output).doesNotContain("saved time zone");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Not/AZone", "+05:00", "Z"})
+    void aSavedValueThatIsNoZoneNameIsEasternAndWarnsNamingTheUser(String saved, CapturedOutput output) {
+        assertThat(zone(saved)).isEqualTo(ZoneId.of("America/New_York"));
+        assertThat(output.getOut().lines().filter(line -> line.contains("WARN") && line.contains("saved time zone"))).singleElement().asString()
+                .contains(userId.toString()).contains(saved);
+    }
+
+    @Test
+    void theWarningCarriesNoControlCharacters(CapturedOutput output) {
+        assertThat(zone("Not\nA\u001b[31mZone")).isEqualTo(ZoneId.of("America/New_York"));
+        assertThat(output).contains("NotA[31mZone");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"+05:00", "Z", "UTC+3"})
+    void patchRefusesAnOffset(String timeZone) {
+        when(userPreferencesRepository.findByUserId(userId)).thenReturn(Optional.of(userPreferences));
+
+        assertThatThrownBy(() -> userPreferencesService.patch(userId,
+                new com.solesonic.model.user.UserPreferencesPatch(timeZone, null, null, null)))
                 .isInstanceOf(ResponseStatusException.class);
 
         verify(userPreferencesRepository, never()).save(any(UserPreferences.class));

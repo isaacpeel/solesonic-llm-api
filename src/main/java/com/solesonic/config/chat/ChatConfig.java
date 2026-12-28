@@ -1,5 +1,12 @@
 package com.solesonic.config.chat;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.ai.model.tool.ToolExecutionEligibilityChecker;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.chat.client.autoconfigure.ChatClientBuilderProperties;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import com.solesonic.tools.LiveAnswerToolCallingManager;
+import com.solesonic.config.observability.StreamingTraceCorrelationAdvisor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -28,6 +35,22 @@ public class ChatConfig {
     }
 
     /**
+     * Spring AI's own builder, with a tool allowed to write the reply itself ({@link LiveAnswerToolCallingManager}).
+     */
+    @Bean
+    public ToolCallingAdvisor.Builder<?> toolCallingAdvisorBuilder(ChatClientBuilderProperties properties,
+                                                                   ToolCallingManager toolCallingManager,
+                                                                   ObjectProvider<ToolExecutionEligibilityChecker> eligibilityChecker) {
+        ToolCallingAdvisor.Builder<?> builder = ToolCallingAdvisor.builder()
+                .toolCallingManager(new LiveAnswerToolCallingManager(toolCallingManager))
+                .advisorOrder(properties.getToolCalling().getAdvisorOrder());
+
+        eligibilityChecker.ifAvailable(builder::toolExecutionEligibilityChecker);
+
+        return builder;
+    }
+
+    /**
      * Carries no default tools: {@code ChatClient} only ever adds request-level tools on top of a
      * builder's defaults, never replaces them, so a shared bean with every MCP tool baked in here
      * would make it impossible for any one call site to offer a narrower set. Every caller registers
@@ -43,7 +66,8 @@ public class ChatConfig {
 
         return chatClientBuilder
                 .defaultAdvisors(messageChatMemoryAdvisor, simpleLoggerAdvisor, new UserMessageMergingAdvisor(),
-                        new ModelExchangeLoggingAdvisor(), new ResponseMetadataCaptureAdvisor())
+                        new ModelExchangeLoggingAdvisor(), new ResponseMetadataCaptureAdvisor(),
+                        new StreamingTraceCorrelationAdvisor())
                 .build();
     }
 

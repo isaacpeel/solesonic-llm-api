@@ -4,6 +4,7 @@ import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.model.rag.DocumentPrincipal;
 import com.solesonic.service.llm.LlmCredentialScope;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Retrieves from one vector store for several principals in precedence order, most specific first.
@@ -65,17 +67,33 @@ public class ScopedDocumentRetriever implements DocumentRetriever {
      * searched once more with no threshold for up to this many chunks (within the remaining budget).
      * A vague follow-up such as "summarize this" rarely clears any threshold against the document it
      * is about. Zero turns it off, which is every tier's default.
+     * <p>
+     * {@code wholeTier}, when set, is asked first for every chunk of the tier in reading order. A
+     * non-empty answer is used instead of the search: the tier's documents are small enough to give
+     * the model in full, so "explain this guide" sees the guide rather than whichever passages
+     * happened to resemble those words. Those chunks do not count against {@code topK} — their
+     * supplier has already capped their size — so the tiers after it keep their whole budget. An empty
+     * answer (too large, nothing there, or a failed lookup) falls through to the search and floor.
      */
     public record ScopedTier(DocumentPrincipal principal,
                              Filter.Expression filterExpression,
                              Double similarityThreshold,
-                             int floorTopK) {
+                             int floorTopK,
+                             @Nullable Supplier<List<Document>> wholeTier) {
 
         /**
          * A tier with no floor.
          */
         public ScopedTier(DocumentPrincipal principal, Filter.Expression filterExpression, Double similarityThreshold) {
-            this(principal, filterExpression, similarityThreshold, 0);
+            this(principal, filterExpression, similarityThreshold, 0, null);
+        }
+
+        /**
+         * A tier that is always searched.
+         */
+        public ScopedTier(DocumentPrincipal principal, Filter.Expression filterExpression, Double similarityThreshold,
+                          int floorTopK) {
+            this(principal, filterExpression, similarityThreshold, floorTopK, null);
         }
     }
 
@@ -97,9 +115,23 @@ public class ScopedDocumentRetriever implements DocumentRetriever {
     private List<Document> retrieveTiers(Query query) {
         List<Document> retrieved = new ArrayList<>(topK);
         Set<String> seen = new LinkedHashSet<>();
+        int searched = 0;
 
         for (ScopedTier scopedTier : scopedTiers) {
-            int remaining = topK - retrieved.size();
+            List<Document> wholeDocuments = scopedTier.wholeTier() == null ? List.of() : scopedTier.wholeTier().get();
+
+            if (!wholeDocuments.isEmpty()) {
+                log.info("Included all {} chunk(s) of {} in full", wholeDocuments.size(), scopedTier.principal().key());
+
+                for (Document wholeDocument : wholeDocuments) {
+                    seen.add(wholeDocument.getId());
+                    retrieved.add(wholeDocument);
+                }
+
+                continue;
+            }
+
+            int remaining = topK - searched;
 
             if (remaining <= 0) {
                 log.info("Retrieval budget of {} spent before reaching {}", topK, scopedTier.principal().key());
@@ -121,6 +153,7 @@ public class ScopedDocumentRetriever implements DocumentRetriever {
             for (Document tierDocument : tierDocuments) {
                 if (seen.add(tierDocument.getId())) {
                     retrieved.add(tierDocument);
+                    searched++;
                 }
             }
         }

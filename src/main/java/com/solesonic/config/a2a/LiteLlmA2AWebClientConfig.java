@@ -1,5 +1,8 @@
 package com.solesonic.config.a2a;
 
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +27,13 @@ public class LiteLlmA2AWebClientConfig {
                 .baseUrl(litellm.baseUri())
                 .defaultHeader(LITELLM_API_KEY_HEADER, bearer(litellm.apiKey()))
                 .build();
+    }
+
+    @Bean
+    public A2ATracePropagationInterceptor a2aTracePropagationInterceptor(ObjectProvider<Tracer> tracer,
+                                                                         ObjectProvider<Propagator> propagator) {
+        return new A2ATracePropagationInterceptor(tracer.getIfAvailable(() -> Tracer.NOOP),
+                propagator.getIfAvailable(() -> Propagator.NOOP));
     }
 
     static String bearer(String apiKey) {

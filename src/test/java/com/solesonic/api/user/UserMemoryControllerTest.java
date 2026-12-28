@@ -224,6 +224,6 @@ class UserMemoryControllerTest {
         ZonedDateTime now = ZonedDateTime.now();
 
         return new UserMemorySummary(memoryId, MemoryKind.PREFERENCE, MemoryOrigin.AUTHORED, MemoryStatus.ACTIVE,
-                "Prefers metric units", 1.0, now, now, now, List.of());
+                "Prefers metric units", 1.0, now, now, now, List.of(), List.of());
     }
 }

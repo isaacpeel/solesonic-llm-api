@@ -12,6 +12,8 @@ import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
 import org.junit.jupiter.api.Test;
@@ -71,7 +73,16 @@ class ChatMessageServiceTest {
     private GeneratedImageService generatedImageService;
 
     @Mock
+    private GeneratedVideoService generatedVideoService;
+
+    @Mock
+    private Generated3dModelService generated3dModelService;
+
+    @Mock
     private UserMemoryService userMemoryService;
+
+    @Mock
+    private MediaToolCallReplay mediaToolCallReplay;
 
     @InjectMocks
     private ChatMessageService chatMessageService;
@@ -122,11 +133,59 @@ class ChatMessageServiceTest {
                 "Alex: hello", "hi Alex", "Sam: and me?", "hi Sam", "Someone: who am I", "someone", "Someone: no sender", "ok");
     }
 
+    private ChatMessage card(String text, Map<String, Object> response) {
+        ChatMessage card = chatMessage(MessageType.SYSTEM, text);
+        card.setElicitationId(UUID.randomUUID());
+        card.setElicitationResponse(response);
+
+        return card;
+    }
+
+    @Test
+    void anAgentIsToldTheWholeChatBeforeTheMessageWithItsCardsAndTheirAnswers() {
+        ChatMessage picture = chatMessage(MessageType.USER, "what is this?");
+        when(chatAttachmentService.descriptions(chatId)).thenReturn(List.of(description(picture.getId(), "a red error")));
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                picture,
+                chatMessage(MessageType.ASSISTANT, "A login error."),
+                chatMessage(MessageType.USER, "assign them to me"),
+                chatMessage(MessageType.SYSTEM, "Planning…"),
+                card("Assign 4 issues? Pick who.", Map.of("action", "ACCEPT", "summary", "Reject, ")),
+                chatMessage(MessageType.ASSISTANT, "Cancelled."),
+                card("Assign 2 issues?", null),
+                chatMessage(MessageType.USER, "in flight")));
+
+        List<Map<String, String>> conversation = chatMessageService.conversationSoFar(chatId);
+
+        assertThat(conversation).extracting(entry -> entry.get("role"))
+                .containsExactly("user", "assistant", "user", "card", "assistant", "card");
+        assertThat(conversation.getFirst().get("text")).contains("a red error").endsWith("what is this?");
+        assertThat(conversation.get(3).get("text")).isEqualTo("Assign 4 issues? Pick who. Their answer: Reject");
+        assertThat(conversation.getLast().get("text")).isEqualTo("Assign 2 issues? Their answer: none");
+    }
+
+    @Test
+    void ofAChatTooLongForAnAgentItIsToldTheNewestPart() {
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                chatMessage(MessageType.USER, "x".repeat(ChatMessageService.MAX_CONVERSATION_CHARACTERS)),
+                chatMessage(MessageType.ASSISTANT, "newest"),
+                chatMessage(MessageType.USER, "in flight")));
+
+        assertThat(chatMessageService.conversationSoFar(chatId)).containsExactly(Map.of("role", "assistant", "text", "newest"));
+    }
+
+    @Test
+    void theFirstMessageOfAChatHasNoConversationBeforeIt() {
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(chatMessage(MessageType.USER, "in flight")));
+
+        assertThat(chatMessageService.conversationSoFar(chatId)).isEmpty();
+    }
+
     @Test
     void aSharedTranscriptCarriesTheImagesGeneratedInItsReplies() {
         ChatMessage reply = chatMessage(MessageType.ASSISTANT, "here it is");
         GeneratedImageSummary image = new GeneratedImageSummary(UUID.randomUUID(), UUID.randomUUID(), reply.getId(), "/images/x", null,
-                "a lighthouse", "model", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of());
+                "a lighthouse", "model", null, 1024, 1024, null, 2.0, 8, ZonedDateTime.now(), List.of(), "image/png");
 
         when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(chatMessage(MessageType.USER, "draw"), reply));
         when(generatedImageService.forChat(chatId)).thenReturn(List.of(image));
@@ -407,6 +466,22 @@ class ChatMessageServiceTest {
     }
 
     @Test
+    void findByChatIdPutsAnImagesToolCallAheadOfTheReplyItLedTo() {
+        ChatMessage reply = chatMessage(MessageType.ASSISTANT, "Here's your red truck!");
+        Message call = new AssistantMessage("call");
+        Message result = new AssistantMessage("result");
+
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                chatMessage(MessageType.USER, "Make a picture of a red truck"),
+                reply,
+                chatMessage(MessageType.USER, "Give it tinted windows")));
+        when(mediaToolCallReplay.byMessageId(chatId)).thenReturn(Map.of(reply.getId(), List.of(call, result)));
+
+        assertThat(chatMessageService.findByChatId(chatId)).extracting(Message::getText)
+                .containsExactly("Make a picture of a red truck", "call", "result", "Here's your red truck!");
+    }
+
+    @Test
     void findByChatIdReturnsEmptyForEmptyHistory() {
         when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of());
 
@@ -542,6 +617,33 @@ class ChatMessageServiceTest {
         assertThat(chatMessageService.responseMetadataCalls(chatId, turnStarted)).isNull();
     }
 
+    @Test
+    void assistantMessageIdIsTheTurnsPersistedAssistantRow() {
+        ZonedDateTime turnStarted = ZonedDateTime.now();
+        ChatMessage assistantMessage = new ChatMessage();
+        UUID assistantMessageId = UUID.randomUUID();
+        assistantMessage.setId(assistantMessageId);
+
+        when(chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
+                        chatId, MessageType.ASSISTANT, turnStarted))
+                .thenReturn(Optional.of(assistantMessage));
+
+        assertThat(chatMessageService.assistantMessageId(chatId, turnStarted)).isEqualTo(assistantMessageId);
+    }
+
+    @Test
+    void assistantMessageIdIsNullWhenNoAssistantRowMatches() {
+        ZonedDateTime turnStarted = ZonedDateTime.now();
+
+        when(chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(
+                        chatId, MessageType.ASSISTANT, turnStarted))
+                .thenReturn(Optional.empty());
+
+        assertThat(chatMessageService.assistantMessageId(chatId, turnStarted)).isNull();
+    }
+
     /**
      * The cascade a deleted message takes with it: its own attachments and the images generated on
      * its turn, mirroring {@link ChatService#delete(UUID)}'s whole-chat cascade at message scope.
@@ -558,6 +660,23 @@ class ChatMessageServiceTest {
         verify(chatAttachmentService).deleteForChatMessage(message.getId());
         verify(generatedImageService).deleteForChatMessage(message.getId());
         verify(chatMessageRepository).delete(message);
+    }
+
+    /**
+     * The buffer still holds the deleted reply's frames, and a chat left ending in a user message is
+     * one a client tries to resume, which would replay the reply.
+     */
+    @Test
+    void deleteDiscardsTheFinishedStreamThatCouldReplayTheMessage() {
+        UUID ownerId = UUID.randomUUID();
+        ChatMessage message = chatMessage(MessageType.ASSISTANT, "the answer");
+
+        when(chatService.requireOwned(chatId)).thenReturn(ownerId);
+        when(chatMessageRepository.findById(message.getId())).thenReturn(Optional.of(message));
+
+        chatMessageService.delete(chatId, message.getId());
+
+        verify(chatService).discardFinishedStream(chatId, ownerId);
     }
 
     /**
@@ -626,6 +745,30 @@ class ChatMessageServiceTest {
                 .extracting(exception -> ((ResponseStatusException) exception).getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);
 
+        verify(chatMessageRepository, never()).delete(any(ChatMessage.class));
+    }
+
+    /**
+     * A {@code SYSTEM} row records what happened in the chat (progress, a failure, a cancellation, a
+     * prompt), so it is refused before the cascade touches anything.
+     */
+    @Test
+    void deleteRefusesASystemMessageAndDeletesNothing() {
+        ChatMessage systemMessage = chatMessage(MessageType.SYSTEM, "Chat canceled");
+
+        when(chatMessageRepository.findById(systemMessage.getId())).thenReturn(Optional.of(systemMessage));
+
+        assertThatThrownBy(() -> chatMessageService.delete(chatId, systemMessage.getId()))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(exception -> ((ResponseStatusException) exception).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+
+        verify(chatAttachmentService, never()).deleteForChatMessage(any());
+        verify(generatedImageService, never()).deleteForChatMessage(any());
+        verify(generatedVideoService, never()).deleteForChatMessage(any());
+        verify(generated3dModelService, never()).deleteForChatMessage(any());
+        verify(userMemoryService, never()).forgetChatMessage(any(), any(), any());
+        verify(chatService, never()).discardFinishedStream(any(), any());
         verify(chatMessageRepository, never()).delete(any(ChatMessage.class));
     }
 

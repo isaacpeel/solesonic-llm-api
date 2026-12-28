@@ -19,6 +19,8 @@ public interface InterestUpdateRepository extends JpaRepository<InterestUpdate, 
 
     Optional<InterestUpdate> findByChatIdAndUserId(UUID chatId, UUID userId);
 
+    boolean existsByChatIdAndUserId(UUID chatId, UUID userId);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from InterestUpdate interestUpdate where interestUpdate.chatId = :chatId and interestUpdate.userId = :userId")
     void deleteByChatIdAndUserId(UUID chatId, UUID userId);

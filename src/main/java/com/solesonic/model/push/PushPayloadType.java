@@ -8,6 +8,7 @@ public enum PushPayloadType {
     ELICITATION_WAITING,
     INTEREST_OFFER,
     INTEREST_UPDATE,
+    AGENT_UPDATE,
     SESSION_INVITE,
     SESSION_TURN,
     SESSION_STARTED,
@@ -16,5 +17,7 @@ public enum PushPayloadType {
      */
     @JsonProperty("shared_chat_message")
     SHARED_CHAT_MESSAGE,
+    VIDEO_READY,
+    MODEL_3D_READY,
     TEST
 }

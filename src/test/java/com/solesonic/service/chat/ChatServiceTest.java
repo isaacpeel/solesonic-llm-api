@@ -9,6 +9,8 @@ import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +61,14 @@ class ChatServiceTest {
     @Mock
     private GeneratedImageService generatedImageService;
 
+
+    @Mock
+
+    private GeneratedVideoService generatedVideoService;
+
+    @Mock
+    private Generated3dModelService generated3dModelService;
+
     @Mock
     private A2AStickyAgentService a2aStickyAgentService;
 
@@ -93,6 +103,8 @@ class ChatServiceTest {
                 chatMessageRepository,
                 chatAttachmentService,
                 generatedImageService,
+                generatedVideoService,
+                generated3dModelService,
                 a2aStickyAgentService,
                 redisStreamService,
                 chatModelSelection,
@@ -540,5 +552,36 @@ class ChatServiceTest {
         verify(sharedSessionRepository).findVisibleConversationChatIds(USER_ID,
                 org.springframework.data.domain.Limit.of(ChatService.MAX_SHARED_CHATS_IN_HISTORY));
         assertThat(ChatService.MAX_SHARED_CHATS_IN_HISTORY).isEqualTo(500);
+    }
+
+    @Test
+    void discardFinishedStreamDropsTheBufferOfAFinishedTurn() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.just(new RedisStreamService.StreamTail("22-0", "RUN_FINISHED")));
+        when(redisStreamService.deleteStream(CHAT_ID, USER_ID)).thenReturn(Mono.just(true));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService).deleteStream(CHAT_ID, USER_ID);
+    }
+
+    @Test
+    void discardFinishedStreamLeavesARunningTurnAlone() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.just(new RedisStreamService.StreamTail("21-0", "TEXT_MESSAGE_CONTENT")));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService, never()).deleteStream(CHAT_ID, USER_ID);
+    }
+
+    @Test
+    void discardFinishedStreamSwallowsARedisFailure() {
+        when(redisStreamService.tail(CHAT_ID, USER_ID))
+                .thenReturn(Mono.error(new IllegalStateException("redis is down")));
+
+        chatService.discardFinishedStream(CHAT_ID, USER_ID);
+
+        verify(redisStreamService, never()).deleteStream(CHAT_ID, USER_ID);
     }
 }

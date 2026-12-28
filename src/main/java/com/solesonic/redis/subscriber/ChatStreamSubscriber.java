@@ -1,9 +1,14 @@
 package com.solesonic.redis.subscriber;
 
+import com.agui.community.core.event.EventType;
+import com.agui.community.core.event.TextMessageContentEvent;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.solesonic.redis.model.StreamEventId;
 import com.solesonic.redis.model.TerminalEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
@@ -12,8 +17,12 @@ import org.springframework.data.redis.stream.StreamReceiver;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Service
@@ -22,19 +31,124 @@ public class ChatStreamSubscriber {
     private static final String KEEPALIVE_COMMENT = "keepalive";
 
     private final ReactiveStringRedisTemplate redisTemplate;
+    private final JsonMapper jsonMapper;
     private final Duration readTimeout;
     private final Duration keepaliveInterval;
 
     public ChatStreamSubscriber(ReactiveStringRedisTemplate redisTemplate,
+                                JsonMapper jsonMapper,
                                 @Value("${redis.stream.read-timeout-seconds:5}") long readTimeoutSeconds,
                                 @Value("${redis.stream.keepalive-seconds:15}") long keepaliveSeconds) {
         this.redisTemplate = redisTemplate;
+        this.jsonMapper = jsonMapper;
         this.readTimeout = Duration.ofSeconds(readTimeoutSeconds);
         this.keepaliveInterval = Duration.ofSeconds(keepaliveSeconds);
     }
 
     public Flux<ServerSentEvent<?>> subscribe(String streamKey, String lastEventId) {
-        return withKeepalive(receive(streamKey, lastEventId));
+        return withKeepalive(backlogThenLive(streamKey, lastEventId));
+    }
+
+    /**
+     * Frames already written when a reader arrives go out as one read, with consecutive text deltas of
+     * a message merged into one frame. A resuming phone otherwise gets a finished answer one token-sized
+     * frame at a time, hundreds of them, and the network turns each into its own round trip. The merged
+     * frame carries the id of the last frame it covers, so the resume cursor is unchanged. Whatever is
+     * written after the backlog is read is streamed live, frame by frame, as before.
+     */
+    private Flux<ServerSentEvent<?>> backlogThenLive(String streamKey, String lastEventId) {
+        return redisTemplate.<String, String>opsForStream()
+                .range(streamKey, backlogRange(lastEventId))
+                .map(this::toServerSentEvent)
+                .collectList()
+                .flatMapMany(backlogFrames -> {
+                    if (backlogFrames.isEmpty()) {
+                        return receive(streamKey, lastEventId);
+                    }
+
+                    List<ServerSentEvent<?>> backlog = coalesceTextDeltas(backlogFrames);
+                    ServerSentEvent<?> lastFrame = backlog.getLast();
+
+                    if (TerminalEvents.isTerminal(lastFrame.event())) {
+                        return Flux.fromIterable(backlog);
+                    }
+
+                    return Flux.fromIterable(backlog).concatWith(receive(streamKey, lastFrame.id()));
+                });
+    }
+
+    private static Range<String> backlogRange(String lastEventId) {
+        if (lastEventId == null || lastEventId.isBlank() || StreamEventId.isBeginning(lastEventId.trim())) {
+            return Range.unbounded();
+        }
+
+        return Range.rightUnbounded(Range.Bound.exclusive(lastEventId.trim()));
+    }
+
+    List<ServerSentEvent<?>> coalesceTextDeltas(List<ServerSentEvent<?>> frames) {
+        List<ServerSentEvent<?>> coalesced = new ArrayList<>(frames.size());
+        String pendingMessageId = null;
+        String pendingLastId = null;
+        StringBuilder pendingDelta = new StringBuilder();
+
+        for (ServerSentEvent<?> frame : frames) {
+            TextDelta textDelta = readTextDelta(frame);
+
+            if (textDelta != null && textDelta.messageId().equals(pendingMessageId)) {
+                pendingDelta.append(textDelta.delta());
+                pendingLastId = frame.id();
+                continue;
+            }
+
+            if (pendingMessageId != null) {
+                coalesced.add(textContentFrame(pendingLastId, pendingMessageId, pendingDelta.toString()));
+                pendingMessageId = null;
+                pendingDelta.setLength(0);
+            }
+
+            if (textDelta != null) {
+                pendingMessageId = textDelta.messageId();
+                pendingLastId = frame.id();
+                pendingDelta.append(textDelta.delta());
+                continue;
+            }
+
+            coalesced.add(frame);
+        }
+
+        if (pendingMessageId != null) {
+            coalesced.add(textContentFrame(pendingLastId, pendingMessageId, pendingDelta.toString()));
+        }
+
+        return coalesced;
+    }
+
+    private TextDelta readTextDelta(ServerSentEvent<?> frame) {
+        if (!EventType.TEXT_MESSAGE_CONTENT.value().equals(frame.event()) || !(frame.data() instanceof String payload)) {
+            return null;
+        }
+
+        try {
+            TextDelta textDelta = jsonMapper.readValue(payload, TextDelta.class);
+
+            return textDelta.messageId() != null && textDelta.delta() != null ? textDelta : null;
+        } catch (JacksonException jacksonException) {
+            log.debug("Text frame {} could not be read for merging; sending it as it is", frame.id());
+
+            return null;
+        }
+    }
+
+    private ServerSentEvent<?> textContentFrame(String id, String messageId, String delta) {
+        return ServerSentEvent.builder()
+                .id(id)
+                .event(EventType.TEXT_MESSAGE_CONTENT.value())
+                .data(jsonMapper.writeValueAsString(new TextMessageContentEvent(messageId, delta)))
+                .build();
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record TextDelta(String messageId, String delta) {
     }
 
     /**

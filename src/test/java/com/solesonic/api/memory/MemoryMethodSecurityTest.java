@@ -1,7 +1,10 @@
 package com.solesonic.api.memory;
 
+import com.solesonic.model.memory.MemoryCategoryMove;
+import com.solesonic.model.memory.MemoryCategoryRequest;
 import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.memory.MemoryAdminService;
+import com.solesonic.service.memory.MemoryCategoryAdminService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,7 @@ class MemoryMethodSecurityTest {
     private static final PageRequest FIRST_PAGE = PageRequest.of(0, 50);
 
     private static MemoryAdminService memoryAdminService;
+    private static MemoryCategoryAdminService memoryCategoryAdminService;
     private static UserRequestContext userRequestContext;
 
     @Configuration
@@ -59,12 +63,17 @@ class MemoryMethodSecurityTest {
         MemoryReflectionController memoryReflectionController() {
             return new MemoryReflectionController(memoryAdminService, userRequestContext);
         }
+
+        @Bean
+        MemoryCategoryController memoryCategoryController() {
+            return new MemoryCategoryController(memoryCategoryAdminService, userRequestContext);
+        }
     }
 
     private static final List<ThrowingConsumer<AnnotationConfigApplicationContext>> ENDPOINTS = List.of(
             context -> {
                 assert context != null;
-                context.getBean(MemoryController.class).list(null, null, null, null, FIRST_PAGE);
+                context.getBean(MemoryController.class).list(null, null, null, null, null, FIRST_PAGE);
             },
             context -> {
                 assert context != null;
@@ -73,11 +82,28 @@ class MemoryMethodSecurityTest {
             context -> {
                 assert context != null;
                 context.getBean(MemoryReflectionController.class).list(null, null, null, FIRST_PAGE);
+            },
+            context -> {
+                assert context != null;
+                context.getBean(MemoryCategoryController.class).list();
+            },
+            context -> {
+                assert context != null;
+                context.getBean(MemoryCategoryController.class).add(new MemoryCategoryRequest("tv"));
+            },
+            context -> {
+                assert context != null;
+                context.getBean(MemoryCategoryController.class).rename(new MemoryCategoryMove("tv", "television"));
+            },
+            context -> {
+                assert context != null;
+                context.getBean(MemoryCategoryController.class).merge(new MemoryCategoryMove("tv", "television"));
             });
 
     @BeforeEach
     void beforeEach() {
         memoryAdminService = mock(MemoryAdminService.class);
+        memoryCategoryAdminService = mock(MemoryCategoryAdminService.class);
         userRequestContext = mock(UserRequestContext.class);
     }
 
@@ -106,7 +132,7 @@ class MemoryMethodSecurityTest {
                 assertThatThrownBy(() -> endpoint.accept(context)).isInstanceOf(AccessDeniedException.class);
             }
 
-            verifyNoInteractions(memoryAdminService);
+            verifyNoInteractions(memoryAdminService, memoryCategoryAdminService);
         }
     }
 
@@ -126,7 +152,7 @@ class MemoryMethodSecurityTest {
 
     @Test
     void letsAMemberOfTheGroupThrough() {
-        when(memoryAdminService.listMemories(any(), any(), any(), any(), any())).thenReturn(Page.empty(FIRST_PAGE));
+        when(memoryAdminService.listMemories(any(), any(), any(), any(), any(), any())).thenReturn(Page.empty(FIRST_PAGE));
         when(memoryAdminService.reflections(any(), any(), any(), any())).thenReturn(Page.empty(FIRST_PAGE));
 
         authenticated("GROUP_izzy-bot-admin");

@@ -2,18 +2,27 @@ package com.solesonic.service.a2a;
 
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
+import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
 import com.solesonic.model.a2a.A2AElicitationExtension;
+import com.solesonic.model.a2a.A2AHandoff;
+import com.solesonic.model.a2a.A2AHandoffExtension;
 import com.solesonic.model.a2a.A2AParticipantMessage;
 import com.solesonic.model.a2a.A2AParticipantsExtension;
 import com.solesonic.model.a2a.A2APrompt;
+import com.solesonic.model.a2a.A2AResponseMetadataExtension;
 import com.solesonic.model.a2a.A2ASound;
 import com.solesonic.model.a2a.A2ASoundExtension;
 import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.model.chat.ElicitationEvent;
+import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.SoundCue;
 import com.solesonic.model.chat.history.ChatMessage;
+import com.solesonic.repository.chat.ChatRepository;
+import com.solesonic.service.memory.ExpertMemories;
+import com.solesonic.service.user.UserPreferencesService;
+import com.solesonic.model.chat.history.Chat;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.PendingMessageMetadata;
 import com.solesonic.service.chat.events.ElicitationService;
@@ -38,6 +47,9 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UpdateEvent;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import com.solesonic.identity.AgentIdentityService;
+import com.solesonic.exception.a2a.A2AAgentAccessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.MessageType;
@@ -50,6 +62,7 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -60,23 +73,39 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Service
 public class A2AAgentService {
     private static final Logger log = LoggerFactory.getLogger(A2AAgentService.class);
 
+    /** The asking user's IANA time zone, so an agent can show times the way the user reads them. */
+    public static final String TIME_ZONE_METADATA_KEY = "solesonic/timeZone";
+
+    /**
+     * The chat owner's user id, so an agent that keeps per-user state (the jobs agent) knows whose it
+     * is. Only LiteLLM holds an agent's key, and only izzybot's keys are granted agents, so the agent
+     * can trust it as far as it trusts that gateway.
+     */
+    public static final String USER_ID_METADATA_KEY = "solesonic/userId";
+
     private final A2AAgentRegistry agentRegistry;
+    private final ChatRepository chatRepository;
+    private final UserPreferencesService userPreferencesService;
     private final NotificationService notificationService;
     private final A2AStickyAgentService a2aStickyAgentService;
     private final ChatMessageService chatMessageService;
     private final ElicitationService elicitationService;
     private final JsonMapper jsonMapper;
     private final LiteLlmA2AAuthInterceptor liteLlmAuthInterceptor;
+    private final A2ATracePropagationInterceptor tracePropagationInterceptor;
     private final Duration timeout;
     private final A2ASoundService soundService;
     private final PendingMessageMetadata pendingMessageMetadata;
+    private final AgentIdentityService agentIdentityService;
     private final long maxSoundBytes;
+    private final ExpertMemories expertMemories;
 
     public A2AAgentService(A2AAgentRegistry agentRegistry,
                            NotificationService notificationService,
@@ -86,8 +115,18 @@ public class A2AAgentService {
                            JsonMapper jsonMapper,
                            A2AClientProperties properties,
                            A2ASoundService soundService,
-                           PendingMessageMetadata pendingMessageMetadata) {
+                           PendingMessageMetadata pendingMessageMetadata,
+                           ChatRepository chatRepository,
+                           UserPreferencesService userPreferencesService,
+                           A2ATracePropagationInterceptor tracePropagationInterceptor,
+                           AgentIdentityService agentIdentityService,
+                           ExpertMemories expertMemories) {
+        this.expertMemories = expertMemories;
         this.agentRegistry = agentRegistry;
+        this.agentIdentityService = agentIdentityService;
+        this.tracePropagationInterceptor = tracePropagationInterceptor;
+        this.chatRepository = chatRepository;
+        this.userPreferencesService = userPreferencesService;
         this.notificationService = notificationService;
         this.a2aStickyAgentService = a2aStickyAgentService;
         this.chatMessageService = chatMessageService;
@@ -104,9 +143,46 @@ public class A2AAgentService {
      * A LiteLLM agent is called with the virtual key alone, so the user's token never reaches the gateway.
      */
     public Flux<String> delegate(UUID chatId, String agentName, String message) {
+        return delegate(chatId, agentName, message, null);
+    }
+
+    /**
+     * As {@link #delegate(UUID, String, String)}, carrying the signed-in user to the agent (agentic identity):
+     * every message goes with a Keycloak token for that agent alone, exchanged from {@code userToken}, as the
+     * {@code X-Solesonic-Identity} header. The user's own token still never leaves.
+     */
+    public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken) {
+        return delegate(chatId, agentName, message, userToken, Map.of(), _ -> {
+        });
+    }
+
+    /**
+     * As {@link #delegate(UUID, String, String, String)}, with {@code extraMetadata} added to the message's metadata
+     * (the delegated route's {@code solesonic/handoff} and {@code solesonic/intent}) and every handoff the agent asks
+     * for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. An expert also gets the chat owner's memories
+     * ({@link ExpertMemories}). Acting on it is {@code A2AHandoffService}'s.
+     */
+    public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken,
+                                 Map<String, Object> extraMetadata, Consumer<A2AHandoff> onHandoff) {
+        //Resolved here, on the caller's thread, not inside the reactive chain.
+        Map<String, Object> callerMetadata = new java.util.LinkedHashMap<>(callerMetadata(chatId));
+        callerMetadata.putAll(extraMetadata);
+        UUID owner = callerMetadata.get(USER_ID_METADATA_KEY) instanceof String id ? UUID.fromString(id) : null;
+        callerMetadata.putAll(expertMemories.metadataFor(agentName, owner));
+        Function<String, @Nullable ClientCallContext> identity = name -> agentIdentityService.callContext(userToken, name, owner);
+
+        //The first token is exchanged here too, so a refusal surfaces before any agent is called and the later
+        //messages of the turn find it cached.
+        try {
+            identity.apply(agentName);
+        } catch (A2AAgentAccessException refused) {
+            return Flux.error(refused);
+        }
+
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
-                        activeTaskId -> firstMessage(chatId, message, activeTaskId), null))
+                        activeTaskId -> firstMessage(chatId, message, activeTaskId, callerMetadata), null, callerMetadata,
+                        () -> identity.apply(agentName), onHandoff))
                 .orElseGet(() -> releaseUnavailableAgent(chatId, agentName)));
     }
 
@@ -121,29 +197,57 @@ public class A2AAgentService {
                                        String agentName,
                                        A2AParticipantMessage participantMessage,
                                        A2ASessionTurnListener listener) {
+        return delegateShared(chatId, agentName, participantMessage, listener, null);
+    }
+
+    /**
+     * As {@link #delegateShared(UUID, String, A2AParticipantMessage, A2ASessionTurnListener)}, carrying the sender
+     * of this message to the agent (agentic identity): the message is sent for them, with their identity token and
+     * their own LiteLLM key, while the participants metadata still names everyone in the session.
+     */
+    public Flux<String> delegateShared(UUID chatId,
+                                       String agentName,
+                                       A2AParticipantMessage participantMessage,
+                                       A2ASessionTurnListener listener,
+                                       @Nullable String senderToken) {
+        Supplier<@Nullable ClientCallContext> identity = () -> agentIdentityService.callContext(senderToken, agentName, null);
+
+        try {
+            identity.get();
+        } catch (A2AAgentAccessException refused) {
+            return Flux.error(refused);
+        }
+
         return Flux.defer(() -> agentRegistry.agent(agentName)
                 .map(registeredAgent -> delegate(chatId, registeredAgent,
                         activeTaskId -> sharedMessage(chatId, participantMessage, activeTaskId),
-                        new SharedMode(participantMessage.participants(), listener)))
+                        new SharedMode(participantMessage.participants(), listener), Map.of(), identity, _ -> {
+                        }))
                 .orElseGet(() -> Flux.error(new A2AAgentUnavailableException(agentName))));
     }
 
     private Flux<String> delegate(UUID chatId,
                                   RegisteredAgent registeredAgent,
                                   Function<String, Message> firstMessage,
-                                  @Nullable SharedMode sharedMode) {
+                                  @Nullable SharedMode sharedMode,
+                                  Map<String, Object> callerMetadata,
+                                  Supplier<@Nullable ClientCallContext> identity,
+                                  Consumer<A2AHandoff> onHandoff) {
         return a2aStickyAgentService.getActiveTaskId(chatId)
                 .flatMapMany(activeTaskId -> Flux.create(sink -> {
                     DelegatedTurn turn = turn(chatId, sink, sharedMode);
+                    turn.callerMetadata(callerMetadata);
+                    turn.onHandoff(onHandoff);
                     BiConsumer<ClientEvent, AgentCard> consumer = (event, _) -> handleEvent(turn, event);
 
                     JSONRPCTransportConfigBuilder jsonrpcTransportConfigBuilder = new JSONRPCTransportConfigBuilder()
-                            .addInterceptor(liteLlmAuthInterceptor);
+                            .addInterceptor(liteLlmAuthInterceptor)
+                            .addInterceptor(tracePropagationInterceptor);
 
                     Client client = Client.builder(registeredAgent.agentCard())
                             .withTransport(JSONRPCTransport.class, jsonrpcTransportConfigBuilder)
                             .addConsumer(consumer)
-                            .streamingErrorHandler(turn::fail)
+                            .streamingErrorHandler(error -> streamError(turn, error))
                             .build();
 
                     sink.onDispose(() -> {
@@ -153,25 +257,85 @@ public class A2AAgentService {
 
                     activeTaskId.ifPresent(s -> log.debug("Continuing A2A task '{}' for chat {}", s, chatId));
 
-                    turn.start(outgoing -> client.sendMessage(outgoing, null),
+                    turn.start(outgoing -> client.sendMessage(outgoing, identity.get()),
                             firstMessage.apply(activeTaskId.orElse(null)));
                 }));
     }
 
+    /**
+     * The A2A client reports the end of a stream to its error handler as a {@code null} error: it does so for the
+     * first exchange's stream as soon as the answer to a prompt is sent on the same task. That is not a failure and
+     * must not end the turn, or the agent's reply to the answer (which arrives on the new stream) is dropped and the
+     * turn never finishes. A stream that really ends without a final state is still caught by the watchdog.
+     */
+    void streamError(DelegatedTurn turn, @Nullable Throwable error) {
+        if (error == null) {
+            log.debug("A2A stream for chat {} ended", turn.chatId);
+            return;
+        }
+
+        turn.fail(error);
+    }
+
     Message firstMessage(UUID chatId, String message, @Nullable String activeTaskId) {
-        return Message.builder()
+        return firstMessage(chatId, message, activeTaskId, Map.of());
+    }
+
+    Message firstMessage(UUID chatId, String message, @Nullable String activeTaskId, Map<String, Object> callerMetadata) {
+        Message.Builder builder = Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .contextId(chatId.toString())
                 .taskId(activeTaskId)
                 .messageId(UUID.randomUUID().toString())
                 .extensions(List.of(A2AElicitationExtension.URI, A2ASoundExtension.URI))
-                .parts(new TextPart(message))
-                .build();
+                .parts(new TextPart(message));
+        if (!callerMetadata.isEmpty()) {
+            builder.metadata(callerMetadata);
+        }
+        return builder.build();
+    }
+
+    /**
+     * What a one-user conversation's messages tell the agent about the caller: the chat owner's id
+     * ({@link #USER_ID_METADATA_KEY}) and time zone ({@link #TIME_ZONE_METADATA_KEY}). The id is left
+     * out when it cannot be resolved; an agent that needs the id refuses the turn without it.
+     */
+    Map<String, Object> callerMetadata(UUID chatId) {
+        Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+
+        try {
+            chatRepository.findById(chatId)
+                    .map(Chat::getUserId)
+                    .ifPresent(userId -> metadata.put(USER_ID_METADATA_KEY, userId.toString()));
+        } catch (RuntimeException e) {
+            log.debug("No owner for chat {}: {}", chatId, e.getMessage());
+        }
+
+        metadata.put(TIME_ZONE_METADATA_KEY, timeZone(chatId).getId());
+
+        return Map.copyOf(metadata);
+    }
+
+    /**
+     * The chat owner's time zone, or the default one when it can't be resolved. In a shared chat everyone's times
+     * are in it.
+     */
+    public ZoneId timeZone(UUID chatId) {
+        try {
+            return chatRepository.findById(chatId)
+                    .map(Chat::getUserId)
+                    .map(userPreferencesService::getZone)
+                    .orElse(UserPreferencesService.DEFAULT_TIME_ZONE);
+        } catch (RuntimeException e) {
+            log.debug("No time zone for chat {}: {}", chatId, e.getMessage());
+            return UserPreferencesService.DEFAULT_TIME_ZONE;
+        }
     }
 
     /**
      * Named in {@code solesonic/extensions} as well as {@code extensions}, because LiteLLM's gateway
-     * may drop the latter and the participants extension is how the agent knows who is speaking.
+     * may drop the latter and the participants extension is how the agent knows who is speaking. Carries
+     * the owner's time zone, never their user id.
      */
     Message sharedMessage(UUID chatId, A2AParticipantMessage participantMessage, @Nullable String activeTaskId) {
         List<String> extensions = List.of(A2AElicitationExtension.URI, A2ASoundExtension.URI, A2AParticipantsExtension.URI);
@@ -180,13 +344,17 @@ public class A2AAgentService {
                 ? A2AElicitationExtension.answerPart(participantMessage.answerContent())
                 : new TextPart(participantMessage.text());
 
+        Map<String, Object> metadata = new java.util.LinkedHashMap<>(
+                A2AParticipantsExtension.metadata(participantMessage.senderName(), participantMessage.participants(), extensions));
+        metadata.put(TIME_ZONE_METADATA_KEY, timeZone(chatId).getId());
+
         return Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .contextId(chatId.toString())
                 .taskId(activeTaskId)
                 .messageId(UUID.randomUUID().toString())
                 .extensions(extensions)
-                .metadata(A2AParticipantsExtension.metadata(participantMessage.senderName(), participantMessage.participants(), extensions))
+                .metadata(metadata)
                 .parts(part)
                 .build();
     }
@@ -257,6 +425,7 @@ public class A2AAgentService {
                 } else if (state.isFinal()) {
                     a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
                     emitArtifactsIfAny(turn, task.artifacts());
+                    turn.modelCalls(A2AResponseMetadataExtension.calls(task.metadata(), jsonMapper));
                     complete(turn, state);
                 }
             }
@@ -302,6 +471,7 @@ public class A2AAgentService {
 
                     if (statusEvent.isFinal() || state.isFinal()) {
                         a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
+                        turn.modelCalls(A2AResponseMetadataExtension.calls(statusEvent.metadata(), jsonMapper));
                         complete(turn, state);
                     }
                 }
@@ -328,6 +498,11 @@ public class A2AAgentService {
 
     private void emitArtifactUpdate(DelegatedTurn turn, TaskArtifactUpdateEvent artifactEvent) {
         Artifact artifact = artifactEvent.artifact();
+
+        if (handoff(turn, artifact)) {
+            return;
+        }
+
         Optional<A2ASound> sound = A2ASoundExtension.sound(artifact, maxSoundBytes);
 
         if (sound.isPresent()) {
@@ -353,7 +528,7 @@ public class A2AAgentService {
         }
 
         for (Artifact artifact : artifacts) {
-            if (turn.soundCued(artifact.artifactId())) {
+            if (turn.soundCued(artifact.artifactId()) || handoff(turn, artifact)) {
                 continue;
             }
 
@@ -375,6 +550,15 @@ public class A2AAgentService {
             turn.recordArtifact(artifact.artifactId(), text, false);
             emitParts(turn, artifact.parts());
         }
+    }
+
+    /**
+     * Whether the artifact is a handoff (reported to the turn, never shown).
+     */
+    private boolean handoff(DelegatedTurn turn, Artifact artifact) {
+        Optional<A2AHandoff> handoff = A2AHandoffExtension.handoff(artifact);
+        handoff.ifPresent(turn::handoff);
+        return handoff.isPresent();
     }
 
     private void emitParts(DelegatedTurn turn, List<Part<?>> parts) {
@@ -409,7 +593,11 @@ public class A2AAgentService {
         }
     }
 
-    private void saveReply(UUID chatId, String reply) {
+    /**
+     * The model calls the agent reported, when it reported any, are saved with the reply like a chat
+     * model's own, so the reply shows its model and speed.
+     */
+    private void saveReply(UUID chatId, String reply, List<ModelCallMetadata> modelCalls) {
         if (StringUtils.isBlank(reply)) {
             return;
         }
@@ -418,6 +606,11 @@ public class A2AAgentService {
         chatMessage.setChatId(chatId);
         chatMessage.setMessageType(MessageType.ASSISTANT);
         chatMessage.setMessage(reply.trim());
+
+        if (!modelCalls.isEmpty()) {
+            chatMessage.setResponseMetadata(A2AResponseMetadataExtension.responseMetadata(modelCalls));
+            chatMessage.setResponseMetadataCalls(modelCalls);
+        }
 
         chatMessageService.save(chatMessage);
     }
@@ -443,12 +636,39 @@ public class A2AAgentService {
         private final @Nullable SharedMode sharedMode;
         private volatile Consumer<Message> sender = _ -> {
         };
+        private volatile Map<String, Object> callerMetadata = Map.of();
+        private volatile Consumer<A2AHandoff> onHandoff = _ -> {
+        };
+        /* Reported on the task's final status, so only the reply's last segment carries them. */
+        private volatile List<ModelCallMetadata> modelCalls = List.of();
 
         private DelegatedTurn(UUID chatId, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
             this.chatId = chatId;
             this.sink = sink;
             this.sharedMode = sharedMode;
             this.watchdog = new ExchangeWatchdog(timeout, this::fail);
+        }
+
+        /**
+         * Sent again with every answer to a prompt, so the agent knows the caller on each message of
+         * the task, not only the first.
+         */
+        void modelCalls(List<ModelCallMetadata> modelCalls) {
+            this.modelCalls = modelCalls;
+        }
+
+        void callerMetadata(Map<String, Object> callerMetadata) {
+            this.callerMetadata = callerMetadata;
+        }
+
+        void onHandoff(Consumer<A2AHandoff> onHandoff) {
+            this.onHandoff = onHandoff;
+        }
+
+        void handoff(A2AHandoff handoff) {
+            log.info("A2A agent asked to {} the conversation in chat {}{}", handoff.action(), chatId,
+                    handoff.isTransfer() ? " to '" + handoff.agent() + "'" : "");
+            onHandoff.accept(handoff);
         }
 
         /**
@@ -588,7 +808,7 @@ public class A2AAgentService {
 
             if (result.action() == McpSchema.ElicitResult.Action.ACCEPT && result.content() != null) {
                 log.debug("Sending the accepted A2A prompt answer on task '{}' for chat {}", taskId, chatId);
-                send(A2AElicitationExtension.answer(chatId, taskId, result.content()));
+                send(A2AElicitationExtension.answer(chatId, taskId, result.content(), callerMetadata));
                 return;
             }
 
@@ -638,7 +858,7 @@ public class A2AAgentService {
                 segment.setLength(0);
             }
 
-            saveReply(chatId, reply);
+            saveReply(chatId, reply, modelCalls);
         }
     }
 }

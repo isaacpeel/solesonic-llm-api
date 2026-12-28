@@ -12,6 +12,18 @@ This document serves as the single source of truth for all environment variables
 | `BOT_NAME` | Bot name identifier | `solesonic-llm-api` | No | Default: solesonic-llm-api |
 | `SOLESONIC_ELICITATION_TIMEOUT_SECONDS` | Max seconds to wait for elicitation response | `600` | No | Maps to `solesonic.elicitation.timeout-seconds`; default 600 |
 
+### Telemetry (HyperDX, `prod-nginx` profile)
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `HYPERDX_INGESTION_KEY` | HyperDX team ingestion key, sent as `authorization` with OTLP traces and metrics | — | No | Without it the collector rejects the exports; the API itself is unaffected |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL | `http://localhost:4318` | No | Default `http://localhost:4318` (the container uses host networking). `/v1/traces` and `/v1/metrics` are appended |
+
+`spring-boot-starter-opentelemetry` gives every request a trace id (in the ECS log's `trace.id` and as an outbound
+`traceparent` to mcp-server and LiteLLM). Export is off in `application.properties` and on in `prod-nginx`
+(sampling 100 %, metrics every 60 s); logs stay in the ECS file, which solesonic-log-agent ships. Spring AI
+observations never carry prompt, completion or tool content.
+
 ### Database Configuration
 
 | Variable | Description | Example | Required | Notes |
@@ -26,6 +38,7 @@ This document serves as the single source of truth for all environment variables
 |----------|-------------|---------|----------|--------|
 | `ISSUER_URI` | OAuth2/JWT token issuer URI | `https://your-issuer` | Yes (prod) | OAuth2 provider |
 | `JWK_SET_URI` | JSON Web Key Set URI | `https://your-issuer/.well-known/jwks.json` | Yes (prod) | For JWT token validation |
+| `JWT_JWS_ALGORITHMS` | Accepted JWT signature algorithms (comma-separated) | `ES256` | No (default `ES256`) | RSA algorithms (`RS*`, `PS*`) are refused at startup; the issuer must sign with an EC key |
 
 ### User Lifecycle Configuration
 
@@ -275,7 +288,7 @@ The vision model is configured independently of the chat model by name, but runs
 
 | Variable | Description | Example | Required | Notes |
 |----------|-------------|---------|----------|--------|
-| `VISION_MODEL` | Model used to describe images | `qwen2.5vl` | Yes | Must be vision-capable. A text-only model produces confident nonsense rather than an error |
+| `VISION_MODEL` | Model used to describe images | `vision-model` | Yes | Must be vision-capable. A text-only model produces confident nonsense rather than an error. In prod this is a LiteLLM model name kept pointed at the current vision-capable backend, so the model can be swapped in LiteLLM without touching the API |
 
 Fixed in `application.properties` rather than exposed as variables:
 
@@ -319,6 +332,31 @@ just as though no image were attached; the `attachment` SSE event
 ([docs/api.md](api.md#attachment-event-payload)) is what makes that visible. A skipped image is
 logged at WARN with the attachment id, the elapsed time, and the reason.
 
+### 3D Model Configuration
+
+Printable 3D models come from the `solesonic-3d-generation` service. The API starts each one through LiteLLM
+(`CHAT_OPENAI_HOST`) on the user's own [model access key](#per-user-model-keys), as the model `solesonic-3d-sculpt` or
+`solesonic-3d-part`, which holds its price. It then follows the job on the service directly. Finished files are
+downloaded once to local disk, and the service's own copy is then deleted.
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `MODEL3D_SERVICE_TOKEN` | Token shared with the service | `<random hex>` | For 3D models | The service's `API_TOKEN`. Without it every 3D model fails as unavailable; nothing else is affected |
+| `MODEL3D_SERVICE_URI` | Where the service is | `http://localhost:8097` | No | Default shown |
+| `MODEL3D_STORAGE_DIRECTORY` | Where finished files are kept | `/var/lib/solesonic-llm-api/3d-models` | No | Default shown. A named Docker volume in production |
+
+### Speech Configuration
+
+`POST /speech` calls LiteLLM's `/audio/speech` route on `CHAT_OPENAI_HOST`, which LiteLLM serves from the
+`solesonic-speech` service (Kokoro). Every call carries the calling user's own
+[model access key](#per-user-model-keys).
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `SPEECH_MODEL` | LiteLLM model name for speech | `solesonic-speech` | No | Default shown |
+| `SPEECH_VOICE` | Kokoro voice ID, the same for everyone | `af_heart` | No | Default shown. An unknown voice makes every call fail with `UNAVAILABLE` |
+| `SPEECH_READ_TIMEOUT` | How long one clip may take | `PT15S` | No | Default shown. The speech client never retries |
+
 ### User Memory Configuration
 
 What the application learns about each user from their conversations. A background task reads
@@ -355,6 +393,10 @@ Every variable is optional; the Default column is what applies when it is unset.
 | `MEMORY_RETRIEVAL_QUERY_WINDOW_MESSAGES` | User messages, this one included, that relevance is judged against | `3` | No | `1` judges by the message alone |
 | `MEMORY_EMBEDDING_CRON` | Schedule for embedding memories not embedded when written | `0 * * * * *` | No | Spring cron. Covers the backfill on first deploy, failed calls and a change of `EMBEDDING_MODEL` |
 | `MEMORY_EMBEDDING_BATCH_SIZE` | Memories embedded per call | `50` | No | |
+| `MEMORY_CATEGORY_ENABLED` | Run the categorising task | `true` | No | Off, memories work as before and new ones get no categories |
+| `MEMORY_CATEGORY_CRON` | Schedule for categorising new and edited memories | `0 * * * * *` | No | Spring cron. Covers every existing memory on first deploy |
+| `MEMORY_CATEGORY_BATCH_SIZE` | Memories categorised per tick | `20` | No | One call to `MEMORY_MODEL` per user, on that user's key |
+| `MEMORY_CATEGORY_MAX_ATTEMPTS` | Failures before a memory is left uncategorised | `3` | No | Counted for the current text only, so an edit starts again |
 | `MEMORY_MAX_ACTIVE` | Active memories kept per user | `60` | No | Past it, the weakest inferred memory is evicted; one the user set never is |
 | `MEMORY_MAX_CHARACTERS` | Longest single memory | `500` | No | Applies to the panel and to reflection |
 | `MEMORY_MIN_CONFIDENCE` | Proposals below this confidence are dropped | `0.6` | No | Between 0 and 1 |
@@ -477,6 +519,18 @@ variables: `solesonic.a2a.sound.max-bytes=5MB` (a larger clip is ignored) and
 `solesonic.a2a.sound.ttl=P7D` (how long a clip stays fetchable from `/sounds/{soundId}` after it was
 last cued). Both are required; neither has a default.
 
+The asking user's id (`solesonic/userId`) and time zone (`solesonic/timeZone`) travel in the metadata of
+every message of a one-user conversation's task, including elicitation answers. Shared sessions send
+participants instead of the id (see `docs/api.md`), and the chat owner's time zone. The zone is US
+Eastern (`America/New_York`) when none, or an invalid one, is saved. It also goes to MCP tools, in the request's `_meta`.
+
+### Agent Updates Configuration
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `AGENT_UPDATES_AGENTS` | Agents allowed to deliver chats through `POST /agent-updates` | `jobs` | No | Comma-separated; default `jobs`. The caller also needs the `agent-notifier` role |
+| `AGENT_UPDATES_MAX_PER_DAY` | Updates per user in any 24 hours | `10` | No | Default 10; beyond it `429 RATE_LIMITED` |
+
 ### CORS Configuration
 
 | Variable | Description | Example | Required | Notes |
@@ -511,7 +565,7 @@ CHAT_OPENAI_HOST=http://localhost:8080/v1
 DEFAULT_CHAT_MODEL=qwen2.5:32b
 EMBEDDING_MODEL=mxbai-embed-large
 ETL_MODEL=llama3.1:8b
-VISION_MODEL=qwen2.5vl
+VISION_MODEL=vision-model
 
 # Image generation admission control (required)
 IMAGE_MAX_CONCURRENT=2
@@ -589,7 +643,7 @@ CHAT_OPENAI_HOST=http://localhost:8080/v1
 DEFAULT_CHAT_MODEL=qwen2.5:32b
 EMBEDDING_MODEL=mxbai-embed-large
 ETL_MODEL=llama3.1:8b
-VISION_MODEL=qwen2.5vl
+VISION_MODEL=vision-model
 
 # Image Generation Configuration
 IMAGE_MAX_CONCURRENT=2
@@ -598,6 +652,11 @@ IMAGE_GENERATION_MODEL=solesonic-image (izzy-bot)
 IMAGE_EDIT_MODEL=solesonic-image-edit (izzy-bot)
 IMAGE_READ_TIMEOUT=PT10M
 IMAGE_MAX_REFERENCE_IMAGES=16
+
+# Speech Configuration
+SPEECH_MODEL=solesonic-speech
+SPEECH_VOICE=af_heart
+SPEECH_READ_TIMEOUT=PT15S
 
 # User Memory Configuration
 MEMORY_MODEL=qwen2.5:32b
@@ -622,6 +681,10 @@ MEMORY_RETRIEVAL_SIMILARITY_THRESHOLD=0.55
 MEMORY_RETRIEVAL_QUERY_WINDOW_MESSAGES=3
 MEMORY_EMBEDDING_CRON=0 * * * * *
 MEMORY_EMBEDDING_BATCH_SIZE=50
+MEMORY_CATEGORY_ENABLED=true
+MEMORY_CATEGORY_CRON=0 * * * * *
+MEMORY_CATEGORY_BATCH_SIZE=20
+MEMORY_CATEGORY_MAX_ATTEMPTS=3
 MEMORY_MAX_ACTIVE=60
 MEMORY_MAX_CHARACTERS=500
 MEMORY_MIN_CONFIDENCE=0.6

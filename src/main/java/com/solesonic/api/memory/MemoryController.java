@@ -46,7 +46,8 @@ public class MemoryController {
 
     /**
      * Every user's memories, newest change first unless {@code sort} says otherwise, superseded ones
-     * included unless {@code status} filters them out.
+     * included unless {@code status} filters them out. A {@code category} takes in everything under it;
+     * the log says only how many were given, since a path can say something about a person.
      */
     @GetMapping
     public ResponseEntity<PagedModel<MemorySummary>> list(
@@ -54,11 +55,12 @@ public class MemoryController {
             @RequestParam(required = false) String username,
             @RequestParam(required = false) List<MemoryStatus> status,
             @RequestParam(required = false) List<MemoryKind> kind,
+            @RequestParam(required = false) List<String> category,
             @PageableDefault(size = DEFAULT_PAGE_SIZE) Pageable pageable) {
-        log.info("Admin {} listing memories user {} status {} kind {} page {} size {} sort {}",
-                userRequestContext.getUserId(), userId, status, kind, pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort());
+        log.info("Admin {} listing memories user {} status {} kind {} categories {} page {} size {} sort {}",
+                userRequestContext.getUserId(), userId, status, kind, category == null ? 0 : category.size(), pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort());
 
-        return ResponseEntity.ok(new PagedModel<>(memoryAdminService.listMemories(userId, username, status, kind, pageable)));
+        return ResponseEntity.ok(new PagedModel<>(memoryAdminService.listMemories(userId, username, status, kind, category, pageable)));
     }
 
     /**

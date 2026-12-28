@@ -1,5 +1,7 @@
 package com.solesonic.service.a2a;
 
+import com.solesonic.model.a2a.A2AParticipantMessage;
+import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.JacksonConfig;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
@@ -87,6 +89,12 @@ class A2AAgentServiceTest {
     private NotificationService notificationService;
 
     @Mock
+    private com.solesonic.repository.chat.ChatRepository chatRepository;
+
+    @Mock
+    private com.solesonic.service.user.UserPreferencesService userPreferencesService;
+
+    @Mock
     private A2AStickyAgentService stickyAgentService;
 
     @Mock
@@ -111,7 +119,10 @@ class A2AAgentServiceTest {
                 new A2AClientProperties.Sound(MAX_SOUND, Duration.ofDays(7)));
 
         agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService, jsonMapper, properties,
-                soundService, pendingMessageMetadata);
+                soundService, pendingMessageMetadata, chatRepository, userPreferencesService,
+                new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP),
+                new com.solesonic.identity.AgentIdentityService(null, "off"),
+                org.mockito.Mockito.mock(com.solesonic.service.memory.ExpertMemories.class));
     }
 
     private static Artifact soundArtifact() {
@@ -427,6 +438,81 @@ class A2AAgentServiceTest {
         assertThat(savedReplies()).containsExactly("Two devices are offline.");
     }
 
+    /* As it arrives over JSON-RPC from a protobuf Struct: every number a double. */
+    private static Map<String, Object> reportedCalls() {
+        return Map.of("solesonic/responseMetadata", Map.of("calls", List.of(
+                Map.of("model", "small", "completionTokens", 12.0, "tokensPerSecond", 80.5,
+                        "liteLlm", Map.of("modelName", "qwen3.5-9b-uncensored")),
+                Map.of("model", "large", "promptTokens", 812.0, "completionTokens", 240.0, "totalTokens", 1052.0,
+                        "tokensPerSecond", 40.6,
+                        "liteLlm", Map.of("modelName", "qwen4-35b-a3b", "responseDurationMillis", 6120.5)))));
+    }
+
+    private ChatMessage savedReply() {
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chatMessageService).save(saved.capture());
+        return saved.getValue();
+    }
+
+    @Test
+    void theModelCallsAnAgentReportsOnItsFinalStatusAreSavedWithTheReply() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, text("task-1", "Boston leads the East."));
+                    agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
+                            new TaskStatus(TaskState.TASK_STATE_COMPLETED), "context-1", reportedCalls())));
+                }))
+                .expectNext("Boston leads the East.")
+                .verifyComplete();
+
+        ChatMessage reply = savedReply();
+        assertThat(reply.getResponseMetadata()).isNotNull();
+        assertThat(reply.getResponseMetadata().model()).isEqualTo("large");
+        assertThat(reply.getResponseMetadata().routedModel()).isEqualTo("qwen4-35b-a3b");
+        assertThat(reply.getResponseMetadata().tokensPerSecond()).isEqualTo(40.6);
+        assertThat(reply.getResponseMetadata().modelCalls()).isEqualTo(2);
+        assertThat(reply.getResponseMetadata().completionTokens()).isEqualTo(252);
+        assertThat(reply.getResponseMetadataCalls()).hasSize(2);
+    }
+
+    @Test
+    void theModelCallsOnAFinishedTaskSnapshotAreSavedWithTheReply() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        Task finished = Task.builder()
+                .id("task-1")
+                .contextId("context-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED))
+                .artifacts(List.of(artifact("final")))
+                .metadata(reportedCalls())
+                .build();
+
+        StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(finished))))
+                .expectNext("final")
+                .verifyComplete();
+
+        assertThat(savedReply().getResponseMetadata().routedModel()).isEqualTo("qwen4-35b-a3b");
+    }
+
+    @Test
+    void aReplyWhoseAgentReportedNothingReadableIsSavedWithoutAccounting() {
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        Map<String, Object> unreadable = Map.of("solesonic/responseMetadata", Map.of("calls", "not a list"));
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, text("task-1", "An answer."));
+                    agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
+                            new TaskStatus(TaskState.TASK_STATE_COMPLETED), "context-1", unreadable)));
+                }))
+                .expectNext("An answer.")
+                .verifyComplete();
+
+        ChatMessage reply = savedReply();
+        assertThat(reply.getMessage()).isEqualTo("An answer.");
+        assertThat(reply.getResponseMetadata()).isNull();
+        assertThat(reply.getResponseMetadataCalls()).isNull();
+    }
+
     @Test
     void aFailedReplyIsNotSaved() {
         when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
@@ -588,6 +674,43 @@ class A2AAgentServiceTest {
                 "{\"elicitationResponse\":{\"action\":\"accept\",\"content\":{\"choice\":\"play\"}}}"));
 
         assertThat(savedReplies()).containsExactly("Face-off!", "Alex plays.");
+    }
+
+    /**
+     * The A2A client reports the first exchange's stream ending (when the answer is sent) as a null error. The turn
+     * goes on: the reply to the answer streams into it and it finishes normally.
+     */
+    @Test
+    void theFirstStreamEndingWhenTheAnswerIsSentDoesNotEndTheTurn() {
+        promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("decision", "approve"))));
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+
+        List<Message> sent = new ArrayList<>();
+
+        StepVerifier.create(turnOf(turn -> {
+                    turn.start(outgoing -> {
+                        sent.add(outgoing);
+
+                        if (sent.size() == 2) {
+                            agentService.streamError(turn, null);
+                            agentService.handleEvent(turn, text("task-3", "Moved 5 issues to Cancelled"));
+                            agentService.handleEvent(turn, status("task-3", TaskState.TASK_STATE_COMPLETED));
+                        }
+                    }, agentService.firstMessage(CHAT_ID, "close xero issues", "task-3"));
+
+                    agentService.handleEvent(turn, prompt("task-3"));
+                }))
+                .expectNext("Moved 5 issues to Cancelled")
+                .verifyComplete();
+
+        assertThat(savedReplies()).containsExactly("Moved 5 issues to Cancelled");
+    }
+
+    @Test
+    void aRealStreamErrorStillFailsTheTurn() {
+        StepVerifier.create(turnOf(turn -> agentService.streamError(turn, new IllegalStateException("connection lost"))))
+                .expectErrorMessage("connection lost")
+                .verify();
     }
 
     /**
@@ -841,5 +964,92 @@ class A2AAgentServiceTest {
                 .verify();
 
         verifyNoInteractions(chatMessageService);
+    }
+
+    @Test
+    void theFirstMessageCarriesTheCallersMetadata() {
+        Message withZone = agentService.firstMessage(CHAT_ID, "errors?", null,
+                Map.of(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/Chicago"));
+        Message withoutZone = agentService.firstMessage(CHAT_ID, "errors?", null);
+
+        assertThat(withZone.metadata()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/Chicago");
+        assertThat(withoutZone.metadata() == null || withoutZone.metadata().isEmpty()).isTrue();
+    }
+
+    @Test
+    void theCallersMetadataNamesTheChatOwnerAndTheirTimeZone() {
+        UUID ownerId = UUID.randomUUID();
+        com.solesonic.model.chat.history.Chat chat = new com.solesonic.model.chat.history.Chat();
+        chat.setUserId(ownerId);
+        when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.of(chat));
+        when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("America/Denver"));
+
+        assertThat(agentService.callerMetadata(CHAT_ID)).isEqualTo(Map.of(
+                A2AAgentService.USER_ID_METADATA_KEY, ownerId.toString(),
+                A2AAgentService.TIME_ZONE_METADATA_KEY, "America/Denver"));
+    }
+
+    @Test
+    void aSharedMessageCarriesTheOwnersZoneAndNoUserId() {
+        UUID ownerId = UUID.randomUUID();
+        com.solesonic.model.chat.history.Chat chat = new com.solesonic.model.chat.history.Chat();
+        chat.setUserId(ownerId);
+        when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.of(chat));
+        when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("America/Denver"));
+
+        assertThat(agentService.sharedMessage(CHAT_ID, A2AParticipantMessage.typed("towel", "Sam", List.of("Alex", "Sam")), null).metadata())
+                .containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/Denver")
+                .doesNotContainKey(A2AAgentService.USER_ID_METADATA_KEY);
+    }
+
+    @Test
+    void anUnknownChatHasOnlyTheDefaultZone() {
+        when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.empty());
+
+        assertThat(agentService.callerMetadata(CHAT_ID))
+                .isEqualTo(Map.of(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/New_York"));
+    }
+
+    @Test
+    void anAcceptedAnswerCarriesTheCallersMetadataAgain() {
+        promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("choice", "play"))));
+        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+
+        Map<String, Object> callerMetadata = Map.of(A2AAgentService.USER_ID_METADATA_KEY, UUID.randomUUID().toString());
+        List<Message> sent = new ArrayList<>();
+
+        StepVerifier.create(turnOf(turn -> {
+                    turn.callerMetadata(callerMetadata);
+                    turn.start(outgoing -> {
+                        sent.add(outgoing);
+
+                        if (sent.size() == 2) {
+                            agentService.handleEvent(turn, text("task-3", "Saved."));
+                            agentService.handleEvent(turn, status("task-3", TaskState.TASK_STATE_COMPLETED));
+                        }
+                    }, agentService.firstMessage(CHAT_ID, "jobs", "task-3", callerMetadata));
+
+                    agentService.handleEvent(turn, prompt("task-3"));
+                }))
+                .expectNext("Saved.")
+                .verifyComplete();
+
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(0).metadata()).isEqualTo(callerMetadata);
+        assertThat(sent.get(1).metadata()).isEqualTo(callerMetadata);
+    }
+
+    @Test
+    void theTimeZoneIsTheChatOwnersAndAFailedLookupSendsTheDefault() {
+        UUID ownerId = UUID.randomUUID();
+        com.solesonic.model.chat.history.Chat chat = new com.solesonic.model.chat.history.Chat();
+        chat.setUserId(ownerId);
+        org.mockito.Mockito.when(chatRepository.findById(CHAT_ID)).thenReturn(java.util.Optional.of(chat));
+        org.mockito.Mockito.when(userPreferencesService.getZone(ownerId)).thenReturn(java.time.ZoneId.of("Asia/Tokyo"));
+
+        assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("Asia/Tokyo"));
+
+        org.mockito.Mockito.when(chatRepository.findById(CHAT_ID)).thenThrow(new IllegalStateException("db down"));
+        assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("America/New_York"));
     }
 }

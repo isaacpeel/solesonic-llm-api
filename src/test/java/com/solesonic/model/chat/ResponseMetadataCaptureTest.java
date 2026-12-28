@@ -381,4 +381,50 @@ class ResponseMetadataCaptureTest {
                     assertThat(call.tokensPerSecond()).isEqualTo(222.23);
                 });
     }
+
+    private static ModelCallMetadata call(String model, Double tokensPerSecond) {
+        return new ModelCallMetadata(model, null, null, null, 10, 20, 30, tokensPerSecond, null, null, null, null, null,
+                null, null, null, null, null, null, null);
+    }
+
+    private static ResponseMetadataCapture chatModelThatPickedAnExpert() {
+        ResponseMetadataCapture capture = new ResponseMetadataCapture();
+        capture.accept(finishReasonChunk("tool_calls"));
+        capture.accept(proxiedUsageChunk(100, 20, JsonValue.from(45.22)));
+        return capture;
+    }
+
+    @Test
+    void aReplyAnAgentWroteHasTheAgentsSpeedAndCountsItsCalls() {
+        ResponseMetadataCapture capture = chatModelThatPickedAnExpert();
+
+        capture.replyWrittenBy(List.of(call("large", null), call("large", 33.8)));
+
+        assertThat(capture.metadata())
+                .satisfies(metadata -> assertThat(metadata.tokensPerSecond()).isEqualTo(33.8))
+                .satisfies(metadata -> assertThat(metadata.modelCalls()).isEqualTo(3))
+                .satisfies(metadata -> assertThat(metadata.totalTokens()).isEqualTo(180));
+        assertThat(capture.calls()).extracting(ModelCallMetadata::tokensPerSecond).containsExactly(45.22, null, 33.8);
+    }
+
+    @Test
+    void aReplyNoModelWroteHasNoSpeedEvenThoughAModelPickedTheAgent() {
+        ResponseMetadataCapture capture = chatModelThatPickedAnExpert();
+
+        capture.replyWrittenBy(List.of());
+
+        assertThat(capture.metadata())
+                .satisfies(metadata -> assertThat(metadata.tokensPerSecond()).isNull())
+                .satisfies(metadata -> assertThat(metadata.modelCalls()).isEqualTo(1));
+    }
+
+    @Test
+    void aReplyTheChatModelWroteKeepsItsOwnSpeed() {
+        ResponseMetadataCapture capture = chatModelThatPickedAnExpert();
+
+        capture.replyWrittenBy(null);
+
+        assertThat(capture.metadata())
+                .satisfies(metadata -> assertThat(metadata.tokensPerSecond()).isEqualTo(45.22));
+    }
 }

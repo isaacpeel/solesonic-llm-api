@@ -7,6 +7,7 @@ import com.solesonic.model.interest.AgentStatus;
 import com.solesonic.model.interest.AgentType;
 import com.solesonic.model.interest.InterestAgentSummary;
 import com.solesonic.model.interest.InterestOfferSummary;
+import com.solesonic.model.interest.OfferChannel;
 import com.solesonic.model.interest.OfferStatus;
 import com.solesonic.service.interest.InterestAgentService;
 import com.solesonic.service.interest.InterestOfferService;
@@ -25,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.ZonedDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -78,7 +80,7 @@ class InterestControllerTest {
      */
     @Test
     void anOfferNeverExposesItsQueryTopicKeyOrSourceMemories() throws Exception {
-        when(interestOfferService.get(USER_ID, OFFER_ID)).thenReturn(new InterestOfferSummary(OFFER_ID, AgentType.NEWS, "Formula 1",
+        when(interestOfferService.get(USER_ID, OFFER_ID)).thenReturn(new InterestOfferSummary(OFFER_ID, OfferChannel.DISCOVERY, null, AgentType.NEWS, "Formula 1",
                 "You follow Formula 1", OfferStatus.PENDING, ZonedDateTime.now(), ZonedDateTime.now().plusDays(7)));
 
         mockMvc.perform(get("/users/{userId}/interest-offers/{offerId}", USER_ID, OFFER_ID))
@@ -87,6 +89,24 @@ class InterestControllerTest {
                 .andExpect(jsonPath("$.query").doesNotExist())
                 .andExpect(jsonPath("$.topicKey").doesNotExist())
                 .andExpect(jsonPath("$.sourceMemoryIds").doesNotExist());
+    }
+
+    @Test
+    void aChatsPendingOfferIsReturnedAndNoneIsNoContent() throws Exception {
+        UUID chatId = UUID.randomUUID();
+        when(interestOfferService.pendingForChat(USER_ID, chatId)).thenReturn(Optional.of(new InterestOfferSummary(OFFER_ID,
+                OfferChannel.CHAT, chatId, AgentType.NEWS, "Formula 1", "You follow Formula 1", OfferStatus.PENDING,
+                ZonedDateTime.now(), ZonedDateTime.now().plusDays(3))));
+
+        mockMvc.perform(get("/users/{userId}/interest-offers/by-chat/{chatId}", USER_ID, chatId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(OFFER_ID.toString()))
+                .andExpect(jsonPath("$.channel").value("CHAT"))
+                .andExpect(jsonPath("$.label").value("Formula 1"))
+                .andExpect(jsonPath("$.sourceMessageIds").doesNotExist());
+
+        mockMvc.perform(get("/users/{userId}/interest-offers/by-chat/{chatId}", USER_ID, UUID.randomUUID()))
+                .andExpect(status().isNoContent());
     }
 
     @Test

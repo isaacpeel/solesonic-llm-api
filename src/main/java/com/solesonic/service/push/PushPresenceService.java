@@ -3,34 +3,65 @@ package com.solesonic.service.push;
 import com.solesonic.config.push.PushSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.Range;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
-import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 /**
- * Whether anyone is reading a chat's stream right now, kept server-side because Chrome's
- * {@code userVisibleOnly} contract makes a service worker show every push it receives: a push
- * cannot be silently dropped on arrival.
+ * Whether the user is looking at a chat right now, which is what decides whether a push about it is
+ * worth sending. Kept server-side because Chrome's {@code userVisibleOnly} contract makes a service
+ * worker show every push it receives: a push cannot be silently dropped on arrival.
  * <p>
- * One sorted set per chat, {@code push:presence:{userId}:{chatId}}, whose members are reader ids
- * scored by expiry. A reader refreshes itself on its own heartbeat rather than on keepalive
- * comments, which go out only while a stream is silent.
+ * Only a client can tell: a chat's stream stays open while its page sits in the background, and a
+ * phone keeps it open for minutes after the screen locks, so an open stream says nothing about
+ * whether anyone is reading. Each client page that shows a chat therefore reports itself as a
+ * viewer while it is visible, refreshing on {@link #heartbeat()}, and leaves the moment it is hidden
+ * or moves to another chat. A viewer whose page vanished without leaving lapses after
+ * {@link PushSettings#presenceTtl()}.
  * <p>
- * Nothing here may affect a stream: every Redis failure is logged and swallowed, and a failed check
- * counts as unwatched, since an extra push beats a missing one.
+ * One sorted set per chat, {@code push:presence:{userId}:{chatId}}, whose members are viewer ids
+ * scored by expiry. Every change is one script, so the key never exists without an expiry, and a
+ * set left with no viewer is deleted rather than kept empty.
+ * <p>
+ * A failed check counts as unwatched, since an extra push beats a missing one.
  */
 @Service
 public class PushPresenceService {
     private static final Logger log = LoggerFactory.getLogger(PushPresenceService.class);
     private static final String KEY_TEMPLATE = "push:presence:%s:%s";
-    private static final Duration STOPPED_READER_GRACE = Duration.ofSeconds(10);
+
+    /* ARGV: now, the viewer's expiry, the viewer id, the key's time to live in ms. */
+    private static final RedisScript<Long> VIEW = RedisScript.of("""
+            redis.call('zremrangebyscore', KEYS[1], '-inf', ARGV[1])
+            redis.call('zadd', KEYS[1], ARGV[2], ARGV[3])
+            redis.call('pexpire', KEYS[1], ARGV[4])
+            return 1
+            """, Long.class);
+
+    /* ARGV: the viewer id. */
+    private static final RedisScript<Long> LEAVE = RedisScript.of("""
+            redis.call('zrem', KEYS[1], ARGV[1])
+            if redis.call('zcard', KEYS[1]) == 0 then
+                redis.call('del', KEYS[1])
+            end
+            return 1
+            """, Long.class);
+
+    /* ARGV: now. Returns the viewers left once the lapsed ones are gone. */
+    private static final RedisScript<Long> VIEWERS = RedisScript.of("""
+            redis.call('zremrangebyscore', KEYS[1], '-inf', ARGV[1])
+            local viewers = redis.call('zcard', KEYS[1])
+            if viewers == 0 then
+                redis.call('del', KEYS[1])
+            end
+            return viewers
+            """, Long.class);
 
     private final ReactiveStringRedisTemplate redisTemplate;
     private final PushSettings pushSettings;
@@ -42,52 +73,38 @@ public class PushPresenceService {
         this.clock = clock;
     }
 
-    public <T> Flux<T> track(UUID userId, UUID chatId, Flux<T> stream) {
-        if (userId == null) {
-            return stream;
-        }
-
-        return Flux.using(() -> startReading(userId, chatId), _ -> stream, this::stopReading);
-    }
-
-    private Reader startReading(UUID userId, UUID chatId) {
-        String key = key(userId, chatId);
-        String readerId = UUID.randomUUID().toString();
-
-        Disposable heartbeat = register(key, readerId, chatId)
-                .thenMany(Flux.interval(pushSettings.presenceHeartbeat()))
-                .concatMap(_ -> register(key, readerId, chatId))
-                .subscribe();
-
-        return new Reader(chatId, key, readerId, heartbeat);
+    /**
+     * How often a visible viewer reports itself; well inside the time to live, so one late report does
+     * not make the user look away.
+     */
+    public Duration heartbeat() {
+        return pushSettings.presenceHeartbeat();
     }
 
     /**
-     * A reader is left to lapse after a short grace rather than removed. A turn's own reader ends the
-     * moment it reads the terminal frame, which is also the moment the turn's push asks whether
-     * anyone is watching; removing it outright would push to the person who just watched the reply.
+     * The viewer is showing the chat, visibly, until it leaves or its report lapses.
      */
-    private void stopReading(Reader reader) {
-        reader.heartbeat().dispose();
+    public Mono<Void> view(UUID userId, UUID chatId, UUID viewerId) {
+        long now = clock.millis();
+        long timeToLiveMillis = pushSettings.presenceTtl().toMillis();
 
-        double expiresAt = clock.millis() + STOPPED_READER_GRACE.toMillis();
+        return redisTemplate.execute(VIEW, List.of(key(userId, chatId)), List.of(
+                        Long.toString(now), Long.toString(now + timeToLiveMillis), viewerId.toString(), Long.toString(timeToLiveMillis)))
+                .then();
+    }
 
-        Mono.defer(() -> redisTemplate.opsForZSet().add(reader.key(), reader.readerId(), expiresAt))
-                .onErrorResume(error -> {
-                    log.warn("Could not clear push presence for chat {}: {}", reader.chatId(), error.getClass().getSimpleName());
-
-                    return Mono.empty();
-                })
-                .subscribe();
+    /**
+     * The viewer stopped showing the chat: its page was hidden, closed or moved to another chat.
+     */
+    public Mono<Void> leave(UUID userId, UUID chatId, UUID viewerId) {
+        return redisTemplate.execute(LEAVE, List.of(key(userId, chatId)), List.of(viewerId.toString()))
+                .then();
     }
 
     public Mono<Boolean> isWatching(UUID userId, UUID chatId) {
-        String key = key(userId, chatId);
-        Range<Double> expired = Range.leftUnbounded(Range.Bound.inclusive((double) clock.millis()));
-
-        return Mono.defer(() -> redisTemplate.opsForZSet().removeRangeByScore(key, expired))
-                .then(Mono.defer(() -> redisTemplate.opsForZSet().size(key)))
-                .map(readers -> readers > 0)
+        return redisTemplate.execute(VIEWERS, List.of(key(userId, chatId)), List.of(Long.toString(clock.millis())))
+                .next()
+                .map(viewers -> viewers > 0)
                 .defaultIfEmpty(false)
                 .onErrorResume(error -> {
                     log.warn("Could not read push presence for chat {}, treating it as unwatched: {}",
@@ -97,23 +114,7 @@ public class PushPresenceService {
                 });
     }
 
-    private Mono<Void> register(String key, String readerId, UUID chatId) {
-        double expiresAt = clock.millis() + pushSettings.presenceTtl().toMillis();
-
-        return Mono.defer(() -> redisTemplate.opsForZSet().add(key, readerId, expiresAt))
-                .then(Mono.defer(() -> redisTemplate.expire(key, pushSettings.presenceTtl())))
-                .then()
-                .onErrorResume(error -> {
-                    log.warn("Could not record push presence for chat {}: {}", chatId, error.getClass().getSimpleName());
-
-                    return Mono.empty();
-                });
-    }
-
     private static String key(UUID userId, UUID chatId) {
         return KEY_TEMPLATE.formatted(userId, chatId);
-    }
-
-    private record Reader(UUID chatId, String key, String readerId, Disposable heartbeat) {
     }
 }

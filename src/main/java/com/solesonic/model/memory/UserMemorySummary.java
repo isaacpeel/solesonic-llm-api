@@ -6,7 +6,8 @@ import java.util.UUID;
 
 /**
  * The only shape a memory takes on the wire. {@code chatIds} names the conversations its evidence
- * came from, so the panel can show where something was learned.
+ * came from, so the panel can show where something was learned. {@code categories} are the stored paths,
+ * without the kind, empty until the memory has been categorised.
  */
 public record UserMemorySummary(UUID id,
                                 MemoryKind kind,
@@ -17,9 +18,10 @@ public record UserMemorySummary(UUID id,
                                 ZonedDateTime created,
                                 ZonedDateTime updated,
                                 ZonedDateTime lastConfirmed,
-                                List<UUID> chatIds) {
+                                List<UUID> chatIds,
+                                List<String> categories) {
 
-    public static UserMemorySummary of(UserMemory userMemory, List<UUID> chatIds) {
+    public static UserMemorySummary of(UserMemory userMemory, List<UUID> chatIds, List<String> categories) {
         return new UserMemorySummary(userMemory.getId(),
                 userMemory.getKind(),
                 userMemory.getOrigin(),
@@ -29,6 +31,7 @@ public record UserMemorySummary(UUID id,
                 userMemory.getCreated(),
                 userMemory.getUpdated(),
                 userMemory.getLastConfirmed(),
-                chatIds);
+                chatIds,
+                categories);
     }
 }

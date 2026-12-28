@@ -10,13 +10,17 @@ import com.solesonic.model.interest.InterestAgent;
 import com.solesonic.model.interest.InterestAgentSummary;
 import com.solesonic.model.interest.InterestOffer;
 import com.solesonic.model.interest.InterestOfferSummary;
+import com.solesonic.model.interest.OfferChannel;
 import com.solesonic.model.interest.OfferStatus;
 import com.solesonic.model.memory.MemoryStatus;
 import com.solesonic.repository.chat.ChatGroupRepository;
+import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.interest.InterestAgentRepository;
 import com.solesonic.repository.interest.InterestOfferRepository;
 import com.solesonic.repository.memory.UserMemoryRepository;
 import com.solesonic.service.security.ResourceOwnershipService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +30,8 @@ import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -57,23 +63,29 @@ public class InterestOfferService {
     private final InterestAgentRepository interestAgentRepository;
     private final UserMemoryRepository userMemoryRepository;
     private final ChatGroupRepository chatGroupRepository;
+    private final ChatRepository chatRepository;
     private final ResourceOwnershipService resourceOwnershipService;
     private final InterestSettings interestSettings;
+    private final MeterRegistry meterRegistry;
     private final Clock clock;
 
     public InterestOfferService(InterestOfferRepository interestOfferRepository,
                                 InterestAgentRepository interestAgentRepository,
                                 UserMemoryRepository userMemoryRepository,
                                 ChatGroupRepository chatGroupRepository,
+                                ChatRepository chatRepository,
                                 ResourceOwnershipService resourceOwnershipService,
                                 InterestSettings interestSettings,
+                                MeterRegistry meterRegistry,
                                 Clock clock) {
         this.interestOfferRepository = interestOfferRepository;
         this.interestAgentRepository = interestAgentRepository;
         this.userMemoryRepository = userMemoryRepository;
         this.chatGroupRepository = chatGroupRepository;
+        this.chatRepository = chatRepository;
         this.resourceOwnershipService = resourceOwnershipService;
         this.interestSettings = interestSettings;
+        this.meterRegistry = meterRegistry;
         this.clock = clock;
     }
 
@@ -83,6 +95,17 @@ public class InterestOfferService {
                 .stream()
                 .map(InterestOfferSummary::of)
                 .toList();
+    }
+
+    /**
+     * The question a conversation is still waiting on, if any: how a client that missed the stream
+     * event, or opened the chat later, finds the card to show. Decided and lapsed offers are not
+     * returned, so an answered card does not come back.
+     */
+    @Transactional(readOnly = true)
+    public Optional<InterestOfferSummary> pendingForChat(UUID userId, UUID chatId) {
+        return interestOfferRepository.findFirstByChatIdAndUserIdAndStatusAndExpiresAfter(chatId, userId, OfferStatus.PENDING, now())
+                .map(InterestOfferSummary::of);
     }
 
     @Transactional(readOnly = true)
@@ -183,7 +206,15 @@ public class InterestOfferService {
         return offer;
     }
 
+    /**
+     * A discovery offer lives while one of its memories does; an in-chat offer while the user's
+     * conversation it was made in does.
+     */
     private boolean hasLiveSource(UUID userId, InterestOffer offer) {
+        if (offer.getChannel() == OfferChannel.CHAT) {
+            return offer.getChatId() != null && chatRepository.findByIdAndUserId(offer.getChatId(), userId).isPresent();
+        }
+
         List<UUID> sourceMemoryIds = offer.getSourceMemoryIds();
 
         if (sourceMemoryIds == null || sourceMemoryIds.isEmpty()) {
@@ -197,6 +228,13 @@ public class InterestOfferService {
         offer.setStatus(status);
         offer.setDecided(now);
         interestOfferRepository.save(offer);
+
+        Counter.builder("interest.offer.decided")
+                .description("Interest offers decided on a user's answer, by the channel that made them")
+                .tag("channel", String.valueOf(offer.getChannel()).toLowerCase(Locale.ROOT))
+                .tag("status", status.name().toLowerCase(Locale.ROOT))
+                .register(meterRegistry)
+                .increment();
     }
 
     private static AgentCadence cadence(InterestAcceptRequest interestAcceptRequest) {

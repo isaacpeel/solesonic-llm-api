@@ -13,12 +13,17 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
+import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.scope.UserRequestContext;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.interest.InterestUpdateService;
 import com.solesonic.service.memory.UserMemoryService;
 import org.apache.commons.lang3.StringUtils;
@@ -62,6 +67,8 @@ public class ChatService {
     private final ChatMessageRepository chatMessageRepository;
     private final ChatAttachmentService chatAttachmentService;
     private final GeneratedImageService generatedImageService;
+    private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
     private final A2AStickyAgentService a2aStickyAgentService;
     private final RedisStreamService redisStreamService;
     private final ChatModelSelection chatModelSelection;
@@ -88,6 +95,8 @@ public class ChatService {
             ChatMessageRepository chatMessageRepository,
             ChatAttachmentService chatAttachmentService,
             GeneratedImageService generatedImageService,
+            GeneratedVideoService generatedVideoService,
+            Generated3dModelService generated3dModelService,
             A2AStickyAgentService a2aStickyAgentService,
             RedisStreamService redisStreamService,
             ChatModelSelection chatModelSelection,
@@ -102,6 +111,8 @@ public class ChatService {
         this.chatMessageRepository = chatMessageRepository;
         this.chatAttachmentService = chatAttachmentService;
         this.generatedImageService = generatedImageService;
+        this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.a2aStickyAgentService = a2aStickyAgentService;
         this.redisStreamService = redisStreamService;
         this.chatModelSelection = chatModelSelection;
@@ -293,6 +304,8 @@ public class ChatService {
 
         chatAttachmentService.deleteForChat(chatId);
         generatedImageService.deleteForChat(chatId);
+        generatedVideoService.deleteForChat(chatId);
+        generated3dModelService.deleteForChat(chatId);
         userMemoryService.forgetChat(chatId, userId);
         interestUpdateService.deleteForChat(chatId, userId);
 
@@ -321,6 +334,8 @@ public class ChatService {
                 .ifPresent(chat -> {
                     chatAttachmentService.deleteForChat(chatId);
                     generatedImageService.deleteForChat(chatId);
+                    generatedVideoService.deleteForChat(chatId);
+                    generated3dModelService.deleteForChat(chatId);
 
                     int messages = chatMessageRepository.deleteByChatId(chatId);
 
@@ -477,6 +492,21 @@ public class ChatService {
                 .subscribe();
     }
 
+    /**
+     * Drops a chat's stream buffer once its last turn is over, so a resume cannot replay a message
+     * that has since been deleted. The buffer of a turn still running is left alone, because that turn
+     * needs it. Best effort: a buffer left behind expires on its own.
+     */
+    public void discardFinishedStream(UUID chatId, UUID userId) {
+        redisStreamService.tail(chatId, userId)
+                .filter(tail -> TerminalEvents.isTerminal(tail.type()))
+                .flatMap(_ -> redisStreamService.deleteStream(chatId, userId))
+                .doOnError(error -> log.warn("Could not discard the finished stream of chat {}: {}",
+                        chatId, error.getMessage()))
+                .onErrorComplete()
+                .subscribe();
+    }
+
     private static String searchQuery(String query) {
         String searchQuery = StringUtils.trimToEmpty(query);
 
@@ -580,9 +610,19 @@ public class ChatService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedImageSummary::chatMessageId));
 
+        Map<UUID, List<GeneratedVideoSummary>> generatedVideosByMessageId = generatedVideoService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
+
+        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGenerated3dModels(generated3dModelsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
         }
 
         return chatMessages;

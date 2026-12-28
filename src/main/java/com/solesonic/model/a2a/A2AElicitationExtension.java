@@ -26,7 +26,10 @@ public final class A2AElicitationExtension {
     public static final String URI = "urn:solesonic:a2a:extension:elicitation:v1";
     static final String ELICITATION = "elicitation";
     static final String ELICITATION_RESPONSE = "elicitationResponse";
-    static final int MAX_PROMPT_BYTES = 16_384;
+    /**
+     * Room for a 3D design of several pieces, whose descriptions are on its card twice: as shown and as the fields' defaults.
+     */
+    static final int MAX_PROMPT_BYTES = 98_304;
 
     private static final String MODE = "mode";
     private static final String FORM_MODE = "form";
@@ -116,14 +119,27 @@ public final class A2AElicitationExtension {
      * one {@link DataPart} carrying only the narrowed content.
      */
     public static Message answer(UUID chatId, String taskId, Map<String, Object> content) {
-        return Message.builder()
+        return answer(chatId, taskId, content, Map.of());
+    }
+
+    /**
+     * As {@link #answer(UUID, String, Map)}, with the caller's metadata (user id, time zone) the
+     * first message of the task carried.
+     */
+    public static Message answer(UUID chatId, String taskId, Map<String, Object> content, Map<String, Object> metadata) {
+        Message.Builder builder = Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .contextId(chatId.toString())
                 .taskId(taskId)
                 .messageId(UUID.randomUUID().toString())
                 .extensions(List.of(URI))
-                .parts(answerPart(content))
-                .build();
+                .parts(answerPart(content));
+
+        if (!metadata.isEmpty()) {
+            builder.metadata(metadata);
+        }
+
+        return builder.build();
     }
 
     /**

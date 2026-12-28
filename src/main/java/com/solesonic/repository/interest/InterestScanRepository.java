@@ -39,6 +39,25 @@ public interface InterestScanRepository extends JpaRepository<InterestScan, UUID
     int seedMissing();
 
     /**
+     * Gives one user a row, so an in-chat offer has a cursor to lock and a {@code last_offered} to write
+     * even before reflection has taught anything about them. A new row is what {@link #seedMissing}
+     * would have written.
+     */
+    @Modifying
+    @Query(nativeQuery = true, value = """
+            insert into interest_scan (user_id, scanned_through, last_offered, status, attempts, updated)
+            values (:userId, cast(null as timestamptz), cast(null as timestamptz), 'PENDING', 0, now())
+            on conflict (user_id) do nothing
+            """)
+    int insertIfMissing(UUID userId);
+
+    /**
+     * When this user was last offered anything, on either channel; empty when never.
+     */
+    @Query("select scan.lastOffered from InterestScan scan where scan.userId = :userId")
+    Optional<ZonedDateTime> findLastOffered(UUID userId);
+
+    /**
      * Users reflection has taught something since discovery last read them, who have no question
      * waiting, are past the offer cooldown and below the agent limit — the ones not yet read first.
      * {@code skip locked} keeps two instances from claiming the same user. A row left

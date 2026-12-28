@@ -9,16 +9,22 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatKind;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.SharedMessageText;
 import com.solesonic.model.chat.ToolCallSummary;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -33,6 +39,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
@@ -46,12 +53,22 @@ public class ChatMessageService {
     private static final Logger log =  LoggerFactory.getLogger(ChatMessageService.class);
 
     private static final String UNKNOWN_SENDER = "Someone";
+
+    /**
+     * About a quarter of what the agents' model can read. Almost every chat is far shorter; one with whole documents
+     * pasted into it may not be.
+     */
+    static final int MAX_CONVERSATION_CHARACTERS = 1_000_000;
+
     private final ChatMessageRepository chatMessageRepository;
     private final ChatRepository chatRepository;
     private final UserPreferencesService userPreferencesService;
     private final ChatAttachmentService chatAttachmentService;
     private final ChatService chatService;
     private final GeneratedImageService generatedImageService;
+    private final MediaToolCallReplay mediaToolCallReplay;
+    private final GeneratedVideoService generatedVideoService;
+    private final Generated3dModelService generated3dModelService;
     private final UserMemoryService userMemoryService;
 
     public ChatMessageService(ChatMessageRepository chatMessageRepository,
@@ -60,6 +77,9 @@ public class ChatMessageService {
                               ChatAttachmentService chatAttachmentService,
                               ChatService chatService,
                               GeneratedImageService generatedImageService,
+                              MediaToolCallReplay mediaToolCallReplay,
+                              GeneratedVideoService generatedVideoService,
+                              Generated3dModelService generated3dModelService,
                               UserMemoryService userMemoryService) {
         this.chatMessageRepository = chatMessageRepository;
         this.chatRepository = chatRepository;
@@ -67,6 +87,9 @@ public class ChatMessageService {
         this.chatAttachmentService = chatAttachmentService;
         this.chatService = chatService;
         this.generatedImageService = generatedImageService;
+        this.mediaToolCallReplay = mediaToolCallReplay;
+        this.generatedVideoService = generatedVideoService;
+        this.generated3dModelService = generated3dModelService;
         this.userMemoryService = userMemoryService;
     }
 
@@ -149,13 +172,21 @@ public class ChatMessageService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Chat message not found: " + messageId));
 
+        if (chatMessage.getMessageType() == MessageType.SYSTEM) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "System messages cannot be deleted");
+        }
+
         log.info("Deleting chat message {} from chat {}", messageId, chatId);
 
         chatAttachmentService.deleteForChatMessage(messageId);
         generatedImageService.deleteForChatMessage(messageId);
+        generatedVideoService.deleteForChatMessage(messageId);
+        generated3dModelService.deleteForChatMessage(messageId);
         userMemoryService.forgetChatMessage(chatId, messageId, userId);
 
         chatMessageRepository.delete(chatMessage);
+
+        chatService.discardFinishedStream(chatId, userId);
     }
 
     public void updateElicitationResponse(UUID chatId, UUID elicitationId, Map<String, Object> elicitationResponse) {
@@ -205,6 +236,15 @@ public class ChatMessageService {
     }
 
     /**
+     * Records the turn's trace on every assistant message it saved: an agent turn that asked the user
+     * something saved one per prompt and one for the rest.
+     */
+    @Transactional
+    public void updateTraceId(UUID chatId, ZonedDateTime since, String traceId) {
+        chatMessageRepository.updateTraceId(chatId, MessageType.ASSISTANT, since, traceId);
+    }
+
+    /**
      * Reads back what {@link #updateResponseMetadata} recorded for a turn, by the same {@code since}
      * the caller wrote it with.
      * <p>
@@ -236,6 +276,19 @@ public class ChatMessageService {
     }
 
     /**
+     * The id of the turn's persisted assistant message, by the same lookup as {@link #responseMetadata}.
+     * The {@code RUN_FINISHED} frame carries it so a client can act on the message (e.g. animate one of
+     * its images) without reloading the chat. Null when the turn persisted no assistant message.
+     */
+    @Transactional(readOnly = true)
+    public UUID assistantMessageId(UUID chatId, ZonedDateTime since) {
+        return chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(chatId, MessageType.ASSISTANT, since)
+                .map(ChatMessage::getId)
+                .orElse(null);
+    }
+
+    /**
      * A shared session's whole transcript, as every participant reads it. The caller has already
      * checked the reader takes part; shared chats are bounded by their session, so this is not paged.
      */
@@ -255,9 +308,19 @@ public class ChatMessageService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedImageSummary::chatMessageId));
 
+        Map<UUID, List<GeneratedVideoSummary>> generatedVideosByMessageId = generatedVideoService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
+
+        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
+                .stream()
+                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
             chatMessage.setGeneratedImages(generatedImagesByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGeneratedVideos(generatedVideosByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+            chatMessage.setGenerated3dModels(generated3dModelsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
 
             redactForRoom(chatMessage);
         }
@@ -293,6 +356,15 @@ public class ChatMessageService {
     }
 
     /**
+     * The files a request about "this file" means: those of the message being answered, which is already saved, or
+     * else of the newest earlier one that had any.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachmentSummary> latestAttachments(UUID chatId, UUID userId) {
+        return chatAttachmentService.latestForChat(chatId, userId);
+    }
+
+    /**
      * Who sent the latest user message of a chat: in a shared conversation, the sender of the run in
      * progress.
      */
@@ -302,6 +374,70 @@ public class ChatMessageService {
                 .map(ChatMessage::getSenderUserId)
                 .filter(Objects::nonNull)
                 .findFirst();
+    }
+
+    /**
+     * A private chat before the message being answered, for an agent that takes part in it: what was typed and
+     * answered, what its images show, and every card the user was asked to approve, with their answer. Progress and
+     * other notices are left out. Oldest first; of a chat longer than {@link #MAX_CONVERSATION_CHARACTERS}, the
+     * newest part.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, String>> conversationSoFar(UUID chatId) {
+        List<ChatMessage> chatMessages = chatMessageRepository.findByChatId(chatId);
+        int current = chatMessages.size() - 1;
+
+        while (current >= 0 && chatMessages.get(current).getMessageType() != MessageType.USER) {
+            current--;
+        }
+
+        if (current <= 0) {
+            return List.of();
+        }
+
+        Map<UUID, List<ChatAttachmentDescription>> descriptions = chatAttachmentService.descriptions(chatId).stream()
+                .collect(Collectors.groupingBy(ChatAttachmentDescription::chatMessageId));
+        LinkedList<Map<String, String>> conversation = new LinkedList<>();
+        int characters = 0;
+
+        for (ChatMessage chatMessage : chatMessages.subList(0, current).reversed()) {
+            String role = switch (chatMessage.getMessageType()) {
+                case USER -> "user";
+                case ASSISTANT -> "assistant";
+                default -> chatMessage.getElicitationId() == null ? null : "card";
+            };
+
+            if (role == null || StringUtils.isBlank(chatMessage.getMessage())) {
+                continue;
+            }
+
+            String text = switch (role) {
+                case "user" -> AttachmentContextFormatter.prepend(chatMessage.getMessage(),
+                        descriptions.getOrDefault(chatMessage.getId(), List.of()));
+                case "card" -> chatMessage.getMessage() + " Their answer: " + cardAnswer(chatMessage.getElicitationResponse());
+                default -> chatMessage.getMessage();
+            };
+
+            characters += text.length();
+
+            if (characters > MAX_CONVERSATION_CHARACTERS) {
+                break;
+            }
+
+            conversation.addFirst(Map.of("role", role, "text", text));
+        }
+
+        return List.copyOf(conversation);
+    }
+
+    private static String cardAnswer(@Nullable Map<String, Object> response) {
+        if (response == null) {
+            return "none";
+        }
+
+        String summary = response.get("summary") instanceof String given ? StringUtils.stripEnd(given, ", ") : "";
+
+        return StringUtils.defaultIfBlank(summary, String.valueOf(response.get("action")));
     }
 
     public List<Message> findByChatId(UUID chatId) {
@@ -345,6 +481,8 @@ public class ChatMessageService {
                     .stream()
                     .collect(Collectors.groupingBy(ChatAttachmentSummary::chatMessageId));
 
+            Map<UUID, List<Message>> mediaCallsByMessageId = mediaToolCallReplay.byMessageId(chatId);
+
             for(ChatMessage chatMessage : chatMessages) {
                 // Every persisted SYSTEM row is a UI-only notification (cancellation, progress,
                 // failure, elicitation prompt) rather than a real conversation turn — the actual
@@ -379,6 +517,11 @@ public class ChatMessageService {
                     }
                     case ASSISTANT -> {
                         assert messageText != null;
+
+                        // Ahead of the reply they led to. Without them the history shows pictures appearing
+                        // because the reply says so, and the model answers the next request the same way.
+                        messages.addAll(mediaCallsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+
                         message = new AssistantMessage(messageText);
                     }
                     default -> throw new IllegalStateException(

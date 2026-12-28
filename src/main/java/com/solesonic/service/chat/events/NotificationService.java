@@ -4,10 +4,13 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.attachment.ChatAttachmentEvent;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.service.chat.ChatMessageService;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.TextPart;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.MessageType;
@@ -25,11 +28,14 @@ import java.util.stream.Collectors;
 @Service
 public class NotificationService {
     public static final String OCCURRED_AT = "occurredAt";
+    public static final String TRACE_ID = "traceId";
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
     public static final String CHAT_ID = "chatId";
     public static final String PROGRESS = "progress";
     public static final String ATTACHMENT = "attachment";
     public static final String IMAGE = "image";
+    public static final String VIDEO = "video";
+    public static final String MODEL_3D = "model3d";
 
     private final JsonMapper jsonMapper;
     private final ChatMessageService chatMessageService;
@@ -97,6 +103,30 @@ public class NotificationService {
                         log.debug("Emitted image event to {} subscribers for chat {}", subscriberCount, chatId));
     }
 
+    /**
+     * A video's state changed: accepted mid-turn, finished or failed. The durable half is the
+     * {@code generated_video} row, replayed onto the assistant message by {@code ChatService}; this only
+     * reaches a client that has the chat open, and the client also polls a pending video's status.
+     */
+    public void emitGeneratedVideo(UUID chatId, GeneratedVideoSummary generatedVideoSummary) {
+        log.info("Emitting video {} ({}) for chat {}", generatedVideoSummary.videoId(), generatedVideoSummary.status().value(), chatId);
+
+        sideChannelPublisher.publish(chatId, VIDEO, generatedVideoSummary)
+                .subscribe(subscriberCount ->
+                        log.debug("Emitted video event to {} subscribers for chat {}", subscriberCount, chatId));
+    }
+
+    /**
+     * A 3D model's state changed: accepted mid-turn, finished or failed. Durable and polled as a video is.
+     */
+    public void emitGenerated3dModel(UUID chatId, Generated3dModelSummary generated3dModelSummary) {
+        log.info("Emitting 3D model {} ({}) for chat {}", generated3dModelSummary.modelId(), generated3dModelSummary.status().value(), chatId);
+
+        sideChannelPublisher.publish(chatId, MODEL_3D, generated3dModelSummary)
+                .subscribe(subscriberCount ->
+                        log.debug("Emitted 3D model event to {} subscribers for chat {}", subscriberCount, chatId));
+    }
+
     public void emitProgress(UUID chatId, Message a2aMessage) {
         log.debug("Emitting a2a notification.");
 
@@ -135,8 +165,10 @@ public class NotificationService {
      * Carries the same {@code code} the caller's own {@code RUN_ERROR} carries, so a client reading
      * either frame branches on the same value, and {@code occurredAt} (ISO-8601 UTC), the server's own
      * time of the failure, which the client hands to the log agent when the user asks what happened.
+     *
+     * @param traceId the failed turn's trace, carried as {@code traceId}, or null to leave the key out
      */
-    public Map<String, Object> recordFailure(UUID chatId, String message, TurnErrorCode code) {
+    public Map<String, Object> recordFailure(UUID chatId, String message, TurnErrorCode code, @Nullable String traceId) {
         log.warn("Recording failure notification for chat id {} with message: {}", chatId, message);
 
         Map<String, Object> errorData = new HashMap<>();
@@ -144,6 +176,10 @@ public class NotificationService {
         errorData.put("message", message);
         errorData.put("code", code.wireValue());
         errorData.put(OCCURRED_AT, Instant.now().truncatedTo(ChronoUnit.MILLIS).toString());
+
+        if (traceId != null) {
+            errorData.put(TRACE_ID, traceId);
+        }
 
         ChatMessage chatMessage = new ChatMessage();
         chatMessage.setChatId(chatId);

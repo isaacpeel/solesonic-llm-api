@@ -1,8 +1,14 @@
 package com.solesonic.service.prompt;
 
+import com.solesonic.config.chat.MediaClaimAdvisor;
+import com.solesonic.config.chat.TrailingUserNoteAdvisor;
+import com.solesonic.tools.UndatedWebResultToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import com.solesonic.config.session.SharedSessionSettings;
+import com.solesonic.exception.ChatException;
 import com.solesonic.exception.llm.LlmKeyMissingException;
 import com.solesonic.mcp.client.McpIdentityProvider;
+import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.chat.ChatRequest;
 import com.solesonic.model.chat.attachment.ChatAttachmentDescription;
 import com.solesonic.model.chat.ResponseMetadata;
@@ -11,6 +17,7 @@ import com.solesonic.model.prompt.AgentSlashCommand;
 import com.solesonic.model.prompt.LocalToolSlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
 import com.solesonic.service.a2a.A2AAgentService;
+import com.solesonic.service.a2a.A2AHandoffService;
 import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.etl.ChatDocumentHealer;
@@ -21,8 +28,13 @@ import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
+import com.solesonic.service.flags.FeatureFlag;
+import com.solesonic.service.flags.FlaggedCommands;
+import com.solesonic.service.flags.OverrideFeatureFlags;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.ImageGenerationTool;
+import com.solesonic.tools.Model3dGenerationTool;
+import com.solesonic.tools.VideoGenerationTool;
 import com.solesonic.tools.LocalToolRegistry;
 import com.solesonic.util.AttachmentContextFormatter;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -47,6 +59,9 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.core.Authentication;
+import static org.mockito.Mockito.doReturn;
+import com.solesonic.model.user.UserPreferences;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
@@ -55,7 +70,7 @@ import reactor.test.StepVerifier;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -79,6 +94,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -87,6 +103,11 @@ class PromptServiceTest {
     private static final String SERVER_REPORTED_MODEL = "qwen3-8b-instruct-q6";
 
     private static final LlmApiKey LLM_API_KEY = new LlmApiKey("sk-user-0000000001");
+
+    /**
+     * Every feature flag off, which is what production sees until a flag is turned on.
+     */
+    private static final FlaggedCommands NO_FLAGS = new FlaggedCommands(new OverrideFeatureFlags(Map.of()));
 
     private static final SharedSessionSettings SHARED_SETTINGS = new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40,
             Duration.ofSeconds(600), Duration.ofDays(7),
@@ -138,7 +159,33 @@ class PromptServiceTest {
     private ToolCallback imageToolCallback;
 
     @Mock
+    private ToolCallback videoToolCallback;
+
+    @Mock
+    private ToolCallback model3dToolCallback;
+
+    @Mock
     private ChatDocumentHealer chatDocumentHealer;
+
+    @Mock
+    private ExpertsHint expertsHint;
+
+    @Mock
+    private MediaClaimCheck mediaClaimCheck;
+
+    @Mock
+    private NbaAgentRoute nbaAgentRoute;
+
+    @Mock
+    private JiraRoute jiraRoute;
+
+    @Mock
+    private Model3dRoute model3dRoute;
+
+    @Mock
+    private com.solesonic.service.model3d.Model3dOrderService model3dOrderService;
+
+    private A2AHandoffService a2aHandoffService;
 
     private UUID chatId;
     private UUID userId;
@@ -149,6 +196,12 @@ class PromptServiceTest {
     void setUp() {
         chatId = UUID.randomUUID();
         userId = UUID.randomUUID();
+        lenient().when(userPreferencesService.getZone(userId)).thenReturn(UserPreferencesService.DEFAULT_TIME_ZONE);
+        lenient().when(a2aAgentService.timeZone(chatId)).thenReturn(UserPreferencesService.DEFAULT_TIME_ZONE);
+
+        //Real, over the mocked agent service: a sticky route's delegation goes through it.
+        a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService,
+                org.mockito.Mockito.mock(com.solesonic.config.a2a.A2AAgentRegistry.class), NO_FLAGS, Set.of("jira"), "experts", model3dOrderService, "model3d");
 
         promptService = new PromptService(
                 chatClient,
@@ -168,6 +221,13 @@ class PromptServiceTest {
                 localToolRegistry,
                 chatDocumentHealer,
                 SHARED_SETTINGS,
+                NO_FLAGS,
+                expertsHint,
+                mediaClaimCheck,
+                nbaAgentRoute,
+                jiraRoute,
+                a2aHandoffService,
+                model3dRoute,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -179,6 +239,8 @@ class PromptServiceTest {
 
         lenient().when(authentication.getPrincipal()).thenReturn(jwt);
         lenient().when(jwt.getTokenValue()).thenReturn("token-abc");
+        lenient().when(nbaAgentRoute.agentName()).thenReturn("nba");
+        lenient().when(model3dRoute.agentName()).thenReturn("model3d");
 
         //Nothing attached in most tests.
         lenient().when(attachmentContextResolver.resolve(any(), any(), any(), any(), any()))
@@ -190,8 +252,6 @@ class PromptServiceTest {
                 .thenReturn(mock(Advisor.class));
 
         lenient().when(userLlmKeyService.requireKey(any())).thenReturn(LLM_API_KEY);
-
-        lenient().when(userPreferencesService.getZone(any())).thenReturn(ZoneOffset.UTC);
 
         //No chat has picked a model in most tests.
         lenient().when(chatModelSelection.get(any())).thenReturn(Mono.empty());
@@ -267,7 +327,7 @@ class PromptServiceTest {
     @Test
     void stream_toAStickyAgent_doesNotScheduleHealing() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any(), any(), any())).thenReturn(Flux.just("agent reply"));
 
         StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .expectNext("agent reply")
@@ -303,13 +363,66 @@ class PromptServiceTest {
     @Test
     void stream_toAStickyAgent_neverReadsMemory() {
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString())).thenReturn(Flux.just("agent reply"));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any(), any(), any())).thenReturn(Flux.just("agent reply"));
 
         StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .expectNext("agent reply")
                 .verifyComplete();
 
         verifyNoInteractions(userMemoryService);
+    }
+
+    // ---- feature flags
+
+    /**
+     * A chat pinned to an agent whose flag was turned off for this user is released, and the message takes the
+     * default route instead of reaching the agent.
+     */
+    @Test
+    void stream_pinnedToAnAgentWhoseFlagIsOff_releasesTheChatAndTakesTheDefaultRoute() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("experts")));
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivateTask(chatId)).thenReturn(Mono.empty());
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).deactivate(chatId);
+        verify(a2aStickyAgentService).deactivateTask(chatId);
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString(), any());
+    }
+
+    /**
+     * An agent no flag gates stays pinned, flags or not.
+     */
+    @Test
+    void stream_pinnedToAnAgentNoFlagGates_staysPinned() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("research-agent")));
+        when(a2aAgentService.delegate(eq(chatId), eq("research-agent"), anyString(), any(), any(), any())).thenReturn(Flux.just("agent reply"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("agent reply")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService, never()).deactivate(any());
+    }
+
+    /**
+     * A command whose flag is off for this user is refused as unknown, and never routed.
+     */
+    @Test
+    void stream_withACommandWhoseFlagIsOff_isRefusedAsUnknown() {
+        AgentSlashCommand expertsCommand = new AgentSlashCommand("experts", "experts", "Ask the experts");
+        when(slashCommandService.commands(Set.of("experts"))).thenReturn(List.of(expertsCommand));
+
+        assertThatThrownBy(() -> promptService.stream(chatId, userId,
+                new ChatRequest("who won last night?", Set.of("experts"), Set.of(), null), authentication))
+                .isInstanceOf(ChatException.class);
+
+        verifyNoInteractions(slashCommandRouter);
+        verify(a2aStickyAgentService, never()).activate(any(), anyString());
     }
 
     // ---- shared conversation route
@@ -348,7 +461,7 @@ class PromptServiceTest {
     }
 
     @Test
-    void streamShared_carriesNoMemoryAddressOrTimeZoneOfTheSender() {
+    void streamShared_carriesNoMemoryOrAddressOfTheSender() {
         stubBasicPromptChain(Flux.just("hello"));
 
         StepVerifier.create(sharedStream("hi")).expectNext("hello").verifyComplete();
@@ -360,6 +473,58 @@ class PromptServiceTest {
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
         assertThat(system.getValue()).contains("Not shared in a group conversation").doesNotContain("{");
+    }
+
+    private String systemPrompt() {
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+
+        return system.getValue();
+    }
+
+    private Map<String, Object> toolContext() {
+        ArgumentCaptor<Map<String, Object>> toolContext = ArgumentCaptor.captor();
+        verify(requestSpec).toolContext(toolContext.capture());
+
+        return toolContext.getValue();
+    }
+
+    @Test
+    void streamShared_usesTheOwnersZoneAndNeverReadsTheSenders() {
+        when(a2aAgentService.timeZone(chatId)).thenReturn(ZoneId.of("Asia/Tokyo"));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(sharedStream("hi")).expectNext("hello").verifyComplete();
+
+        verify(userPreferencesService, never()).getZone(any());
+        assertThat(systemPrompt()).contains("(JST)").contains("shown in Asia/Tokyo, its owner's time zone");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "Asia/Tokyo");
+    }
+
+    @Test
+    void stream_withASavedZone_putsItInTheClockTheRuleAndTheToolContext() {
+        when(userPreferencesService.getZone(userId)).thenReturn(ZoneId.of("Asia/Tokyo"));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(userPreferencesService).getZone(userId);
+        assertThat(systemPrompt()).contains("(JST)").contains("The user's time zone is Asia/Tokyo (UTC+09:00 now)");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "Asia/Tokyo");
+    }
+
+    @Test
+    void stream_withNoSavedZone_usesEasternTime() {
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        assertThat(systemPrompt()).containsPattern("\\(E[SD]T\\)").contains("The user's time zone is America/New_York");
+        assertThat(toolContext()).containsEntry(A2AAgentService.TIME_ZONE_METADATA_KEY, "America/New_York");
     }
 
     @Test
@@ -396,8 +561,8 @@ class PromptServiceTest {
 
     @Test
     void streamShared_offersExactlyTheConfiguredToolAllowlist() {
-        ToolCallback webSearch = mock(ToolCallback.class);
-        ToolCallback webExtract = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
+        ToolCallback webExtract = webTool("web_extract_content");
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search", "web_extract_content"))).thenReturn(List.of(webSearch, webExtract));
 
@@ -405,13 +570,14 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch, webExtract, imageToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, webExtract, imageToolCallback);
+        assertThat(tools.getValue().subList(0, 2)).allMatch(UndatedWebResultToolCallback.class::isInstance);
     }
 
     @Test
     void streamShared_leavesOutImageGenerationWhenItIsNotAllowlisted() {
         PromptService withoutImages = promptServiceWithSharedTools(Set.of("web_search"));
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search"))).thenReturn(List.of(webSearch));
 
@@ -420,7 +586,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch);
         verify(localToolRegistry, never()).callback(any());
     }
 
@@ -450,8 +616,9 @@ class PromptServiceTest {
 
         verify(userLlmKeyService).requireKey(userId);
         assertThat(requestedModel()).isEqualTo("openai/gpt-4o");
-        verifyNoInteractions(slashCommandService, slashCommandRouter, attachmentContextResolver, a2aStickyAgentService,
-                a2aAgentService);
+        verifyNoInteractions(slashCommandService, slashCommandRouter, attachmentContextResolver, a2aStickyAgentService);
+        verify(a2aAgentService).timeZone(chatId);
+        verifyNoMoreInteractions(a2aAgentService);
     }
 
     @Test
@@ -501,6 +668,7 @@ class PromptServiceTest {
         ArgumentCaptor<Map<String, Object>> toolContext = ArgumentCaptor.forClass(Map.class);
         verify(requestSpec).toolContext(toolContext.capture());
         assertThat(toolContext.getValue()).containsEntry(PromptService.REFERENCE_ATTACHMENT_IDS, Set.of(imageId));
+        assertThat(toolContext.getValue().get(PromptService.TYPED_MESSAGE)).asString().isNotBlank();
         verify(requestSpec, never()).messages(ArgumentMatchers.<Message>any());
     }
 
@@ -559,11 +727,66 @@ class PromptServiceTest {
     }
 
     @Test
+    void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
+        List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
+
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, model3dToolCallback);
+        assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
+    }
+
+    @Test
+    void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
+        List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
+
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, model3dToolCallback);
+        verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
+    }
+
+    @Test
+    void stream_onTheDefaultRoute_leavesOutGmailWithoutTheRole_evenWhenGoogleIsConnected() {
+        stubBasicPromptChain(Flux.just("hello"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(mcpIdentityProvider.getToolCallbacks(DEFAULT_TOOLS)).thenReturn(List.of(webTool));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
+        verify(userPreferencesService, never()).get(userId);
+    }
+
+    private static final Set<String> DEFAULT_TOOLS = Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content");
+    private static final Set<String> GMAIL_TOOLS = Set.of(
+            "search_gmail_messages", "list_gmail_messages", "list_gmail_messages_by_label", "get_gmail_message_body");
+    private final ToolCallback webTool = webTool("web_search");
+    private final ToolCallback gmailSearch = webTool("search_gmail_messages");
+
+    private List<ToolCallback> defaultRouteToolsWithGmailRole(boolean googleConnected) {
+        stubBasicPromptChain(Flux.just("hello"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        doReturn(List.of(new SimpleGrantedAuthority(PromptService.GMAIL_AUTHORITY))).when(authentication).getAuthorities();
+        UserPreferences preferences = new UserPreferences();
+        preferences.setGoogleAuthentication(googleConnected);
+        when(userPreferencesService.get(userId)).thenReturn(preferences);
+        when(mcpIdentityProvider.getToolCallbacks(DEFAULT_TOOLS)).thenReturn(List.of(webTool));
+        lenient().when(mcpIdentityProvider.getToolCallbacks(GMAIL_TOOLS)).thenReturn(List.of(gmailSearch));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
+        verify(requestSpec).tools(tools.capture());
+        return tools.getValue();
+    }
+
+    @Test
     void stream_onTheDefaultRoute_isNotSharedAndKeepsItsOwnToolsAddressAndRetrieval() {
         stubBasicPromptChain(Flux.just("hello"));
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         when(userPreferencesService.getAddress(userId)).thenReturn(null);
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         when(mcpIdentityProvider.getToolCallbacks(Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content")))
                 .thenReturn(List.of(webSearch));
 
@@ -577,7 +800,8 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(tools.getValue()).containsExactly(webSearch, imageToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback);
+        assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
@@ -595,7 +819,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                "qwen3-8b", Duration.ofMinutes(30));
+                NO_FLAGS, expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -685,6 +909,8 @@ class PromptServiceTest {
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
         lenient().when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of());
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
+        lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
+        lenient().when(localToolRegistry.callback(Model3dGenerationTool.GENERATE_3D_MODEL)).thenReturn(model3dToolCallback);
         when(requestSpec.tools(ArgumentMatchers.any())).thenReturn(requestSpec);
         lenient().when(requestSpec.messages(ArgumentMatchers.<Message>any())).thenReturn(requestSpec);
         lenient().when(requestSpec.advisors(ArgumentMatchers.<Consumer<ChatClient.AdvisorSpec>>any()))
@@ -694,6 +920,22 @@ class PromptServiceTest {
         when(requestSpec.options(any())).thenReturn(requestSpec);
         when(requestSpec.stream()).thenReturn(streamResponseSpec);
         when(streamResponseSpec.chatResponse()).thenReturn(chatResponses);
+    }
+
+    private static ToolCallback webTool(String name) {
+        ToolCallback toolCallback = mock(ToolCallback.class);
+        lenient().when(toolCallback.getToolDefinition())
+                .thenReturn(ToolDefinition.builder().name(name).description(name).inputSchema("{}").build());
+        return toolCallback;
+    }
+
+    /**
+     * The tools as offered, with each web tool's undated-result wrapper taken off.
+     */
+    private static List<ToolCallback> unwrapped(List<ToolCallback> toolCallbacks) {
+        return toolCallbacks.stream()
+                .map(toolCallback -> toolCallback instanceof UndatedWebResultToolCallback undated ? undated.delegate() : toolCallback)
+                .toList();
     }
 
     private static Flux<ChatResponse> chatResponsesOf(Flux<String> emissions) {
@@ -806,14 +1048,14 @@ class PromptServiceTest {
         ChatRequest chatRequest = new ChatRequest("what is the weather?", Set.of(), Set.of(), null);
         when(a2aStickyAgentService.getActiveAgent(chatId))
                 .thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
                 .thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
                 .expectNext("forecast")
                 .verifyComplete();
 
-        verify(a2aAgentService).delegate(chatId, "weather-agent", "what is the weather?");
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), eq("what is the weather?"), any(), any(), any());
         verifyNoInteractions(slashCommandRouter);
 
         //A remote agent has no token accounting to report, so this turn must leave the column null
@@ -928,7 +1170,7 @@ class PromptServiceTest {
      */
     @Test
     void stream_offersTheModelTheLocalGenerateImageTool() {
-        ToolCallback webSearch = mock(ToolCallback.class);
+        ToolCallback webSearch = webTool("web_search");
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
         stubBasicPromptChain(Flux.just("hello"));
         when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of(webSearch));
@@ -944,10 +1186,10 @@ class PromptServiceTest {
                 .contains("web_search")
                 .doesNotContain(ImageGenerationTool.GENERATE_IMAGE);
 
-        ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
+        ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(webSearch, imageToolCallback));
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback));
     }
 
     /**
@@ -1041,7 +1283,7 @@ class PromptServiceTest {
         resolvesToImage("sky.png", "an overcast sky");
         when(a2aStickyAgentService.getActiveAgent(chatId))
                 .thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString()))
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
                 .thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
@@ -1049,7 +1291,7 @@ class PromptServiceTest {
                 .verifyComplete();
 
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture());
+        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture(), any(), any(), any());
 
         assertThat(messageCaptor.getValue())
                 .contains("sky.png")
@@ -1148,7 +1390,7 @@ class PromptServiceTest {
         ChatRequest chatRequest = new ChatRequest("what is this?", Set.of(), Set.of(imageId), null);
 
         when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("weather-agent")));
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString())).thenReturn(Flux.just("forecast"));
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any())).thenReturn(Flux.just("forecast"));
 
         StepVerifier.create(promptService.stream(chatId, userId, chatRequest, authentication))
                 .expectNext("forecast")
@@ -1176,7 +1418,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, model3dToolCallback));
     }
 
     @Test
@@ -1191,5 +1433,351 @@ class PromptServiceTest {
                         new ChatRequest("  ", Set.of(ImageGenerationTool.GENERATE_IMAGE), Set.of(), null), authentication))
                 .expectNext("drawn")
                 .verifyComplete();
+    }
+    private PromptService promptServiceWithJira() {
+        PromptService service = new PromptService(chatClient, slashCommandService, slashCommandRouter, attachmentContextResolver,
+                a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
+                mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))),
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
+
+        ReflectionTestUtils.setField(service, "agentName", "Izzy");
+        ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
+        ReflectionTestUtils.setField(service, "sharedSystemPromptResource", new ClassPathResource("prompts/shared-conversation-system.st"));
+
+        return service;
+    }
+
+    /**
+     * A plain Jira request goes to the orchestrator, which may hand it over (solesonic/handoff) to the jira agent
+     * (solesonic/intent), and never reaches the chat model.
+     */
+    @Test
+    void stream_aJiraRequestGoesToTheOrchestratorWithTheJiraIntent() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(jiraRoute.applies("Make a story for the login timeout")).thenReturn(true);
+        when(jiraRoute.orchestratorName()).thenReturn("experts");
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(a2aAgentService.delegate(eq(chatId), eq("experts"), anyString(), any(), any(), any()))
+                .thenReturn(Flux.just("Handing over"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("Make a story for the login timeout", Set.of(), Set.of(), null), authentication))
+                .expectNext("Handing over")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("experts"), eq("Make a story for the login timeout"), eq("token-abc"),
+                eq(Map.of("solesonic/handoff", true, "solesonic/intent", "jira")), any());
+        verify(nbaAgentRoute, never()).applies(anyString());
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void stream_withTheJiraFlagOff_theJiraRouteIsNeverAsked() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Make a story for the login timeout", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verify(jiraRoute, never()).applies(anyString());
+    }
+
+    private PromptService promptServiceWithExperts() {
+        PromptService service = new PromptService(chatClient, slashCommandService, slashCommandRouter, attachmentContextResolver,
+                a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
+                mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.EXPERTS_ORCHESTRATOR, true))),
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
+
+        ReflectionTestUtils.setField(service, "agentName", "Izzy");
+        ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
+        ReflectionTestUtils.setField(service, "sharedSystemPromptResource", new ClassPathResource("prompts/shared-conversation-system.st"));
+
+        return service;
+    }
+
+    private String systemPromptWithExperts(String message) {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptServiceWithExperts().stream(chatId, userId, new ChatRequest(message, Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+
+        return system.getValue();
+    }
+
+    /**
+     * With the experts flag on, a message the decision model rates as needing experts ends with the hint for the model
+     * call: the system prompt keeps the plain rule.
+     */
+    @Test
+    void stream_withExpertsOn_endsTheMessageWithTheHintWhenTheDecisionModelRatesItAsNeedingExperts() {
+        when(expertsHint.applies("Who won the Celtics game last night?")).thenReturn(true);
+
+        assertThat(systemPromptWithExperts("Who won the Celtics game last night?"))
+                .contains("call ask_experts with a question that stands on its own")
+                .doesNotContain(ExpertsHint.LINE);
+
+        verify(requestSpec).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof TrailingUserNoteAdvisor));
+    }
+
+    @Test
+    void stream_withExpertsOn_addsNoHintWhenTheMessageDoesNotNeedThem() {
+        when(expertsHint.applies("Write a haiku about autumn")).thenReturn(false);
+
+        assertThat(systemPromptWithExperts("Write a haiku about autumn"))
+                .contains("call ask_experts")
+                .doesNotContain(ExpertsHint.LINE);
+
+        verify(requestSpec, never()).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof TrailingUserNoteAdvisor));
+    }
+
+    @Test
+    void stream_aTurnThatAsksForAnImageIsWatchedForAFalseClaim() {
+        when(mediaClaimCheck.asksForMedia(chatId, "Give it tinted windows")).thenReturn(true);
+
+        systemPromptWithExperts("Give it tinted windows");
+
+        verify(requestSpec).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof MediaClaimAdvisor));
+    }
+
+    @Test
+    void stream_anyOtherTurnIsStreamedAsItComes() {
+        systemPromptWithExperts("Write a haiku about autumn");
+
+        verify(requestSpec, never()).advisors(ArgumentMatchers.<Advisor>argThat(advisor -> advisor instanceof MediaClaimAdvisor));
+    }
+
+    /**
+     * A plain message asking for current NBA standings goes to the NBA agent, unpinned, and never reaches the chat model.
+     */
+    @Test
+    void stream_aCurrentNbaQuestionGoesToTheNbaAgent() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(nbaAgentRoute.applies("Tell me the NBA standings")).thenReturn(true);
+        when(a2aAgentService.delegate(eq(chatId), eq("nba"), anyString(), any())).thenReturn(Flux.just("standings"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Tell me the NBA standings", Set.of(), Set.of(), null), authentication))
+                .expectNext("standings")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(chatId, "nba", "Tell me the NBA standings", "token-abc");
+        verify(a2aStickyAgentService, never()).activate(any(), any());
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void stream_anyOtherMessageTakesTheDefaultRoute() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(nbaAgentRoute.applies("Who has the most NBA titles?")).thenReturn(false);
+        stubBasicPromptChain(Flux.just("Celtics"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Who has the most NBA titles?", Set.of(), Set.of(), null), authentication))
+                .expectNext("Celtics")
+                .verifyComplete();
+
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString(), any());
+    }
+
+    /**
+     * A chat pinned to an agent stays with it: the decision model isn't asked.
+     */
+    @Test
+    void stream_aPinnedChatIsNeverRoutedToTheNbaAgent() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("weather-agent")));
+        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any())).thenReturn(Flux.just("forecast"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Tell me the NBA standings", Set.of(), Set.of(), null), authentication))
+                .expectNext("forecast")
+                .verifyComplete();
+
+        verify(nbaAgentRoute, never()).applies(anyString());
+    }
+
+    /**
+     * Without the experts flag the tool isn't offered, so the decision model isn't asked.
+     */
+    @Test
+    void stream_withExpertsOff_neverAsksTheDecisionModel() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        stubBasicPromptChain(Flux.just("hello"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        verifyNoInteractions(expertsHint);
+    }
+
+    private static final UUID FILE_ID = UUID.fromString("20000000-0000-0000-0000-000000000001");
+
+    private static final Map<String, Object> FILES = Map.of("solesonic/attachments", List.of(Map.of(
+            "id", FILE_ID.toString(), "fileName", "trace.log", "contentType", "text/plain", "sizeBytes", 2048L)));
+
+    private void theChatsLatestFileIsALog() {
+        when(chatMessageService.latestAttachments(chatId, userId)).thenReturn(List.of(new ChatAttachmentSummary(FILE_ID,
+                UUID.randomUUID(), "trace.log", null, "text/plain", 2048, false, null, true, null)));
+    }
+
+    /** The message itself has no files: the latest ones in the chat are what it means ("Which issue?" "IB-42"). */
+    @Test
+    void stream_aChatPinnedToTheJiraAgentSendsItTheLatestFiles() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("IB-42", Set.of(), Set.of(), null), authentication))
+                .expectNext("Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("IB-42"), eq("token-abc"), eq(FILES), any());
+    }
+
+    @Test
+    void stream_aChatPinnedToTheJiraAgentSendsItTheWholeConversation() {
+        List<Map<String, String>> conversation = List.of(Map.of("role", "assistant", "text", "Created IB-217"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(chatMessageService.conversationSoFar(chatId)).thenReturn(conversation);
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Assign?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("assign it to me", Set.of(), Set.of(), null), authentication))
+                .expectNext("Assign?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("assign it to me"), eq("token-abc"),
+                eq(Map.of("solesonic/conversation", conversation)), any());
+    }
+
+    @Test
+    void stream_aChatPinnedToAnotherAgentSendsNoFiles() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("news")));
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(a2aAgentService.delegate(eq(chatId), eq("news"), anyString(), any(), any(), any())).thenReturn(Flux.just("ok"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
+                .expectNext("ok")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("news"), anyString(), any(), eq(Map.of()), any());
+        verify(chatMessageService, never()).latestAttachments(any(), any());
+        verify(chatMessageService, never()).conversationSoFar(any());
+    }
+
+    /** The first message of a Jira conversation: the files go with the transfer, not to the orchestrator. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_aJiraRequestsFilesGoToTheJiraAgentAndNotTheOrchestrator() {
+        com.solesonic.config.a2a.A2AAgentRegistry registry = org.mockito.Mockito.mock(com.solesonic.config.a2a.A2AAgentRegistry.class);
+        when(registry.agent("jira")).thenReturn(Optional.of(
+                org.mockito.Mockito.mock(com.solesonic.model.a2a.RegisteredAgent.class)));
+        a2aHandoffService = new A2AHandoffService(a2aAgentService, a2aStickyAgentService, registry,
+                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, true))), Set.of("jira"), "experts", model3dOrderService, "model3d");
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "jira")).thenReturn(Mono.empty());
+        when(jiraRoute.applies(anyString())).thenReturn(true);
+        when(jiraRoute.orchestratorName()).thenReturn("experts");
+        when(jiraRoute.agentName()).thenReturn("jira");
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenAnswer(call -> {
+            ((java.util.function.Consumer<com.solesonic.model.a2a.A2AHandoff>) call.getArgument(5)).accept(
+                    new com.solesonic.model.a2a.A2AHandoff("transfer", "jira", "Add this to IB-42", null));
+            return Flux.just("");
+        });
+        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
+
+        StepVerifier.create(promptServiceWithJira().stream(chatId, userId,
+                        new ChatRequest("Add this to IB-42", Set.of(), Set.of(FILE_ID), null), authentication))
+                .expectNext("", "Attach?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("experts"), anyString(), any(),
+                eq(Map.of("solesonic/handoff", true, "solesonic/intent", "jira")), any());
+        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("Add this to IB-42"), any(), eq(FILES), any());
+    }
+
+    /** The chat is pinned to the 3D printing expert, which gets the picture's id and what was said. */
+    @Test
+    void stream_aRequestToMakeSomethingWithA3dPrinterGoesToItsExpert() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(model3dRoute.applies(chatId, userId, "I want to build an stl", Set.of())).thenReturn(true);
+        theChatsLatestFileIsALog();
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What for?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("I want to build an stl", Set.of(), Set.of(), null), authentication))
+                .expectNext("What for?")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).activate(chatId, "model3d");
+        verify(a2aAgentService).delegate(eq(chatId), eq("model3d"), eq("I want to build an stl"), eq("token-abc"), eq(FILES), any());
+        verifyNoInteractions(chatClient);
+    }
+
+    /** A model file sent without a word: the expert hears so, and which models it can have changed. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_the3dExpertIsToldWhichModelsItCanChange() {
+        UUID modelId = UUID.randomUUID();
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(model3dRoute.applies(chatId, userId, "", Set.of(FILE_ID))).thenReturn(true);
+        when(model3dRoute.models(chatId, userId)).thenReturn(List.of(
+                new Model3dRoute.Model(modelId, false, "A wrist rest", com.solesonic.model.model3d.Model3dKind.SCULPT, List.of(80.0, 40.0, 20.0)),
+                new Model3dRoute.Model(FILE_ID, true, "clip.stl", null, null)));
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What should change?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("", Set.of(), Set.of(FILE_ID), null), authentication))
+                .expectNext("What should change?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("model3d"), eq("(sent without any text)"), any(), eq(Map.of("solesonic/models", List.of(
+                Map.of("id", modelId.toString(), "uploaded", false, "description", "A wrist rest", "kind", "sculpt", "dimensionsMm", List.of(80.0, 40.0, 20.0)),
+                Map.of("id", FILE_ID.toString(), "uploaded", true, "description", "clip.stl")))), any());
+    }
+
+    /** Its command takes the same way, so what it orders on the first message is made. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void stream_aModelOrderedOnThe3dExpertsCommandIsStarted() {
+        AgentSlashCommand command = new AgentSlashCommand("model3d", "model3d", "3D printing expert");
+        com.solesonic.model.a2a.A2AModel3dOrder order = new com.solesonic.model.a2a.A2AModel3dOrder(
+                com.solesonic.model.model3d.Model3dKind.PART,
+                List.of(new com.solesonic.model.a2a.A2AModel3dOrder.Piece("Cube", "A 20 mm cube")), null, null);
+        when(slashCommandService.commands(Set.of("model3d"))).thenReturn(List.of(command));
+        when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
+        when(a2aStickyAgentService.deactivateTask(chatId)).thenReturn(Mono.empty());
+        when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenAnswer(call -> {
+            ((java.util.function.Consumer<com.solesonic.model.a2a.A2AHandoff>) call.getArgument(5)).accept(
+                    new com.solesonic.model.a2a.A2AHandoff("generate_3d_model", null, null, null, order));
+            return Flux.empty();
+        });
+        when(model3dOrderService.start(chatId, userId, order)).thenReturn(
+                new com.solesonic.service.model3d.Model3dOrderService.Result(true, "Started"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("a 20 mm cube", Set.of("model3d"), Set.of(), null), authentication))
+                .expectNext("Started")
+                .verifyComplete();
+
+        verifyNoInteractions(slashCommandRouter);
     }
 }

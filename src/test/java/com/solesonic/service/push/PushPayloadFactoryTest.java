@@ -38,6 +38,15 @@ class PushPayloadFactoryTest {
     }
 
     @Test
+    void aFinished3dModelOpensItsChat() {
+        assertPayload(pushPayloadFactory.forEvent(new PushEvent.Model3dReady(CHAT_ID, UUID.randomUUID())), """
+                {"version":1,"type":"MODEL_3D_READY","title":"Izzy","body":"Your 3D model is ready",
+                 "url":"/chat/0f8fad5b-d9cb-469f-a165-70867728950e","tag":"chat:0f8fad5b-d9cb-469f-a165-70867728950e",
+                 "timestamp":"2026-10-20T12:00:00Z"}
+                """);
+    }
+
+    @Test
     void aFailedTurnSaysOnlyThatTheRequestFailed() {
         assertPayload(pushPayloadFactory.forEvent(new PushEvent.TurnFailed(CHAT_ID, RUN_ID)), """
                 {"version":1,"type":"TURN_FAILED","title":"Izzy","body":"Your request couldn't be completed",
@@ -77,6 +86,15 @@ class PushPayloadFactoryTest {
         assertPayload(pushPayloadFactory.forEvent(new PushEvent.InterestUpdated(CHAT_ID, AGENT_ID, UPDATE_ID)), """
                 {"version":1,"type":"INTEREST_UPDATE","title":"Izzy","body":"There's news on one of your interests",
                  "url":"/chat/0f8fad5b-d9cb-469f-a165-70867728950e","tag":"interest:9a8b7c6d-5e4f-4031-2a1b-2c3d4e5f6a7b",
+                 "timestamp":"2026-10-20T12:00:00Z"}
+                """);
+    }
+
+    @Test
+    void aJobUpdateSaysOnlyThatThereAreMatchesAndOpensTheNewChat() {
+        assertPayload(pushPayloadFactory.forEvent(new PushEvent.AgentUpdated(CHAT_ID, "jobs", UPDATE_ID)), """
+                {"version":1,"type":"AGENT_UPDATE","title":"Izzy","body":"There are new job matches",
+                 "url":"/chat/0f8fad5b-d9cb-469f-a165-70867728950e","tag":"chat:0f8fad5b-d9cb-469f-a165-70867728950e",
                  "timestamp":"2026-10-20T12:00:00Z"}
                 """);
     }

@@ -156,7 +156,8 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "progress"` | A long-running step started — an MCP tool, or the vision pass on one attached image |
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
-| `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries |
+| `CUSTOM` `name: "model3d"` | A 3D model was started, or has ended, by reference — see [3D Models](#3d-models) |
+| `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
 | `RUN_ERROR` | Terminal. `message` is user-facing; `code` is one of a closed set — see below. No `RUN_FINISHED` follows |
@@ -435,6 +436,23 @@ Treat both objects as optional, and every field within either as nullable — a 
 reports less than the documented set leaves the missing fields out, `liteLlm` itself is absent on any
 call not made through a proxy, and messages persisted before a given field existed carry only what
 could be carried forward.
+
+#### Trace ID
+
+`traceId` on an `ASSISTANT` message is the trace of the request that produced it: 32 lowercase hex
+characters, the id HyperDX finds the trace by. It is on the `RUN_FINISHED` message and on every later
+read of the message, in private and shared chats, and is copied when a private chat is shared. An
+agent turn that asked the user something saves several assistant messages, all with the same
+`traceId`.
+
+A failed turn has no assistant message to carry it, so `traceId` is in the `failure` event's `value`
+and in `progressData` on the `SYSTEM` message that records the failure. The key is left out when there
+is no trace.
+
+It is `null` on `USER` and `SYSTEM` messages (a cancelled turn's notice included), on replies written by
+a scheduled job, on messages saved before the field existed, and when the request was not traced or its
+trace was not sampled. Everyone who can read a message gets its `traceId`: it only identifies a trace, and
+opening one needs access to HyperDX.
 
 ### RUN_STARTED Event Payload
 
@@ -822,6 +840,9 @@ forgotten with it, the same way deleting a whole chat forgets it.
 
 A chat that does not exist, or is not owned by the caller, is `404`. A `messageId` that does not
 belong to `chatId` is also `404`, the same as one that does not exist at all.
+
+A `SYSTEM` message (progress, a failure, a cancellation or an elicitation prompt) can't be deleted on
+its own: it is `409`, and nothing is deleted.
 
 Deleting the in-flight `USER` message of a turn that is still streaming is not guarded against, the
 same as [Delete a Chat](#delete-a-chat): wait for `RUN_FINISHED` first, or send
@@ -1410,6 +1431,8 @@ should read to decide whether to show "connected" or a "connect" link:
   "globalSimilarityThreshold": 0.75,
   "addressId": "address-uuid-here",
   "timeZone": "America/Chicago",
+  "autoSpeak": false,
+  "speechSpeed": 0.9,
   "atlassianAuthentication": true,
   "googleAuthentication": false,
   "created": "2026-08-11T16:55:00Z",
@@ -1422,7 +1445,16 @@ set only by [`PUT /users/{userId}/preferences/{addressId}`](#link-address); the 
 are read and written through `/addresses`, not through this resource.
 
 `timeZone` is a plain IANA zone id string (e.g. `"America/Chicago"`), not a fixed UTC offset — this
-is what lets it account for daylight saving time. It is optional and has no default.
+is what lets it account for daylight saving time. It is optional; without one,
+US Eastern (`America/New_York`) is used.
+
+`PATCH` refuses anything that isn't a zone name, including a bare offset such as `+05:00`, with `400`.
+`POST` and `PUT` don't check it; an unknown value counts as not saved when it is read, and a warning is
+logged. Replies, agents and tools show dates and times in the zone. A shared chat uses its owner's zone.
+
+`autoSpeak` says whether the client reads every new reply aloud, and `speechSpeed` is the playback rate,
+from `0.5` to `1.5`; anything else is refused with `400`. A `POST` or `PUT` body without them keeps the
+stored values.
 
 Because tokens cannot round-trip, a `POST` or `PUT` body that omits them does **not** clear them —
 the stored tokens are preserved. Disconnecting is an explicit action
@@ -1451,6 +1483,16 @@ the stored tokens are preserved. Disconnecting is an explicit action
 - **Request Body**: `UserPreferences`
 - **Response**: Updated `UserPreferences`
 
+### Change Some Preferences
+
+- **Endpoint**: `PATCH /users/{userId}/preferences`
+- **Path Parameters**:
+  - `userId` (UUID)
+- **Request Body**: any of `timeZone`, `interestSuggestionsInChat`, `autoSpeak` and `speechSpeed`. Only the
+  fields sent are changed
+- **Response**: Updated `UserPreferences`
+- **Errors**: `400` for a body with none of these fields, or with a value that isn't valid
+
 ### Link Address
 
 - **Endpoint**: `PUT /users/{userId}/preferences/{addressId}`
@@ -1459,6 +1501,23 @@ the stored tokens are preserved. Disconnecting is an explicit action
   - `addressId` (UUID): Must already exist — created via `POST /addresses`
 - **Response**: Updated `UserPreferences`, with `addressId` set
 - **Errors**: `404` if `addressId` does not name an existing address
+
+---
+
+## User Passkeys
+
+### List Passkeys
+
+- **Endpoint**: `GET /users/{userId}/passkeys`
+- **Path Parameters**:
+  - `userId` (UUID): Must be the authenticated subject
+- **Response**: `200` with an array of `{id, label, createdAt}`, empty when the user has none. Key
+  material is never returned.
+- **Errors**: `403` for another user's id. If Keycloak cannot be read the request fails; an outage is
+  never reported as an empty list.
+
+Passkeys are added and removed on Keycloak's own pages, through the application-initiated actions
+`webauthn-register-passwordless` and `delete_credential:<id>`. This API does neither.
 
 ---
 
@@ -1509,6 +1568,10 @@ Deleting a conversation or a message forgets what was learned from it — see
 | `GET` | `/memories` | `izzy-bot-admin` | paged `MemorySummary` — every user's |
 | `GET` | `/memories/status` | `izzy-bot-admin` | `MemoryProcessingStatus` |
 | `GET` | `/memories/reflections` | `izzy-bot-admin` | paged `ReflectionSummary` — every user's |
+| `GET` | `/memory-categories` | `izzy-bot-admin` | list of `MemoryCategorySummary` |
+| `POST` | `/memory-categories` | `izzy-bot-admin` | `201`, `MemoryCategorySummary` |
+| `POST` | `/memory-categories/rename` | `izzy-bot-admin` | `204` |
+| `POST` | `/memory-categories/merge` | `izzy-bot-admin` | `204` |
 
 ### UserMemorySummary
 
@@ -1523,11 +1586,15 @@ Deleting a conversation or a message forgets what was learned from it — see
   "created": "2026-10-01T09:00:00Z",
   "updated": "2026-10-01T09:00:00Z",
   "lastConfirmed": "2026-10-12T17:30:00Z",
-  "chatIds": ["chat-uuid"]
+  "chatIds": ["chat-uuid"],
+  "categories": ["measurement.units"]
 }
 ```
 
 `chatIds` names the conversations a memory was learned from, so the panel can link back to them.
+`categories` is what the memory is about, chosen by the memory model in the background, so it is empty
+for a new memory until the categorising job has run. A category is stored without the memory's kind;
+see [Memory Categories](#memory-categories).
 
 ### List a User's Memories
 
@@ -1582,11 +1649,14 @@ again if the user says it again.
 
 - **Endpoint**: `GET /memories` — `izzy-bot-admin` only
 - **Query**: `userId` (optional), `username` (optional), `status` and `kind` (optional, repeatable:
-  `?status=ACTIVE&status=PENDING`), `page` (from `0`), `size` (default `50`), and `sort`
-  (repeatable, `property[,asc|desc]`)
+  `?status=ACTIVE&status=PENDING`), `category` (optional, repeatable), `page` (from `0`), `size`
+  (default `50`), and `sort` (repeatable, `property[,asc|desc]`)
 - **Response**: paged `MemorySummary`, newest change first unless `sort` says otherwise
 - **Errors**: `400` for a `sort` property outside `created`, `updated`, `lastConfirmed`,
-  `confidence`, `kind`, `status`, `origin`, `userId`
+  `confidence`, `kind`, `status`, `origin`, `userId`, or for an invalid `category`
+
+`category` takes in everything under it: `category=tv` lists memories in `tv` and `tv.favorites`, but
+not in `tvs`. A memory in several matching categories is listed once.
 
 Left out, `status` and `kind` mean all values, so `SUPERSEDED` memories are listed too. Memories are
 read-only here: one is changed through its owner's `/users/{userId}/memories/{memoryId}`.
@@ -1667,6 +1737,64 @@ GET /memories?status=ACTIVE&sort=userId,asc&sort=confidence,desc&page=0&size=25
 ```
 GET /memories/reflections?status=FAILED&sort=updated,desc
 ```
+
+### Memory Categories
+
+What memories are about, as dotted paths from general to specific, such as `tv.favorites`. The memory
+model gives every active or pending memory one to five of them, and does so again when its text
+changes. A path has 1 to 4 parts of letters, digits and hyphens, and at most 128 characters. A path and
+everything under it is a *group*.
+
+Paths are normalized before use: lower-cased, trimmed, spaces inside a part made hyphens, and a leading
+kind (`fact.`) removed, because a category is stored without the kind and applies across all three.
+
+All four endpoints are for `izzy-bot-admin` only. A refusal carries a `message` fit to show.
+
+#### List Categories
+
+- **Endpoint**: `GET /memory-categories`
+- **Response**: every category of every user's memories, and every one an administrator added, by path
+
+```json
+[
+  { "path": "tv.favorites", "kinds": ["FACT", "PREFERENCE"], "adminAdded": false },
+  { "path": "work", "kinds": [], "adminAdded": true }
+]
+```
+
+`kinds` are the kinds of the memories in exactly that category, superseded ones included. It is empty for
+a category an administrator added that no memory has yet.
+
+#### Add a Category
+
+- **Endpoint**: `POST /memory-categories`
+- **Request Body**: `{ "path": "tv.favorites" }`
+- **Response**: `201 Created` with the `MemoryCategorySummary`
+- **Errors**: `400` for an invalid path; `409` when it already exists, as a category or as a group
+
+The model is offered an added category for every user's memories. One it made up itself is only offered
+again to the user whose memory it is on.
+
+#### Rename a Category
+
+- **Endpoint**: `POST /memory-categories/rename`
+- **Request Body**: `{ "from": "tv", "to": "television" }`
+- **Response**: `204 No Content`
+- **Errors**: `400` for an invalid path, for a `to` that is `from` or under it, or when something under
+  `from` would no longer be a valid path; `404` when `from` does not exist; `409` when `to` does
+
+Everything under `from` moves with it, for every user and kind.
+
+#### Merge Categories
+
+- **Endpoint**: `POST /memory-categories/merge`
+- **Request Body**: `{ "from": "television", "to": "tv" }`
+- **Response**: `204 No Content`
+- **Errors**: `400` as for a rename; `404` when either does not exist
+
+Memories in `from` and under it move to the matching path under `to`, without duplicates. **A merge
+cannot be undone.** Categories an administrator added under `from` stay so only when `to` was itself
+added by one. Renaming and merging change nothing else about a memory, its `updated` time included.
 
 ---
 
@@ -1896,6 +2024,28 @@ with a stable `code` to branch on. Google's own error text is logged, never retu
 Unlike the Atlassian endpoints, which render a failure as `200 OK` carrying a chat message, these are
 plain REST: a success is `204` and a failure is a 4xx/5xx. A client can branch on the status line
 alone.
+
+---
+
+## Broker Attachments
+
+Hands one of a user's own chat attachments to the MCP server, which uploads it to Jira as that user.
+
+- **Endpoint**: `GET /broker/attachments/{attachmentId}`
+- **Authorization**: only the user's token as the MCP server's broker client exchanged it: `azp` in
+  `solesonic.identity.broker-clients` and audience `solesonic.identity.broker-audience`. This holds whatever
+  `solesonic.identity.broker` is set to; the `token-mint-*` roles don't grant it. The user is the token's `sub`.
+- **Response**: the file, with its stored `Content-Type`, `Content-Length` and its name in `Content-Disposition`.
+- **Errors**:
+  - `403`: any other token
+  - `404`: no such attachment, or someone else's, including one in a shared chat
+  - `422`: the file is empty, or its content isn't what its type says. The body is `{"message": "..."}`, written for
+    the user. Text types accept any text. A truncated file with a valid header passes.
+
+The jira agent learns the ids from the `solesonic/attachments` metadata of the A2A messages it is sent: a list of
+`{id, fileName, contentType, sizeBytes}` for the files on the message being answered, or else on the newest earlier
+message that had any. The 3D printing expert (`model3d`) gets the same list, to name the picture a model is made from. No
+other agent gets it, and no file content passes through one.
 
 ---
 
@@ -2262,12 +2412,13 @@ tombstone left behind.
 
 ### Admin: Every User's Images
 
-These three endpoints require the **`image-admin`** role and act on any user's images, not just the
+These four endpoints require the **`image-admin`** role and act on any user's images, not just the
 caller's — the same idiom `rag-admin` uses for the shared document corpus.
 
 | Method | Endpoint | Notes |
 |---|---|---|
 | `GET` | `/images/admin` | Paginated, newest first. Optional `?userId=` or `?username=` narrows to one user's images |
+| `GET` | `/images/admin/{imageId}` | Any image's bytes; same response and caching as `GET /images/{imageId}`. `404` if it does not exist |
 | `PATCH` | `/images/admin/{imageId}` | Rename any image; same request/response shape as the self-service rename |
 | `DELETE` | `/images/admin/{imageId}` | Delete any image; `204`, same retroactive-history caveat as above |
 
@@ -2302,6 +2453,89 @@ data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer 
 ```
 
 ---
+
+## 3D Models
+
+Files for a 3D printer, made by the `solesonic-3d-generation` service. A model is always asked for in a
+conversation, through the `generate_3d_model` tool or the `/generate_3d_model` slash command; there is no
+endpoint that starts one. The tool picks one of two kinds:
+
+- `sculpt`: a shape made from a picture, for its looks. The picture is an attachment on the message, or is
+  made from the prompt. Sides the picture does not show are guessed.
+- `part`: a functional object with exact dimensions, designed as CAD.
+
+It takes minutes, so the tool returns at once. The reference, a `Generated3dModelSummary`, is sent as a
+`CUSTOM` event with `name: "model3d"` when the job starts and again when it ends, and is stored with the
+assistant turn: every `ChatMessage` has a `generated3dModels` array. A user can have one model being made at
+a time, except that a design approved with the 3D printing expert (`model3d`) can have up to six pieces: each is its own
+model with its own files, all on the same turn. When it is ready the user also gets a push notification (`MODEL_3D_READY`).
+
+- **`GET /3d-models/{modelId}/metadata`** — the reference with live progress, for polling. Never cached.
+- **`GET /3d-models/{modelId}/content?format=stl`** — a finished file: `stl`, `3mf`, or `step` for a part.
+  `400` for any other format, `404` while it is not ready or has no such file.
+- **`GET /3d-models/{modelId}/thumbnail`** — a PNG still of a finished model, drawn on first request. `409` while
+  it is not ready, `404` when it cannot be drawn.
+- **`GET /3d-models?page=0&size=20`** — the caller's own models, newest first, as a page.
+- **`PATCH /3d-models/{modelId}`** — `{"name": "..."}` sets the display name.
+- **`DELETE /3d-models/{modelId}`** — deletes the model and its files.
+
+Another user's model is a `404` on all of these. The **`image-admin`** role can act on any user's models:
+
+- **`GET /3d-models/admin?userId=&username=&page=0&size=20`** — every user's models, with `username`; either
+  filter narrows it to one user.
+- **`GET /3d-models/admin/{modelId}/content?format=stl`**, **`GET /3d-models/admin/{modelId}/thumbnail`**, **`PATCH /3d-models/admin/{modelId}`** and
+  **`DELETE /3d-models/admin/{modelId}`** — as above, for any user's model.
+
+```json
+{
+  "modelId": "7c2f...",
+  "chatId": "a1b2...",
+  "chatMessageId": null,
+  "kind": "part",
+  "prompt": "A 60 x 40 x 4 mm mounting plate with four 3.2 mm holes",
+  "contentUrl": "/izzybot/3d-models/7c2f.../content",
+  "formats": ["stl", "3mf", "step"],
+  "status": "completed",
+  "progress": 100,
+  "progressMessage": null,
+  "errorCode": null,
+  "errorMessage": null,
+  "dimensionsMm": [60.0, 40.0, 4.0],
+  "created": "2026-12-27T12:00:00Z",
+  "completed": "2026-12-27T12:01:10Z",
+  "userId": "d4e5...",
+  "name": null,
+  "username": null
+}
+```
+
+`status` is `queued`, `in_progress`, `completed` or `failed`. `errorMessage` is safe to show for every
+`errorCode`: `INVALID_PROMPT`, `INVALID_SIZE`, `INVALID_REFERENCE_IMAGE`, `RATE_LIMITED`,
+`BACKEND_UNAVAILABLE`, `NOT_PRINTABLE`, `DESIGN_FAILED`, `GENERATION_FAILED`, `GENERATION_TIMEOUT`.
+
+---
+
+## Speech
+
+`POST /speech` reads a short text aloud, on the caller's own [model access key](#model-access-keys). The voice
+and model are set in the [configuration](configuration.md#speech-configuration); a body that names them, or a
+speed, is not obeyed. The client sets the speed as it plays the clip.
+
+- **Request Body**: `{"text": "..."}`, up to 1,000 characters
+- **Response**: `200` with the clip as `audio/mpeg`, and `Cache-Control: no-store`
+
+Failures have the body `{"code": "...", "message": "..."}`, with a message that is safe to show:
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_TEXT` | The text is blank or too long |
+| `403` | `LLM_KEY_MISSING` | The caller has no model access key |
+| `403` | `FORBIDDEN` | The caller's key may not use the speech model |
+| `429` | `RATE_LIMITED` | The caller's key is over a limit |
+| `503` | `UNAVAILABLE` | LiteLLM or the speech service can't be reached, or failed |
+| `504` | `TIMEOUT` | The clip took too long |
+
+The text is never logged.
 
 ## Push Notifications
 
@@ -2410,6 +2644,8 @@ preferences and presence.
 - `interestOffers` and `interestUpdates` are **optional on `PUT`: absent means unchanged**. They came after
   clients that send only the first two, and a client that does not know about them must not switch
   them off by leaving them out.
+- `jobUpdates` (job alerts from the jobs agent, `AGENT_UPDATE` pushes) follows the same rule: optional,
+  absent means unchanged, `true` when nothing is stored.
 - Deliberately not part of `UserPreferences`: that endpoint is a full replace, and a client that does
   not send these fields would silently switch notifications off.
 
@@ -2436,6 +2672,7 @@ What the service worker receives after decryption:
 | `ELICITATION_WAITING` | `A tool is waiting for your answer` | `/chat/<chatId>` | `elicitation:<elicitationId>` |
 | `INTEREST_OFFER` | `I can keep you posted on something you're interested in` | `/interests/offers/<offerId>` | `interest-offer:<offerId>` |
 | `INTEREST_UPDATE` | `There's news on one of your interests` | `/chat/<chatId>` | `interest:<agentId>` |
+| `AGENT_UPDATE` | `There are new job matches` (agent `jobs`), else `An agent has an update for you` | `/chat/<chatId>` | `chat:<chatId>` |
 | `TEST` | `Notifications are working` | `/settings/notifications` | `test` |
 
 - `url` is always a same-origin path.
@@ -2463,6 +2700,49 @@ What the service worker receives after decryption:
 | `NOT_FOUND` | `404` | No such subscription, or the path names another user |
 | `SUBSCRIPTION_GONE` | `410` | The browser is no longer subscribed; its row is gone |
 | `DELIVERY_FAILED` | `502` | The push service did not accept a test push |
+
+---
+
+## Agent Updates (service to service)
+
+`POST /agent-updates` lets an A2A agent (today only the jobs agent, `/jobs`) write a chat for a user and
+have it pushed, the way a news interest does. It is never called with a user's token.
+
+- **Auth:** a Keycloak client-credentials token whose `roles` claim holds `agent-notifier` (the
+  `jobs-agent` client). Anything else is `403`.
+- **Body** (`Content-Type: application/json`):
+
+```json
+{
+  "userId": "<uuid>",
+  "agent": "jobs",
+  "title": "3 new jobs for you",
+  "markdown": "## Startups\n- [Data Engineer at Acme](https://acme.example/careers/42) ...",
+  "idempotencyKey": "jobs:alert:<alert id>",
+  "groupName": "Jobs",
+  "pinAgent": true
+}
+```
+
+| Field | Rules |
+|---|---|
+| `userId` | Required. A user who has signed in at least once, else `404 USER_NOT_FOUND` |
+| `agent` | Required. Must be in `AGENT_UPDATES_AGENTS` (default `jobs`), else `403 UNKNOWN_AGENT` |
+| `title` | Required. Plain text; markup is stripped and it is cut to 120 characters |
+| `markdown` | Required, at most 16 KB. Kept: plain markdown and inline `[text](https://...)` links. Removed: images, HTML, reference links, bare URLs, non-https links (only their label stays), email addresses |
+| `idempotencyKey` | Required, 8 to 128 of `A-Z a-z 0-9 : . _ -`. Unique per agent |
+| `groupName` | Optional. The user's chat group to file it in, created the first time; default `Jobs` for `jobs` |
+| `pinAgent` | Optional. `true` attaches the new chat to the agent (the 24 h sticky key), so the user's reply goes to the agent with `contextId` = the chat id |
+
+- **`201`** `{"chatId": "<uuid>", "updateId": "<uuid>", "duplicate": false}`: one chat holding one
+  `ASSISTANT` message was written, and an `AGENT_UPDATE` push sent (if the user's `jobUpdates` is on).
+- **`200`** `{..., "duplicate": true}`: the key was delivered before; this is that first chat, nothing
+  new is written or pushed. A key first used for another user is `400`.
+- **`429 RATE_LIMITED`**: more than `AGENT_UPDATES_MAX_PER_DAY` (default 10) updates for this user in
+  the last 24 hours.
+- **`400 INVALID_UPDATE`**: a missing or malformed field.
+
+Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the update's content.
 
 ---
 

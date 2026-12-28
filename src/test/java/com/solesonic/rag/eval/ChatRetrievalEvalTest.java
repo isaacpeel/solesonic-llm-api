@@ -23,7 +23,7 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.reader.TextReader;
-import org.springframework.ai.reader.pdf.PagePdfDocumentReader;
+import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.preretrieval.query.transformation.QueryTransformer;
@@ -135,7 +135,7 @@ class ChatRetrievalEvalTest {
         List<Document> chunks = new ArrayList<>();
         chunks.addAll(chunks(new TextReader(fixture("warranty-policy.txt")), CHAT_ID, ""));
         chunks.addAll(chunks(new TikaDocumentReader(docx(fixtureText("onboarding-guide.txt"))), CHAT_ID, ""));
-        chunks.addAll(chunks(new PagePdfDocumentReader(pdf(fixtureText("release-notes.txt"))), CHAT_ID, ""));
+        chunks.addAll(chunks(new TikaDocumentReader(pdf(fixtureText("release-notes.txt"))), CHAT_ID, ""));
         chunks.addAll(chunks(new TextReader(fixture("warranty-policy.txt")), OTHER_CHAT_ID, OTHER_CHAT_MARKER + " "));
 
         vectorStore.add(chunks);

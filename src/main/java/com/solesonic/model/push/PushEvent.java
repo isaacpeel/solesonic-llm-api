@@ -14,10 +14,13 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         PushEvent.ElicitationWaiting,
         PushEvent.InterestOffered,
         PushEvent.InterestUpdated,
+        PushEvent.AgentUpdated,
         PushEvent.SessionInvited,
         PushEvent.SessionTurn,
         PushEvent.SessionStarted,
-        PushEvent.SharedChatMessage {
+        PushEvent.SharedChatMessage,
+        PushEvent.VideoReady,
+        PushEvent.Model3dReady {
 
     /**
      * What a log line names: the chat for an event about one, the offer for an offer, which has none.
@@ -95,6 +98,23 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         }
     }
 
+    /**
+     * An A2A agent (the jobs agent) created {@code chatId} through {@code POST /agent-updates}.
+     * {@code updateId} is the delivery's id, so it is pushed once.
+     */
+    record AgentUpdated(UUID chatId, String agent, UUID updateId) implements PushEvent {
+
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "agent-update:" + updateId;
+        }
+    }
+
     record SessionInvited(UUID inviteId) implements PushEvent {
 
         @Override
@@ -157,6 +177,36 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         @Override
         public String dedupeKey() {
             return "shared-chat:" + runId;
+        }
+    }
+
+    /**
+     * A video asked for in a chat has finished rendering.
+     */
+    record VideoReady(UUID chatId, UUID videoId) implements PushEvent {
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "video:" + videoId;
+        }
+    }
+
+    /**
+     * A 3D model asked for in a chat is ready to print.
+     */
+    record Model3dReady(UUID chatId, UUID modelId) implements PushEvent {
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "model3d:" + modelId;
         }
     }
 }

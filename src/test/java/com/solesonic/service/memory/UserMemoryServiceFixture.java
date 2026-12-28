@@ -4,6 +4,7 @@ import com.solesonic.model.memory.MemoryRetrievalMode;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.memory.ChatMemoryReflectionRepository;
+import com.solesonic.repository.memory.MemoryCategoryRepository;
 import com.solesonic.repository.memory.UserMemoryEvidenceRepository;
 import com.solesonic.repository.memory.UserMemoryRepository;
 import com.solesonic.service.interest.InterestOfferWithdrawal;
@@ -29,6 +30,7 @@ final class UserMemoryServiceFixture {
     static UserMemoryService service(UserMemoryRepository userMemoryRepository,
                                      UserMemoryEvidenceRepository userMemoryEvidenceRepository,
                                      ChatMemoryReflectionRepository chatMemoryReflectionRepository,
+                                     MemoryCategoryRepository memoryCategoryRepository,
                                      InterestOfferWithdrawal interestOfferWithdrawal) {
         return new UserMemoryService(userMemoryRepository,
                 userMemoryEvidenceRepository,
@@ -36,6 +38,7 @@ final class UserMemoryServiceFixture {
                 mock(ChatRepository.class),
                 mock(ChatMessageRepository.class),
                 mock(MemoryEmbeddingService.class),
+                memoryCategoryRepository,
                 mock(ApplicationEventPublisher.class),
                 interestOfferWithdrawal,
                 MAX_MEMORY_CHARACTERS,
@@ -89,6 +92,7 @@ final class UserMemoryServiceFixture {
                 chatRepository,
                 chatMessageRepository,
                 memoryEmbeddingService,
+                mock(MemoryCategoryRepository.class),
                 applicationEventPublisher,
                 mock(InterestOfferWithdrawal.class),
                 MAX_MEMORY_CHARACTERS,

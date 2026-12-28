@@ -1,5 +1,6 @@
 package com.solesonic.service.session;
 
+import org.springframework.security.oauth2.jwt.Jwt;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.exception.session.SessionException;
@@ -391,7 +392,8 @@ public class SessionMessageService {
         } else {
             A2AParticipantMessage participantMessage = outgoing.message(senderName, names);
 
-            chunks = () -> a2aAgentService.delegateShared(chatId, agentName, participantMessage, collector);
+            String senderToken = authentication != null && authentication.getPrincipal() instanceof Jwt jwt ? jwt.getTokenValue() : null;
+            chunks = () -> a2aAgentService.delegateShared(chatId, agentName, participantMessage, collector, senderToken);
         }
 
         TurnPlan turnPlan = new TurnPlan(runId,

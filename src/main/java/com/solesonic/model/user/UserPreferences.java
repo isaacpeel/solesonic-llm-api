@@ -31,6 +31,18 @@ public class UserPreferences {
 
     private String timeZone;
 
+    /**
+     * Whether conversations may offer news about something the user follows. A body without it, from a
+     * client that predates it, keeps the stored value: see {@code UserPreferencesService}.
+     */
+    private Boolean interestSuggestionsInChat;
+
+    /** Whether every new reply is read aloud. Kept like {@link #interestSuggestionsInChat} when a body leaves it out. */
+    private Boolean autoSpeak;
+
+    /** The playback rate of speech, 0.5 to 1.5. Kept in the same way. */
+    private Double speechSpeed;
+
     @Transient
     private boolean atlassianAuthentication;
 
@@ -131,6 +143,30 @@ public class UserPreferences {
 
     public void setTimeZone(String timeZone) {
         this.timeZone = timeZone;
+    }
+
+    public Boolean getInterestSuggestionsInChat() {
+        return interestSuggestionsInChat;
+    }
+
+    public void setInterestSuggestionsInChat(Boolean interestSuggestionsInChat) {
+        this.interestSuggestionsInChat = interestSuggestionsInChat;
+    }
+
+    public Boolean getAutoSpeak() {
+        return autoSpeak;
+    }
+
+    public void setAutoSpeak(Boolean autoSpeak) {
+        this.autoSpeak = autoSpeak;
+    }
+
+    public Double getSpeechSpeed() {
+        return speechSpeed;
+    }
+
+    public void setSpeechSpeed(Double speechSpeed) {
+        this.speechSpeed = speechSpeed;
     }
 
     public AtlassianAccessToken getAtlassianAccessToken() {

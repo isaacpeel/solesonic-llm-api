@@ -38,7 +38,8 @@ class UserLifecycleServiceTest {
 
     @BeforeEach
     void setUp() {
-        userLifecycleService = new UserLifecycleService(keycloakUserClient, userLifecycleRepository, userProfileService, 30, 24);
+        userLifecycleService = new UserLifecycleService(keycloakUserClient, userLifecycleRepository, userProfileService,
+                org.mockito.Mockito.mock(com.solesonic.service.identity.AgentDelegationService.class), 30, 24);
     }
 
     @Test

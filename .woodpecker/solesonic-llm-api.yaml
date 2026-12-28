@@ -1,0 +1,23 @@
+# Started by hand in Woodpecker. The steps are in solesonic-woodpecker/deploy.sh ($DEPLOY, set by the agent's unit).
+when:
+  - event: manual
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    settings:
+      tags: true
+
+steps:
+  - name: checkout
+    image: bash
+    commands: ['"$DEPLOY" checkout solesonic-llm-api']
+  - name: build
+    image: bash
+    commands: ['"$DEPLOY" build solesonic-llm-api']
+  - name: test
+    image: bash
+    commands: ['"$DEPLOY" test solesonic-llm-api']
+  - name: deploy
+    image: bash
+    commands: ['"$DEPLOY" deploy solesonic-llm-api']

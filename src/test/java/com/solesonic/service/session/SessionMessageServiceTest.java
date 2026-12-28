@@ -132,7 +132,7 @@ class SessionMessageServiceTest {
             TurnPlan turnPlan = invocation.getArgument(0);
             return Mono.just(new StartedRun(turnPlan.runId(), MESSAGE_ID));
         });
-        when(a2aAgentService.delegateShared(any(), anyString(), any(), any())).thenReturn(Flux.empty());
+        when(a2aAgentService.delegateShared(any(), anyString(), any(), any(), any())).thenReturn(Flux.empty());
     }
 
     private TurnPlan startedPlan() {
@@ -145,7 +145,7 @@ class SessionMessageServiceTest {
         turnPlan.chunks().get().blockLast();
 
         ArgumentCaptor<A2AParticipantMessage> participantMessage = ArgumentCaptor.forClass(A2AParticipantMessage.class);
-        verify(a2aAgentService).delegateShared(eq(CHAT_ID), eq(AGENT), participantMessage.capture(), any());
+        verify(a2aAgentService).delegateShared(eq(CHAT_ID), eq(AGENT), participantMessage.capture(), any(), any());
         return participantMessage.getValue();
     }
 
@@ -424,7 +424,7 @@ class SessionMessageServiceTest {
         assertThat(chatRequest.getValue().chatMessage()).isEqualTo("hello all");
         assertThat(chatRequest.getValue().commands()).isEmpty();
         assertThat(chatRequest.getValue().attachmentIds()).isEmpty();
-        verify(a2aAgentService, never()).delegateShared(any(), any(), any(), any());
+        verify(a2aAgentService, never()).delegateShared(any(), any(), any(), any(), any());
         verify(a2aAgentRegistry, never()).agent(any());
         verify(userLlmKeyService).requireKey(SAM);
     }

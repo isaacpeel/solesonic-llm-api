@@ -8,13 +8,13 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
     <groupId>com.solesonic</groupId>
     <artifactId>solesonic-llm-api</artifactId>
-    <version>1.4.0</version>
+    <version>2.0.0</version>
     <name>solesonic-llm</name>
     <description>solesonic-llm</description>
 
@@ -31,11 +31,12 @@
 
     <properties>
         <java.version>25</java.version>
-        <spring-ai.version>2.1.0-RC2</spring-ai.version>
+        <spring-ai.version>2.1.1</spring-ai.version>
         <a2a-java-sdk.version>1.4.0.Final</a2a-java-sdk.version>
         <ag-ui.version>0.1.1</ag-ui.version>
+        <unleash-client.version>12.3.3</unleash-client.version>
+        <typesafe.version>0.4.0</typesafe.version>
         <jackson-bom.version>3.2.4</jackson-bom.version>
-        <logback.version>1.6.5</logback.version>
     </properties>
 
     <dependencyManagement>
@@ -68,6 +69,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!-- Decision model (kev-serv through LiteLLM's /systemone): the client only, configured in DecisionModelConfig -->
+        <dependency>
+            <groupId>org.springaicommunity</groupId>
+            <artifactId>typesafe-java-sdk</artifactId>
+            <version>${typesafe.version}</version>
         </dependency>
 
         <!-- Security deps -->
@@ -120,11 +128,6 @@
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-mcp-client-webflux</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-pdf-document-reader</artifactId>
         </dependency>
 
         <dependency>
@@ -205,13 +208,6 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- @DataJpaTest, for repository tests against a Testcontainers Postgres. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-data-jpa-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-compress</artifactId>
@@ -222,13 +218,6 @@
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>3.21.0</version>
-        </dependency>
-
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>1.21.4</version>
-            <scope>test</scope>
         </dependency>
 
         <dependency>
@@ -244,13 +233,11 @@
         </dependency>
 
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-micrometer-tracing-brave</artifactId>
-        </dependency>
 
-        <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+            <groupId>org.springframework.boot</groupId>
+
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+
         </dependency>
 
         <dependency>
@@ -305,6 +292,13 @@
             <groupId>com.ag-ui.community</groupId>
             <artifactId>java-core</artifactId>
             <version>${ag-ui.version}</version>
+        </dependency>
+
+        <!-- Feature flags (solesonic-unleash); wrapped by com.solesonic.service.flags.FeatureFlags -->
+        <dependency>
+            <groupId>io.getunleash</groupId>
+            <artifactId>unleash-client-java</artifactId>
+            <version>${unleash-client.version}</version>
         </dependency>
     </dependencies>
 

@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
+import static com.solesonic.tools.Model3dGenerationTool.GENERATE_3D_MODEL;
+import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 
 /**
  * Renders vision-model descriptions of image attachments.
@@ -28,13 +30,14 @@ public final class AttachmentContextFormatter {
             """;
 
     private static final String REFERENCE_HEADER =
-            "The user attached %d image(s) to the message that follows: %s. They are inputs for the image the "
-            + "user wants created or edited, and are sent to " + GENERATE_IMAGE + " automatically as reference "
-            + "images. You cannot see them; do not describe them, and do not ask the user to upload them again.";
+            "The user attached %d image(s) to the message that follows: %s. They are inputs for the image, video or 3D model the "
+            + "user wants created, edited or animated, and are sent automatically to " + GENERATE_IMAGE + " as reference "
+            + "images, to " + GENERATE_VIDEO + " as the video's first frame or to " + GENERATE_3D_MODEL + " as its pictures. You cannot see them; do not describe them, "
+            + "and do not ask the user to upload them again.";
 
     private static final String REFERENCE_HISTORY_HEADER =
             "The user attached %d image(s) to the message that follows: %s. They were used only as references "
-            + "for image generation and were never described, so you do not know what they show.";
+            + "for image, video or 3D model generation and were never described, so you do not know what they show.";
 
     private AttachmentContextFormatter() {
     }
@@ -46,9 +49,10 @@ public final class AttachmentContextFormatter {
      */
     private static final String DOCUMENT_HEADER =
             "The user attached %d document(s) to the message that follows: %s. "
-            + "Their contents have been indexed and the passages relevant to the question appear "
-            + "in your retrieved context; you are not being shown the documents in full. Answer "
-            + "from the retrieved passages, and say so plainly if they do not cover what was asked.";
+            + "Their text appears in the context of that message: in full when the documents are "
+            + "short, otherwise only the passages that match the question. Answer from that text. "
+            + "If it is missing or does not cover what was asked, say so plainly and do not guess "
+            + "at what the documents contain.";
 
     /**
      * Renders the attached-documents block, or {@code null} when the message carried no document

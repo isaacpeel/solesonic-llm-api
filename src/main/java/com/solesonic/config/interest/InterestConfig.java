@@ -14,6 +14,7 @@ public class InterestConfig {
     static final int MAX_EXTRACT_URLS = 5;
     static final int MAX_SEARCH_RESULTS = 10;
     static final int MIN_ITEM_RETENTION_DAYS = 7;
+    static final int MAX_BACKOFF_DOUBLINGS = 6;
 
     @Bean
     public InterestSettings interestSettings(@Value("${solesonic.interest.discovery.batch-size}") int discoveryBatchSize,
@@ -99,6 +100,38 @@ public class InterestConfig {
                 maxFailures,
                 Duration.ofDays(itemRetentionDays),
                 Duration.ofMinutes(manualRunCooldownMinutes));
+    }
+
+    @Bean
+    public InChatOfferSettings inChatOfferSettings(@Value("${solesonic.interest.in-chat.decision-threshold}") double decisionThreshold,
+                                                   @Value("${solesonic.interest.in-chat.min-confidence}") double minConfidence,
+                                                   @Value("${solesonic.interest.in-chat.min-user-messages}") int minUserMessages,
+                                                   @Value("${solesonic.interest.in-chat.min-words}") int minWords,
+                                                   @Value("${solesonic.interest.in-chat.window-messages}") int windowMessages,
+                                                   @Value("${solesonic.interest.in-chat.ttl-hours}") long ttlHours,
+                                                   @Value("${solesonic.interest.in-chat.delivery-wait-millis}") long deliveryWaitMillis,
+                                                   @Value("${solesonic.interest.in-chat.max-backoff-doublings}") int maxBackoffDoublings) {
+        if (decisionThreshold < 0 || decisionThreshold > 1 || minConfidence < 0 || minConfidence > 1) {
+            throw new IllegalStateException("INTEREST_IN_CHAT_DECISION_THRESHOLD and INTEREST_IN_CHAT_MIN_CONFIDENCE must be between 0 and 1");
+        }
+
+        requirePositive(minUserMessages, "INTEREST_IN_CHAT_MIN_USER_MESSAGES");
+        requirePositive(minWords, "INTEREST_IN_CHAT_MIN_WORDS");
+        requirePositive(windowMessages, "INTEREST_IN_CHAT_WINDOW_MESSAGES");
+
+        if (ttlHours < 1 || deliveryWaitMillis < 0 || maxBackoffDoublings < 0 || maxBackoffDoublings > MAX_BACKOFF_DOUBLINGS) {
+            throw new IllegalStateException("INTEREST_IN_CHAT_TTL_HOURS must be at least 1, INTEREST_IN_CHAT_DELIVERY_WAIT_MILLIS must not "
+                    + "be negative, and INTEREST_IN_CHAT_MAX_BACKOFF_DOUBLINGS must be between 0 and " + MAX_BACKOFF_DOUBLINGS);
+        }
+
+        return new InChatOfferSettings(decisionThreshold,
+                minConfidence,
+                minUserMessages,
+                minWords,
+                windowMessages,
+                Duration.ofHours(ttlHours),
+                Duration.ofMillis(deliveryWaitMillis),
+                maxBackoffDoublings);
     }
 
     private static void requirePositive(int value, String name) {

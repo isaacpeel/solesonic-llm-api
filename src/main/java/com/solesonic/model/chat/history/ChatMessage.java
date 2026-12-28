@@ -5,6 +5,8 @@ import com.solesonic.model.chat.ModelCallMetadata;
 import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.image.GeneratedImageSummary;
+import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.video.GeneratedVideoSummary;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -101,6 +103,14 @@ public class ChatMessage {
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private List<ToolCallSummary> toolCalls;
 
+    /**
+     * The trace of the request that produced this {@code ASSISTANT} message, so it can be opened in HyperDX.
+     * Null on every other message, and on a reply whose request was not traced. Read-only for the same reason
+     * as {@link #responseMetadataCalls}.
+     */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String traceId;
+
     @Transient
     private List<ChatAttachmentSummary> attachments;
 
@@ -111,6 +121,19 @@ public class ChatMessage {
      */
     @Transient
     private List<GeneratedImageSummary> generatedImages;
+
+    /**
+     * Videos this turn asked for, by reference only, in whatever state they are in: a pending video
+     * is shown as such, and the client polls it. Transient like {@link #generatedImages}.
+     */
+    @Transient
+    private List<GeneratedVideoSummary> generatedVideos;
+
+    /**
+     * Printable 3D models this turn asked for, by reference only. Transient like {@link #generatedVideos}.
+     */
+    @Transient
+    private List<Generated3dModelSummary> generated3dModels;
 
     public UUID getId() {
         return id;
@@ -209,6 +232,14 @@ public class ChatMessage {
         this.toolCalls = toolCalls;
     }
 
+    public String getTraceId() {
+        return traceId;
+    }
+
+    public void setTraceId(String traceId) {
+        this.traceId = traceId;
+    }
+
     public List<ModelCallMetadata> getResponseMetadataCalls() {
         return responseMetadataCalls;
     }
@@ -231,5 +262,21 @@ public class ChatMessage {
 
     public void setGeneratedImages(List<GeneratedImageSummary> generatedImages) {
         this.generatedImages = generatedImages;
+    }
+
+    public List<GeneratedVideoSummary> getGeneratedVideos() {
+        return generatedVideos;
+    }
+
+    public void setGeneratedVideos(List<GeneratedVideoSummary> generatedVideos) {
+        this.generatedVideos = generatedVideos;
+    }
+
+    public List<Generated3dModelSummary> getGenerated3dModels() {
+        return generated3dModels;
+    }
+
+    public void setGenerated3dModels(List<Generated3dModelSummary> generated3dModels) {
+        this.generated3dModels = generated3dModels;
     }
 }

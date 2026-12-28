@@ -26,6 +26,7 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 import static com.solesonic.service.prompt.PromptService.CHAT_ID;
 import static com.solesonic.service.prompt.PromptService.REFERENCE_ATTACHMENT_IDS;
+import static com.solesonic.service.prompt.PromptService.TYPED_MESSAGE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -84,7 +85,7 @@ class IdentityToolCallbackTest {
         verify(delegate).call(eq(MODEL_INPUT), contextCaptor.capture());
 
         assertThat(contextCaptor.getValue().getContext())
-                .doesNotContainKeys(USER_TOKEN, USER_ID, REFERENCE_ATTACHMENT_IDS)
+                .doesNotContainKeys(USER_TOKEN, USER_ID, REFERENCE_ATTACHMENT_IDS, TYPED_MESSAGE)
                 .containsEntry(CHAT_ID, chatId);
     }
 
@@ -121,6 +122,7 @@ class IdentityToolCallbackTest {
                 USER_TOKEN, USER_TOKEN_VALUE,
                 USER_ID, userId,
                 CHAT_ID, chatId,
-                REFERENCE_ATTACHMENT_IDS, Set.of(UUID.randomUUID()));
+                REFERENCE_ATTACHMENT_IDS, Set.of(UUID.randomUUID()),
+                TYPED_MESSAGE, "what the user typed");
     }
 }

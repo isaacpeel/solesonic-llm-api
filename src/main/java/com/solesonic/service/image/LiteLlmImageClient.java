@@ -9,11 +9,12 @@ import com.openai.models.images.ImageEditParams;
 import com.openai.models.images.ImageGenerateParams;
 import com.openai.models.images.ImagesResponse;
 import com.solesonic.exception.image.ImageGenerationException;
-import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.image.GeneratedImageBytes;
+import com.solesonic.model.image.ReferenceImage;
 import com.solesonic.model.image.ImageGenerationErrorCode;
 import com.solesonic.model.llm.LlmApiKey;
 import org.apache.commons.lang3.Strings;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -93,13 +94,15 @@ public class LiteLlmImageClient {
     }
 
     /**
+     * @param size {@code WIDTHxHEIGHT}
      * @param user the username, or the user id when there is none
      */
-    public GeneratedImageBytes generate(String prompt, LlmApiKey llmApiKey, String user) {
+    public GeneratedImageBytes generate(String prompt, String size, LlmApiKey llmApiKey, String user) {
         ImageGenerateParams imageGenerateParams = ImageGenerateParams.builder()
                 .model(generationModel)
                 .prompt(prompt)
                 .n(1L)
+                .size(ImageGenerateParams.Size.of(size))
                 .user(user)
                 .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
                 .build();
@@ -110,13 +113,14 @@ public class LiteLlmImageClient {
     /**
      * Each reference goes as one {@code image[]} file, in order. The service detects each file's type
      * from its bytes, so the one content type and file name the SDK puts on every part only have to be
-     * plausible; the first attachment's are used.
+     * plausible; the first reference's are used.
      *
+     * @param size {@code WIDTHxHEIGHT}, or null to keep the first reference's shape
      * @param user the username, or the user id when there is none
      */
-    public GeneratedImageBytes edit(String prompt, List<ChatAttachment> references, LlmApiKey llmApiKey, String user) {
+    public GeneratedImageBytes edit(String prompt, List<? extends ReferenceImage> references, @Nullable String size, LlmApiKey llmApiKey, String user) {
         List<InputStream> imageStreams = references.stream()
-                .<InputStream>map(attachment -> new ByteArrayInputStream(attachment.getFileData()))
+                .<InputStream>map(reference -> new ByteArrayInputStream(reference.getFileData()))
                 .toList();
 
         String contentType = references.getFirst().getContentType().toLowerCase(Locale.ROOT);
@@ -127,16 +131,19 @@ public class LiteLlmImageClient {
                 .filename(IMAGE + "." + extension(contentType))
                 .build();
 
-        ImageEditParams imageEditParams = ImageEditParams.builder()
+        ImageEditParams.Builder imageEditParams = ImageEditParams.builder()
                 .image(imageField)
                 .model(editModel)
                 .prompt(prompt)
                 .n(1L)
                 .user(user)
-                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer())
-                .build();
+                .putAdditionalHeader(HttpHeaders.AUTHORIZATION, llmApiKey.bearer());
 
-        return call(() -> openAiClient.images().edit(imageEditParams), editModel, true);
+        if (size != null) {
+            imageEditParams.size(ImageEditParams.Size.of(size));
+        }
+
+        return call(() -> openAiClient.images().edit(imageEditParams.build()), editModel, true);
     }
 
     private GeneratedImageBytes call(Supplier<ImagesResponse> request, String model, boolean edit) {

@@ -22,9 +22,10 @@ public record MemorySummary(UUID id,
                                  ZonedDateTime updated,
                                  ZonedDateTime lastConfirmed,
                                  UUID supersedes,
-                                 List<UUID> chatIds) {
+                                 List<UUID> chatIds,
+                                 List<String> categories) {
 
-    public static MemorySummary of(UserMemory userMemory, String username, List<UUID> chatIds) {
+    public static MemorySummary of(UserMemory userMemory, String username, List<UUID> chatIds, List<String> categories) {
         return new MemorySummary(userMemory.getId(),
                 userMemory.getUserId(),
                 username,
@@ -38,6 +39,7 @@ public record MemorySummary(UUID id,
                 userMemory.getUpdated(),
                 userMemory.getLastConfirmed(),
                 userMemory.getSupersedes(),
-                chatIds);
+                chatIds,
+                categories);
     }
 }

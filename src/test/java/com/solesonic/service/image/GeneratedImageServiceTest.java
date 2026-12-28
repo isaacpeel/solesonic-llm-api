@@ -105,6 +105,28 @@ class GeneratedImageServiceTest {
     }
 
     @Test
+    void anAdminReadsAnyImageWithoutAnOwnershipCheck() {
+        UUID imageId = UUID.randomUUID();
+        GeneratedImage generatedImage = new GeneratedImage();
+
+        when(generatedImageRepository.findById(imageId)).thenReturn(Optional.of(generatedImage));
+
+        assertThat(generatedImageService.getAny(imageId)).isSameAs(generatedImage);
+        verifyNoInteractions(userRequestContext);
+    }
+
+    @Test
+    void anImageThatDoesNotExistIsNotFoundForAnAdminToo() {
+        UUID imageId = UUID.randomUUID();
+
+        when(generatedImageRepository.findById(imageId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> generatedImageService.getAny(imageId))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
     void renamingAndDeletingStayWithTheOwnerAlone() {
         UUID imageId = UUID.randomUUID();
 
@@ -182,6 +204,6 @@ class GeneratedImageServiceTest {
 
     private static GeneratedImageSummary summary(UUID ownerId) {
         return new GeneratedImageSummary(UUID.randomUUID(), ownerId, null, null, null, "a lighthouse",
-                "flux", 42L, 1024, 1024, 20, 8.5, 2048L, ZonedDateTime.now(), List.of());
+                "flux", 42L, 1024, 1024, 20, 8.5, 2048L, ZonedDateTime.now(), List.of(), "image/png");
     }
 }
