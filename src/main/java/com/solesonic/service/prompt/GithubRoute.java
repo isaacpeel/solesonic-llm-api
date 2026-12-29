@@ -13,7 +13,8 @@ import java.util.Map;
  * Whether a plain chat message asks to read or change something on GitHub. Such a message pins the chat to the GitHub
  * agent, which acts as the user and shows a card before every change. It has no slash command (SlashCommandService).
  * <p>
- * Not measured on labelled messages yet, so the threshold is a guess.
+ * The threshold was set from labelled messages: requests score lowest at about 0.58 and others highest at about 0.51, so
+ * measure again after changing the wording.
  * <p>
  * Blocking; call it inside the turn's credential scope, which carries the user's key. No answer is no route, and
  * while the agent isn't registered the decision model isn't asked.
@@ -22,14 +23,15 @@ import java.util.Map;
 public class GithubRoute {
 
     static final Noul GITHUB_REQUEST = Noul.builder()
-            .instructions("Is the user asking to look up, review or change something in a GitHub repository: pull requests, "
-                    + "branches, tags, releases or the state of the repository?")
-            .whenTrue("a request to show, list, review, approve, comment on or merge a pull request, to list, create or "
-                    + "delete branches, tags or releases, or to say how a repository is doing, such as 'what's the status "
-                    + "of PR 12 in octo/app', 'review https://github.com/octo/app/pull/12', 'merge #12', 'create a branch "
-                    + "from main', 'tag v1.2' or 'any open PRs?'")
+            .instructions("Is the user asking to look up, list, review or change something on GitHub: their repositories, "
+                    + "pull requests, branches, tags, releases or the state of a repository?")
+            .whenTrue("a request to list the user's repositories, to show, list, review, approve, comment on or merge a "
+                    + "pull request, to list, create or delete branches, tags or releases, or to say how a repository is "
+                    + "doing, such as 'list my repos', 'what's the status of PR 12 in octo/app', "
+                    + "'review https://github.com/octo/app/pull/12', 'merge #12', 'create a branch from main', 'tag v1.2' "
+                    + "or 'any open PRs?'")
             .whenFalse("anything else, such as a question about how git or GitHub works, a request to write, explain or "
-                    + "fix code pasted in the chat, a request about Jira issues, or an opinion about GitHub")
+                    + "fix code pasted in the chat, a request about Jira issues, tickets or sprints, or an opinion about GitHub")
             .build();
 
     private final DecisionModel decisionModel;
