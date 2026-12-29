@@ -2027,6 +2027,32 @@ alone.
 
 ---
 
+## GitHub Authentication
+
+The OAuth flow that connects a user's GitHub account. The MCP server's `github_*` tools act with it.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /github/auth/uri` | Returns `{"uri": "..."}`, GitHub's consent page. Each call issues a new `state`, valid once, for 10 minutes and for this user only. Ask for the link when the user clicks Connect, not earlier. |
+| `GET /github/auth/callback?code&state` | Checks the `state`, exchanges the code (PKCE, `S256`) and stores the encrypted token. `204`; `400` for a `state` that is unknown, expired, used or another user's. |
+| `GET /github/auth/connection` | `{"connected": true, "login": "octocat"}`, checked at GitHub. Not connected: `{"connected": false, "login": null}`. `400 RECONNECT_REQUIRED` when GitHub no longer accepts the stored token. |
+| `POST /github/auth/revoke` | Deletes the grant at GitHub, then the stored token. `204`, also when nothing is connected. If GitHub can't be asked, the connection stays and the answer is an error: try again. |
+
+Errors have the same shape and codes as [Google's](#google-error-responses): `RECONNECT_REQUIRED` (`400`),
+`RATE_LIMITED` (`429`), `UPSTREAM_UNAVAILABLE` (`503`) and `INTERNAL` (`500`).
+
+---
+
+## GitHub Token Broker
+
+- **Endpoint**: `POST /broker/github/token`
+- **Request and response**: as [Google's](#google-token-broker), except that `expiresInSeconds` is the time the token
+  has **left**. A token with less than 10 minutes left is refreshed first.
+- **Authorization**: `BrokerAccess`, provider `github`. With `solesonic.identity.broker=enforce`, only the user's own
+  delegated token; otherwise also the `token-mint-github` role.
+
+---
+
 ## Broker Attachments
 
 Hands one of a user's own chat attachments to the MCP server, which uploads it to Jira as that user.

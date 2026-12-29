@@ -1,6 +1,6 @@
 # MCP Server Integration Guide for the Token Brokers
 
-This document explains how to integrate with the Solesonic LLM API's token brokers from an MCP (Model Context Protocol) server. There are two, built on the same pattern: [Atlassian](#overview) (Jira/Confluence) and [Google](#google-token-broker) (Gmail).
+This document explains how to integrate with the Solesonic LLM API's token brokers from an MCP (Model Context Protocol) server. There are three, built on the same pattern: [Atlassian](#overview) (Jira/Confluence), [Google](#google-token-broker) (Gmail) and [GitHub](#github-token-broker).
 
 ## Overview
 
@@ -342,6 +342,16 @@ Branch on the status code or on `code` — never on the message text, which is n
 4. **Token Minting**: the broker returns the stored token, refreshing it first if expired
 5. **API Usage**: the MCP server calls Gmail with that access token
 6. **Re-consent**: if the grant is revoked, the broker reports it and the user is sent back through step 1
+
+## GitHub Token Broker
+
+`POST /broker/github/token`, with the same request, response and error codes as Google's. What differs:
+
+- **`expiresInSeconds` is the time left**, and is at least 10 minutes: a token closer to its end is refreshed first.
+- **A refresh token works once.** The refresh holds the user's `github_connection` row, so requests at the same moment
+  cause one refresh. It also ends the old access token, so on a `401` from GitHub ask the broker once more.
+- **The `github_*` tools are kept from the chat model and out of the slash commands.** `McpIdentityProvider` and
+  `SlashCommandService` each skip them, because each lists the MCP server's tools itself.
 
 ## Image Tools and Reference Images
 

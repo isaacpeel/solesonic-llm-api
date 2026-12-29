@@ -92,6 +92,21 @@ Redis is required for streaming chat (Redis Streams) and for caching the slash-c
 
 The `local` profile defaults `jira.api.auth.callback.uri=http://localhost:3000/atlassian/auth/callback`, mirroring the Google pattern below: a dedicated callback route rather than a shared page, so the UI can capture the authorization `code` before any other client-side redirect (e.g. an identity provider's own login flow) has a chance to strip it from the URL.
 
+### GitHub Integration
+
+Connects each user's own GitHub account through an OAuth App, scope `repo`. The tokens are encrypted into
+`github_connection`; the MCP server gets a short-lived access token from `POST /broker/github/token`.
+
+| Variable | Description | Example | Required | Notes |
+|----------|-------------|---------|----------|--------|
+| `GITHUB_OAUTH_CLIENT_ID` | Client ID of the GitHub OAuth App | `Ov23li...` | Yes | The application doesn't start without it |
+| `GITHUB_OAUTH_CLIENT_SECRET` | Its client secret | | Yes | Resetting it at GitHub stops every refresh |
+| `GITHUB_CALLBACK_HOST` | Redirect URI for the `prod` and `prod-nginx` profiles | `https://yourdomain.com/github/auth/callback` | Yes (prod) | Must match a callback URL of the OAuth App exactly. The `local` profile uses `http://localhost:3000/github/auth/callback` |
+
+At GitHub, the app must be an **OAuth App**, not a GitHub App, with "Expire user access tokens" on: a token that never
+expires is refused when the user connects. An organization that restricts OAuth Apps has to approve it before its
+private repositories can be reached.
+
 ### Google Integration
 
 Three-legged OAuth2 against Google, scoped to Gmail. The user consents once; the refresh token is
@@ -629,6 +644,11 @@ ATLASSIAN_TOKENS_ADMIN_KEY=your_admin_key
 GOOGLE_OAUTH_CLIENT_ID=your_google_client_id.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=your_google_client_secret
 GOOGLE_CALLBACK_HOST=https://yourdomain.com/google/auth/callback
+
+# GitHub Integration
+GITHUB_OAUTH_CLIENT_ID=your_github_oauth_app_client_id
+GITHUB_OAUTH_CLIENT_SECRET=your_github_oauth_app_client_secret
+GITHUB_CALLBACK_HOST=https://yourdomain.com/github/auth/callback
 
 # MCP Configuration
 SOLESONIC_MCP_URI=http://localhost:3001/sse

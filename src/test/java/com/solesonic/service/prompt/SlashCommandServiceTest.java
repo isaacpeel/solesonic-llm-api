@@ -313,4 +313,20 @@ class SlashCommandServiceTest {
         verify(a2aAgentRegistry, never()).asSlashCommands();
         verify(localToolRegistry, never()).asSlashCommands();
     }
+
+    @Test
+    void refreshLeavesOutTheGithubToolsButKeepsTheJiraOnes() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(mcpSyncClient.listPrompts()).thenReturn(new McpSchema.ListPromptsResult(List.of(), null, null));
+        when(mcpSyncClient.listTools()).thenReturn(new McpSchema.ListToolsResult(List.of(
+                McpSchema.Tool.builder("github_merge_pull_request", Map.of("type", "object")).description("Merge").build(),
+                McpSchema.Tool.builder("jira_search", Map.of("type", "object")).description("Search").build()), null, null));
+        when(jsonMapper.writerFor(ArgumentMatchers.<TypeReference<?>>any())).thenReturn(objectWriter);
+        when(objectWriter.writeValueAsString(any())).thenReturn("refreshed-json");
+        when(valueOperations.set(anyString(), anyString(), any(Duration.class))).thenReturn(Mono.just(true));
+
+        assertThat(slashCommandService.refreshSlashCommands())
+                .extracting(SlashCommand::command)
+                .containsExactly("jira_search");
+    }
 }

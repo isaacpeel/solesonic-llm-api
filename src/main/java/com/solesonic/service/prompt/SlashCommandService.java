@@ -50,6 +50,11 @@ public class SlashCommandService {
     private static final TypeReference<List<SlashCommand>> CATALOG_TYPE_REFERENCE = new TypeReference<>() {
     };
 
+    /**
+     * The GitHub tools are not slash commands: running one would let the model fill in the arguments of a write.
+     */
+    private static final String GITHUB_TOOL_PREFIX = "github_";
+
     private static final List<SlashCommand> BUILT_IN_COMMANDS = List.of(new ModelSlashCommand());
 
     private final McpSyncClient mcpSyncClient;
@@ -270,6 +275,7 @@ public class SlashCommandService {
             //A local tool of the same name wins: routing takes the first match, and MCP tools come first.
             toolCommands = listToolsResult.tools().stream()
                     .filter(tool -> StringUtils.isNotBlank(tool.name()))
+                    .filter(tool -> !tool.name().startsWith(GITHUB_TOOL_PREFIX))
                     .filter(tool -> !localToolRegistry.contains(tool.name()))
                     .<SlashCommand>map(ToolSlashCommand::new)
                     .sorted(Comparator.comparing(SlashCommand::command))

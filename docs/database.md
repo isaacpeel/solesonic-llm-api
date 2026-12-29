@@ -293,6 +293,12 @@ selects the key column.
 - **The user lifecycle purge leaves it alone**: a dormant user keeps their key. Only an administrator's
   `DELETE` removes it.
 
+### GitHub connections (V3_63)
+
+`github_connection` holds each user's GitHub connection: `user_id` (PK), `token` (`bytea`: the access and refresh
+tokens as JSON, encrypted by the same `BytesEncryptor`), `github_login`, `created`, `updated`. A refresh token works
+once, so `GithubConnectionRepository.lock` holds the row during a refresh. Disconnecting deletes the row.
+
 ### Push notifications — two tables (V3_36)
 
 | Table | Holds |
