@@ -71,6 +71,7 @@ public class SlashCommandService {
     private final JwtDecoder jwtDecoder;
     private final JwtAuthenticationConverter jwtAuthenticationConverter;
     private final ToolActivityReporter toolActivityReporter;
+    private final String githubAgentName;
 
     public SlashCommandService(List<McpSyncClient> mcpSyncClients,
                                ReactiveStringRedisTemplate redisTemplate,
@@ -82,6 +83,7 @@ public class SlashCommandService {
                                JwtDecoder jwtDecoder,
                                JwtAuthenticationConverter jwtAuthenticationConverter,
                                ToolActivityReporter toolActivityReporter,
+                               @Value("${solesonic.github-agent.name}") String githubAgentName,
                                @Value("${solesonic.llm.slash-commands.cache.ttl-seconds:3600}") long cacheTtlSeconds,
                                @Value("${solesonic.llm.slash-commands.cache.warmup-on-startup:true}") boolean warmupOnStartup) {
         this.redisTemplate = redisTemplate;
@@ -94,6 +96,7 @@ public class SlashCommandService {
         this.jwtDecoder = jwtDecoder;
         this.jwtAuthenticationConverter = jwtAuthenticationConverter;
         this.toolActivityReporter = toolActivityReporter;
+        this.githubAgentName = githubAgentName;
         this.taskChatModel = taskChatModel;
 
         mcpSyncClient = mcpSyncClients.getFirst();
@@ -179,12 +182,16 @@ public class SlashCommandService {
      * <p>
      * Only the MCP prompts and tools are cached. The agents and local tools are already held in memory,
      * and the agents are read live so that one added to or removed from LiteLLM is offered or withdrawn
-     * as soon as the registry refreshes, not when the cached catalog expires.
+     * as soon as the registry refreshes, not when the cached catalog expires. The GitHub agent is left out: only
+     * the decision model chooses it (GithubRoute).
      */
     public List<SlashCommand> slashCommands() {
         List<SlashCommand> agentCommands = a2aAgentRegistry
                 .map(A2AAgentRegistry::asSlashCommands)
-                .orElse(List.of());
+                .orElse(List.of())
+                .stream()
+                .filter(slashCommand -> !githubAgentName.equals(slashCommand.command()))
+                .toList();
 
         return ListUtils.union(
                 ListUtils.union(ListUtils.union(BUILT_IN_COMMANDS, catalogCommands()), agentCommands),

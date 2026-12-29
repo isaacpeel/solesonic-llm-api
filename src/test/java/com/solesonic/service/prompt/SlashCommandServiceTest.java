@@ -90,6 +90,7 @@ class SlashCommandServiceTest {
                 jwtDecoder,
                 jwtAuthenticationConverter,
                 toolActivityReporter,
+                "github",
                 3600L,
                 false);
     }
@@ -277,7 +278,7 @@ class SlashCommandServiceTest {
         A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
         SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
                 chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
-                jwtAuthenticationConverter, toolActivityReporter, 3600L, false);
+                jwtAuthenticationConverter, toolActivityReporter, "github", 3600L, false);
 
         stubCachedCatalog(List.of(promptCommand("ask")));
         when(a2aAgentRegistry.asSlashCommands())
@@ -297,7 +298,7 @@ class SlashCommandServiceTest {
         A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
         SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
                 chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
-                jwtAuthenticationConverter, toolActivityReporter, 3600L, false);
+                jwtAuthenticationConverter, toolActivityReporter, "github", 3600L, false);
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(mcpSyncClient.listPrompts()).thenReturn(new McpSchema.ListPromptsResult(List.of(), null, null));
@@ -328,5 +329,23 @@ class SlashCommandServiceTest {
         assertThat(slashCommandService.refreshSlashCommands())
                 .extracting(SlashCommand::command)
                 .containsExactly("jira_search");
+    }
+
+    /** The decision model chooses it; a typed command would skip that. */
+    @Test
+    void theGithubAgentIsNeitherListedNorResolvedWhileOtherAgentsAre() {
+        A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
+        SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
+                chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
+                jwtAuthenticationConverter, toolActivityReporter, "github", 3600L, false);
+
+        stubCachedCatalog(List.of(promptCommand("ask")));
+        when(a2aAgentRegistry.asSlashCommands()).thenReturn(List.of(
+                new AgentSlashCommand("github", "github", "GitHub agent"),
+                new AgentSlashCommand("nba", "nba", "NBA agent")));
+
+        assertThat(service.slashCommands()).extracting(SlashCommand::command).containsExactly("model", "ask", "nba");
+        assertThat(service.commands(Set.of("nba"))).hasSize(1);
+        assertThatThrownBy(() -> service.commands(Set.of("github"))).isInstanceOf(ChatException.class);
     }
 }

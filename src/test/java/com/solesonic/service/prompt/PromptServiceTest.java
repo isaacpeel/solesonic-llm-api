@@ -177,6 +177,9 @@ class PromptServiceTest {
     private Model3dRoute model3dRoute;
 
     @Mock
+    private GithubRoute githubRoute;
+
+    @Mock
     private com.solesonic.service.model3d.Model3dOrderService model3dOrderService;
 
     private A2AHandoffService a2aHandoffService;
@@ -221,6 +224,7 @@ class PromptServiceTest {
                 jiraRoute,
                 a2aHandoffService,
                 model3dRoute,
+                githubRoute,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -234,6 +238,7 @@ class PromptServiceTest {
         lenient().when(jwt.getTokenValue()).thenReturn("token-abc");
         lenient().when(nbaAgentRoute.agentName()).thenReturn("nba");
         lenient().when(model3dRoute.agentName()).thenReturn("model3d");
+        lenient().when(githubRoute.agentName()).thenReturn("github");
 
         //Nothing attached in most tests.
         lenient().when(attachmentContextResolver.resolve(any(), any(), any(), any(), any()))
@@ -639,6 +644,7 @@ class PromptServiceTest {
                 .verifyComplete();
 
         verify(requestSpec).user("Sam: (sent without any text)");
+        verifyNoInteractions(githubRoute);
     }
 
     @Test
@@ -774,7 +780,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1396,7 +1402,7 @@ class PromptServiceTest {
                 a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
                 mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1692,5 +1698,61 @@ class PromptServiceTest {
                 .verifyComplete();
 
         verifyNoInteractions(slashCommandRouter);
+    }
+
+    /** The chat is pinned to the GitHub agent, which gets what was said, and no other route is asked. */
+    @Test
+    void stream_aGithubRequestPinsTheChatToItsAgentAndSendsTheConversation() {
+        List<Map<String, String>> conversation = List.of(Map.of("role", "user", "text", "I work on octo/app"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(a2aStickyAgentService.activate(chatId, "github")).thenReturn(Mono.empty());
+        when(githubRoute.applies("merge #12")).thenReturn(true);
+        when(chatMessageService.conversationSoFar(chatId)).thenReturn(conversation);
+        when(a2aAgentService.delegate(eq(chatId), eq("github"), anyString(), any(), any(), any())).thenReturn(Flux.just("Merge it?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("merge #12", Set.of(), Set.of(), null), authentication))
+                .expectNext("Merge it?")
+                .verifyComplete();
+
+        verify(a2aStickyAgentService).activate(chatId, "github");
+        verify(a2aAgentService).delegate(eq(chatId), eq("github"), eq("merge #12"), eq("token-abc"),
+                eq(Map.of("solesonic/conversation", conversation)), any());
+        verify(model3dRoute, never()).applies(any(), any(), any(), any());
+        verify(nbaAgentRoute, never()).applies(anyString());
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void stream_aChatPinnedToTheGithubAgentSendsItTheConversationWithoutAskingAgain() {
+        List<Map<String, String>> conversation = List.of(Map.of("role", "assistant", "text", "Which repository?"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("github")));
+        when(chatMessageService.conversationSoFar(chatId)).thenReturn(conversation);
+        when(a2aAgentService.delegate(eq(chatId), eq("github"), anyString(), any(), any(), any())).thenReturn(Flux.just("Merge it?"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("octo/app", Set.of(), Set.of(), null), authentication))
+                .expectNext("Merge it?")
+                .verifyComplete();
+
+        verify(a2aAgentService).delegate(eq(chatId), eq("github"), eq("octo/app"), eq("token-abc"),
+                eq(Map.of("solesonic/conversation", conversation)), any());
+        verify(githubRoute, never()).applies(any());
+    }
+
+    @Test
+    void stream_aJiraRequestIsNotAskedAboutGithub() {
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        when(jiraRoute.applies(anyString())).thenReturn(true);
+        when(jiraRoute.orchestratorName()).thenReturn("experts");
+        when(jiraRoute.agentName()).thenReturn("jira");
+        when(a2aAgentService.delegate(eq(chatId), eq("experts"), anyString(), any(), any(), any())).thenReturn(Flux.just("ok"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("merge #12 and close IB-4", Set.of(), Set.of(), null), authentication))
+                .expectNext("ok")
+                .verifyComplete();
+
+        verify(githubRoute, never()).applies(any());
     }
 }

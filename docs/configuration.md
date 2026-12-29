@@ -539,6 +539,11 @@ every message of a one-user conversation's task, including elicitation answers. 
 participants instead of the id (see `docs/api.md`), and the chat owner's time zone. The zone is US
 Eastern (`America/New_York`) when none, or an invalid one, is saved. It also goes to MCP tools, in the request's `_meta`.
 
+Messages about GitHub go to the GitHub agent, which the decision model chooses; it has no slash command. These are set
+in `application.properties`, not by environment variables: `solesonic.decision.github-route-threshold=0.5` (how sure the
+decision model must be that a plain private message asks to read or change something on GitHub) and
+`solesonic.github-agent.name=github` (the agent's registered name). While no such agent is registered, nothing is asked.
+
 ### Agent Updates Configuration
 
 | Variable | Description | Example | Required | Notes |

@@ -180,18 +180,19 @@ public class PromptService {
     private final JiraRoute jiraRoute;
     private final A2AHandoffService a2aHandoffService;
     private final Model3dRoute model3dRoute;
+    private final GithubRoute githubRoute;
 
     /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
     static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
 
     /**
-     * Message metadata for the jira agent and the 3D printing expert: the chat's latest files, by id, so they can be put on
+     * Message metadata for the jira agent, the GitHub agent and the 3D printing expert: the chat's latest files, by id, so they can be put on
      * an issue or a model made from them. Never their content, which the MCP server fetches as the user.
      */
     static final String ATTACHMENTS_KEY = "solesonic/attachments";
     static final String INTENT_KEY = "solesonic/intent";
 
-    /** Message metadata for the jira agent and the 3D printing expert: the whole conversation before the message, oldest first. */
+    /** Message metadata for the jira agent, the GitHub agent and the 3D printing expert: the whole conversation before the message, oldest first. */
     static final String CONVERSATION_KEY = "solesonic/conversation";
 
     /**
@@ -235,6 +236,7 @@ public class PromptService {
             JiraRoute jiraRoute,
             A2AHandoffService a2aHandoffService,
             Model3dRoute model3dRoute,
+            GithubRoute githubRoute,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
@@ -260,6 +262,7 @@ public class PromptService {
         this.jiraRoute = jiraRoute;
         this.a2aHandoffService = a2aHandoffService;
         this.model3dRoute = model3dRoute;
+        this.githubRoute = githubRoute;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
     }
@@ -337,20 +340,24 @@ public class PromptService {
         boolean jira = slashCommand == null && shared == null && stickyAgent.isEmpty()
                 && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
 
+        //A plain private message that asks to read or change something on GitHub pins the chat to the GitHub agent (GithubRoute).
+        boolean github = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira
+                && LlmCredentialScope.asUser(llmApiKey, () -> githubRoute.applies(chatMessage.chatMessage()));
+
         //A private message that asks to make something with a 3D printer or to change a 3D model, or the expert's own command, pins the chat to the
         //3D printing expert (Model3dRoute). The command goes this way too, so its orders and releases are acted on.
-        boolean model3d = shared == null && !jira
+        boolean model3d = shared == null && !jira && !github
                 && (slashCommand instanceof AgentSlashCommand agentCommand
                 ? agentCommand.command().equals(model3dRoute.agentName())
                 : slashCommand == null && stickyAgent.isEmpty()
                 && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatId, userId, chatMessage.chatMessage(), chatMessage.attachmentIds())));
 
-        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !model3d
+        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !github && !model3d
                 && CollectionUtils.isEmpty(chatMessage.attachmentIds())
                 && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
                 ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
 
-        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira || model3d;
+        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira || github || model3d;
         ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
@@ -362,7 +369,7 @@ public class PromptService {
                                 chatMessage.attachmentIds(), imageHandling));
 
         log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, jira ? "Jira route" : model3d ? "3D printing expert" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
+                chatId, jira ? "Jira route" : github ? "GitHub agent" : model3d ? "3D printing expert" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
                 attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
@@ -387,8 +394,8 @@ public class PromptService {
                 //Reaches the MCP tools as request metadata, so no model has to pass it on.
                 A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
 
-        if (model3d) {
-            String expert = model3dRoute.agentName();
+        if (model3d || github) {
+            String expert = github ? githubRoute.agentName() : model3dRoute.agentName();
 
             //A model file can come without a word, and an agent refuses an empty message.
             return a2aStickyAgentService.activate(chatId, expert)
@@ -452,9 +459,13 @@ public class PromptService {
     }
 
     /**
-     * What a pinned agent is told of the chat: the jira agent and the 3D printing expert, all of it; any other, nothing.
+     * What a pinned agent is told of the chat: the jira agent, the GitHub agent and the 3D printing expert, all of it; any other, nothing.
      */
     private Map<String, Object> agentContext(UUID chatId, UUID userId, String agentName) {
+        if (agentName.equals(githubRoute.agentName())) {
+            return chatContext(chatMessageService, chatId, userId);
+        }
+
         if (!agentName.equals(model3dRoute.agentName())) {
             return jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
         }
