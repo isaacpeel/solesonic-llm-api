@@ -1,6 +1,7 @@
 package com.solesonic.service.flags;
 
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Flags from configuration alone ({@code solesonic.flags.overrides.<flag>}), used when no Unleash URL is configured:
@@ -8,14 +9,15 @@ import java.util.Map;
  */
 public class OverrideFeatureFlags implements FeatureFlags {
 
-    private final Map<FeatureFlag, Boolean> overrides;
+    private final Map<String, Boolean> overrides;
 
     public OverrideFeatureFlags(Map<FeatureFlag, Boolean> overrides) {
-        this.overrides = Map.copyOf(overrides);
+        this.overrides = overrides.entrySet().stream()
+                .collect(Collectors.toUnmodifiableMap(override -> override.getKey().flagName(), Map.Entry::getValue));
     }
 
     @Override
-    public boolean enabled(FeatureFlag flag, FlagContext context) {
-        return overrides.getOrDefault(flag, false);
+    public boolean enabled(String flagName, FlagContext context) {
+        return overrides.getOrDefault(flagName, false);
     }
 }

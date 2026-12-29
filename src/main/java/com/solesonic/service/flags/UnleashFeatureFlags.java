@@ -23,15 +23,15 @@ public class UnleashFeatureFlags implements FeatureFlags, AutoCloseable {
     }
 
     @Override
-    public boolean enabled(FeatureFlag flag, FlagContext context) {
+    public boolean enabled(String flagName, FlagContext context) {
         try {
-            boolean enabled = unleash.isEnabled(flag.flagName(), unleashContext(context), false);
+            boolean enabled = unleash.isEnabled(flagName, unleashContext(context), false);
 
-            log.debug("Flag {} for user {}: {}", flag.flagName(), context.userId(), enabled);
+            log.debug("Flag {} for user {}: {}", flagName, context.userId(), enabled);
 
             return enabled;
         } catch (RuntimeException exception) {
-            log.warn("Flag {} could not be evaluated, treating it as off: {}", flag.flagName(), exception.getMessage());
+            log.warn("Flag {} could not be evaluated, treating it as off: {}", flagName, exception.getMessage());
 
             return false;
         }

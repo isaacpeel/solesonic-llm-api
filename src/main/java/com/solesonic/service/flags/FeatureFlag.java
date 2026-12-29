@@ -5,7 +5,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Every Unleash flag llm-api reads. Each is named once, here, so a misspelt flag is a compile error; the same names
+ * Every Unleash flag llm-api itself acts on; any other can be read by name ({@code GET /feature-flags/{name}}). Each is named once, here, so a misspelt flag is a compile error; the same names
  * are defined in {@code solesonic-unleash/flags.json}, which creates them in Unleash.
  * <p>
  * A flag may gate slash commands: while it is off for a user, those commands are neither listed nor run for them,
