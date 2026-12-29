@@ -5,9 +5,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import com.solesonic.model.a2a.AgentAnswer;
 import com.solesonic.service.a2a.A2AAgentQuery;
-import com.solesonic.service.flags.FeatureFlag;
-import com.solesonic.service.flags.FeatureFlags;
-import com.solesonic.service.flags.FlagContext;
 import com.solesonic.util.PromptQuoting;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -32,8 +29,7 @@ import static com.solesonic.service.prompt.PromptService.CHAT_ID;
  * sources, which is the turn's reply as it is written ({@link LiveAnswer}); the model presents it only when it called
  * other tools beside this one. The chat is not pinned to the orchestrator ({@code /experts} is the route that does that).
  * <p>
- * Behind the {@code experts-orchestrator} feature flag: {@code PromptService} offers the tool only while it is on for
- * the user, and the tool checks again. Never offered as a slash command.
+ * Never offered as a slash command.
  */
 @Component
 public class ExpertsTool implements LocalTool {
@@ -48,16 +44,13 @@ public class ExpertsTool implements LocalTool {
     static final String CUT_SHORT = "\n\n*This answer was cut short.*";
 
     private final A2AAgentQuery a2aAgentQuery;
-    private final FeatureFlags featureFlags;
     private final String agentName;
     private final Duration timeout;
 
     public ExpertsTool(A2AAgentQuery a2aAgentQuery,
-                       FeatureFlags featureFlags,
                        @Value("${solesonic.experts.agent-name:experts}") String agentName,
                        @Value("${solesonic.experts.timeout:150s}") Duration timeout) {
         this.a2aAgentQuery = a2aAgentQuery;
-        this.featureFlags = featureFlags;
         this.agentName = agentName;
         this.timeout = timeout;
     }
@@ -85,11 +78,6 @@ public class ExpertsTool implements LocalTool {
 
         if (userId == null || chatId == null) {
             log.error("ask_experts was called with no user or chat in the tool context; nothing asked");
-            return NOT_AVAILABLE;
-        }
-
-        if (!featureFlags.enabled(FeatureFlag.EXPERTS_ORCHESTRATOR, new FlagContext(userId, chatId))) {
-            log.warn("ask_experts called for chat {} while its feature flag is off for the user; refused", chatId);
             return NOT_AVAILABLE;
         }
 

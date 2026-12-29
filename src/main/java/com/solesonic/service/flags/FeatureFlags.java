@@ -13,8 +13,4 @@ public interface FeatureFlags {
      * @param flagName the flag's name in Unleash; a name it doesn't know is off
      */
     boolean enabled(String flagName, FlagContext context);
-
-    default boolean enabled(FeatureFlag flag, FlagContext context) {
-        return enabled(flag.flagName(), context);
-    }
 }

@@ -6,9 +6,6 @@ import com.solesonic.config.chat.MediaClaimAdvisor;
 import com.solesonic.config.chat.TrailingUserNoteAdvisor;
 import com.solesonic.config.session.SharedSessionSettings;
 import com.solesonic.security.SecurityConfig;
-import com.solesonic.exception.ChatException;
-import com.solesonic.service.flags.FeatureFlag;
-import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.address.Address;
 import com.solesonic.model.chat.ChatRequest;
@@ -177,7 +174,6 @@ public class PromptService {
     private final LocalToolRegistry localToolRegistry;
     private final ChatDocumentHealer chatDocumentHealer;
     private final SharedSessionSettings sharedSessionSettings;
-    private final FlaggedCommands flaggedCommands;
     private final ExpertsHint expertsHint;
     private final MediaClaimCheck mediaClaimCheck;
     private final NbaAgentRoute nbaAgentRoute;
@@ -233,7 +229,6 @@ public class PromptService {
             LocalToolRegistry localToolRegistry,
             ChatDocumentHealer chatDocumentHealer,
             SharedSessionSettings sharedSessionSettings,
-            FlaggedCommands flaggedCommands,
             ExpertsHint expertsHint,
             MediaClaimCheck mediaClaimCheck,
             NbaAgentRoute nbaAgentRoute,
@@ -259,7 +254,6 @@ public class PromptService {
         this.localToolRegistry = localToolRegistry;
         this.chatDocumentHealer = chatDocumentHealer;
         this.sharedSessionSettings = sharedSessionSettings;
-        this.flaggedCommands = flaggedCommands;
         this.expertsHint = expertsHint;
         this.mediaClaimCheck = mediaClaimCheck;
         this.nbaAgentRoute = nbaAgentRoute;
@@ -326,7 +320,7 @@ public class PromptService {
         Set<String> commands = chatMessage.commands();
 
         //Ahead of the attachment work: the route decides whether images are described at all.
-        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands, userId);
+        SlashCommand slashCommand = CollectionUtils.isEmpty(commands) ? null : slashCommand(commands);
 
         if (shared != null && slashCommand instanceof AgentSlashCommand) {
             //Refused when the message was sent; this is the backstop for a plan that got past it.
@@ -334,14 +328,13 @@ public class PromptService {
         }
 
         //A shared conversation has no sticky agent: agents are refused there.
-        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId, userId) : Optional.empty();
+        Optional<String> stickyAgent = slashCommand == null && shared == null ? stickyAgent(chatId) : Optional.empty();
 
         //A plain private message with nothing attached that asks for current NBA standings, scores or games goes to
         //the NBA agent, which reads live data, rather than to the chat model, which searches the web (NbaAgentRoute).
         //A plain private message that asks to read or change something in Jira goes to the experts orchestrator with the
         //Jira intent, which hands the conversation to the jira agent (JiraRoute, A2AHandoffService).
         boolean jira = slashCommand == null && shared == null && stickyAgent.isEmpty()
-                && flaggedCommands.enabled(FeatureFlag.JIRA_EXPERT, userId, chatId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
 
         //A private message that asks to make something with a 3D printer or to change a 3D model, or the expert's own command, pins the chat to the
@@ -354,7 +347,6 @@ public class PromptService {
 
         Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !jira && !model3d
                 && CollectionUtils.isEmpty(chatMessage.attachmentIds())
-                && flaggedCommands.allowed(nbaAgentRoute.agentName(), userId)
                 && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
                 ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
 
@@ -532,21 +524,14 @@ public class PromptService {
         return context;
     }
 
-    /**
-     * A command whose feature flag is off for this user is treated as unknown, the same as a command that doesn't
-     * exist: it isn't listed for them either.
-     */
-    private SlashCommand slashCommand(Set<String> commands, UUID userId) {
+    private SlashCommand slashCommand(Set<String> commands) {
         List<SlashCommand> matched = slashCommandService.commands(commands);
 
         if (matched.isEmpty()) {
             throw new IllegalStateException();
         }
 
-        return matched.stream()
-                .filter(slashCommand -> flaggedCommands.allowed(slashCommand.command(), userId))
-                .findFirst()
-                .orElseThrow(() -> new ChatException("No commands found for commands: " + commands));
+        return matched.getFirst();
     }
 
     /**
@@ -573,25 +558,10 @@ public class PromptService {
      * Read before the attachment work, because a pinned conversation goes to a remote agent, which
      * takes a single string and so needs every image described.
      */
-    private Optional<String> stickyAgent(UUID chatId, UUID userId) {
-        Optional<String> stickyAgent = a2aStickyAgentService.getActiveAgent(chatId)
+    private Optional<String> stickyAgent(UUID chatId) {
+        return a2aStickyAgentService.getActiveAgent(chatId)
                 .blockOptional()
                 .flatMap(activeAgent -> activeAgent);
-
-        if (stickyAgent.isPresent() && !flaggedCommands.allowed(stickyAgent.get(), userId)) {
-            //The agent's flag was turned off for this user after the chat was pinned to it: release the chat, so
-            //this message and the next take the default route.
-            log.info("Chat {} was pinned to agent '{}', whose feature flag is now off for this user: releasing it",
-                    chatId, stickyAgent.get());
-
-            a2aStickyAgentService.deactivate(chatId)
-                    .then(a2aStickyAgentService.deactivateTask(chatId))
-                    .block();
-
-            return Optional.empty();
-        }
-
-        return stickyAgent;
     }
 
     /**
@@ -670,26 +640,24 @@ public class PromptService {
 
         ResponseMetadataCapture responseMetadataCapture = new ResponseMetadataCapture();
 
-        //Read once, so the prompt's rule and the tool it names always agree. Never in a shared conversation.
-        boolean experts = shared == null && flaggedCommands.enabled(FeatureFlag.EXPERTS_ORCHESTRATOR, userId, chatId);
+        //The decision model's hint toward ask_experts (ExpertsHint), on the user's key. The tool is never offered in a
+        //shared conversation.
+        boolean expertsLikely = shared == null && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
 
-        //The decision model's hint toward ask_experts (ExpertsHint), asked only when the tool is offered, on the user's key.
-        boolean expertsLikely = experts && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
-
-        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, experts, zone)
+        Prompt defaultSystemPrompt = shared == null ? privateSystemPrompt(userId, chatId, message, zone)
                 : sharedSystemPrompt(shared, zone);
 
         //Never in a shared conversation: the tools would read the sender's mailbox into the room.
         boolean gmail = shared == null && gmailConnected(userId, authentication);
 
-        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(experts, gmail) : sharedToolCallbacks();
+        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(gmail) : sharedToolCallbacks();
 
         Advisor retrievalAdvisor = shared == null
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
                 : vectorStoreService.sharedRetrievalAugmentationAdvisor(chatId, llmApiKey);
 
         //Lets ask_experts write the reply itself, as its answer arrives.
-        LiveAnswer liveAnswer = experts ? new LiveAnswer() : null;
+        LiveAnswer liveAnswer = shared == null ? new LiveAnswer() : null;
         Map<String, Object> toolContext = new HashMap<>(contextMap);
 
         if (liveAnswer != null) {
@@ -738,7 +706,7 @@ public class PromptService {
         return liveAnswer == null ? content : liveAnswer.mergedInto(content);
     }
 
-    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, boolean experts, ZoneId zone) {
+    private Prompt privateSystemPrompt(UUID userId, UUID chatId, String message, ZoneId zone) {
         Address address = userPreferencesService.getAddress(userId);
 
         String templateAddress = Optional.ofNullable(address)
@@ -748,7 +716,7 @@ public class PromptService {
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and experts are sent the memories with the question (ExpertMemories).
         return systemPrompt(templateAddress, currentDateTime(zone), UserTimeZoneRule.forUser(zone, Instant.now()), userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
-                experts ? EXPERTS_RULE : SEARCH_RULE);
+                EXPERTS_RULE);
     }
 
     /**
@@ -807,10 +775,9 @@ public class PromptService {
     }
 
     /**
-     * @param experts whether the {@code experts-orchestrator} flag is on for this turn, which adds {@code ask_experts}
-     * @param gmail   whether the user has Gmail connected, which adds the {@link #GMAIL_TOOLS}
+     * @param gmail whether the user has Gmail connected, which adds the {@link #GMAIL_TOOLS}
      */
-    private List<ToolCallback> privateToolCallbacks(boolean experts, boolean gmail) {
+    private List<ToolCallback> privateToolCallbacks(boolean gmail) {
         List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS)));
 
         if (gmail) {
@@ -819,10 +786,7 @@ public class PromptService {
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_3D_MODEL));
-
-        if (experts) {
-            toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
-        }
+        toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
 
         return toolCallbacks;
     }

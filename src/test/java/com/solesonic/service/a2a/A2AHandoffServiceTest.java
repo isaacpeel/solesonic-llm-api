@@ -3,9 +3,6 @@ package com.solesonic.service.a2a;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.model.a2a.A2AHandoff;
 import com.solesonic.model.a2a.RegisteredAgent;
-import com.solesonic.service.flags.FeatureFlag;
-import com.solesonic.service.flags.FlaggedCommands;
-import com.solesonic.service.flags.OverrideFeatureFlags;
 import com.solesonic.model.a2a.A2AModel3dOrder;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.model3d.Model3dOrderService;
@@ -52,10 +49,9 @@ class A2AHandoffServiceTest {
     @Mock
     private Model3dOrderService model3dOrderService;
 
-    private A2AHandoffService service(boolean jiraFlag) {
+    private A2AHandoffService service() {
         return new A2AHandoffService(a2aAgentService, a2aStickyAgentService, agentRegistry,
-                new FlaggedCommands(new OverrideFeatureFlags(Map.of(FeatureFlag.JIRA_EXPERT, jiraFlag))), Set.of("jira"), "experts",
-                model3dOrderService, "model3d");
+                Set.of("jira"), "experts", model3dOrderService, "model3d");
     }
 
     @BeforeEach
@@ -82,7 +78,7 @@ class A2AHandoffServiceTest {
         agentAnswers("experts", "", new A2AHandoff(A2AHandoff.TRANSFER, "jira", "Make a story", null));
         agentAnswers("jira", "Here's the draft", null);
 
-        StepVerifier.create(service(true).delegate(chatId, userId, "experts", "Make a story", "token", Map.of(), Flux::empty))
+        StepVerifier.create(service().delegate(chatId, userId, "experts", "Make a story", "token", Map.of(), Flux::empty))
                 .expectNext("", "Here's the draft")
                 .verifyComplete();
 
@@ -91,16 +87,12 @@ class A2AHandoffServiceTest {
     }
 
     @Test
-    void aTransferFromAnyOtherAgentOrToAnUnflaggedTargetIsRefused() {
-        StepVerifier.create(service(true).after(chatId, userId, "news",
+    void aTransferFromAnyOtherAgentOrToAnUnknownTargetIsRefused() {
+        StepVerifier.create(service().after(chatId, userId, "news",
                         new A2AHandoff(A2AHandoff.TRANSFER, "jira", "x", null), "token", Flux::empty))
                 .expectNext("I couldn't hand this over to the jira expert right now.")
                 .verifyComplete();
-        StepVerifier.create(service(false).after(chatId, userId, "experts",
-                        new A2AHandoff(A2AHandoff.TRANSFER, "jira", "x", null), "token", Flux::empty))
-                .expectNextCount(1)
-                .verifyComplete();
-        StepVerifier.create(service(true).after(chatId, userId, "experts",
+        StepVerifier.create(service().after(chatId, userId, "experts",
                         new A2AHandoff(A2AHandoff.TRANSFER, "admin", "x", null), "token", Flux::empty))
                 .expectNextCount(1)
                 .verifyComplete();
@@ -112,7 +104,7 @@ class A2AHandoffServiceTest {
     void aReleaseUnpinsTheChatAndAnswersOnTheDefaultRoute() {
         agentAnswers("jira", "", new A2AHandoff(A2AHandoff.RELEASE, null, null, "moved on"));
 
-        StepVerifier.create(service(true).delegate(chatId, userId, "jira", "What's the weather?", "token", Map.of(),
+        StepVerifier.create(service().delegate(chatId, userId, "jira", "What's the weather?", "token", Map.of(),
                         () -> Flux.just("Sunny")))
                 .expectNext("", "Sunny")
                 .verifyComplete();
@@ -125,7 +117,7 @@ class A2AHandoffServiceTest {
     void withoutAHandoffNothingFollows() {
         agentAnswers("jira", "Created PROJ-57", null);
 
-        StepVerifier.create(service(true).delegate(chatId, userId, "jira", "approve", "token", Map.of(), () -> Flux.just("never")))
+        StepVerifier.create(service().delegate(chatId, userId, "jira", "approve", "token", Map.of(), () -> Flux.just("never")))
                 .expectNext("Created PROJ-57")
                 .verifyComplete();
     }
@@ -136,7 +128,7 @@ class A2AHandoffServiceTest {
         agentAnswers("jira", "Attach?", null);
         Map<String, Object> files = Map.of("solesonic/attachments", java.util.List.of(Map.of("id", "f-1")));
 
-        StepVerifier.create(service(true).delegate(chatId, userId, "experts", "Attach it to IB-42", "token",
+        StepVerifier.create(service().delegate(chatId, userId, "experts", "Attach it to IB-42", "token",
                         Map.of("solesonic/handoff", true), target -> target.equals("jira") ? files : Map.of(), Flux::empty))
                 .expectNext("", "Attach?")
                 .verifyComplete();
@@ -154,7 +146,7 @@ class A2AHandoffServiceTest {
         agentAnswers("model3d", "", ORDERED);
         when(model3dOrderService.start(chatId, userId, ORDER)).thenReturn(new Model3dOrderService.Result(true, "Started"));
 
-        StepVerifier.create(service(false).delegate(chatId, userId, "model3d", "approve", "token", Map.of(), Flux::empty))
+        StepVerifier.create(service().delegate(chatId, userId, "model3d", "approve", "token", Map.of(), Flux::empty))
                 .expectNext("", "Started")
                 .verifyComplete();
 
@@ -165,7 +157,7 @@ class A2AHandoffServiceTest {
     void a3dModelThatCouldNotBeStartedKeepsTheChatWithItsExpert() {
         when(model3dOrderService.start(chatId, userId, ORDER)).thenReturn(new Model3dOrderService.Result(false, "One is being made"));
 
-        StepVerifier.create(service(false).after(chatId, userId, "model3d", ORDERED, "token", Flux::empty))
+        StepVerifier.create(service().after(chatId, userId, "model3d", ORDERED, "token", Flux::empty))
                 .expectNext("One is being made")
                 .verifyComplete();
 
@@ -174,7 +166,7 @@ class A2AHandoffServiceTest {
 
     @Test
     void anyOtherAgentCannotOrderA3dModel() {
-        StepVerifier.create(service(true).after(chatId, userId, "jira", ORDERED, "token", Flux::empty))
+        StepVerifier.create(service().after(chatId, userId, "jira", ORDERED, "token", Flux::empty))
                 .expectNext(A2AHandoffService.NO_3D_MODEL)
                 .verifyComplete();
 
