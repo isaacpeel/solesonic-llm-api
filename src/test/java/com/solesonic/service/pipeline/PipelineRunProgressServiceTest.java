@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -33,6 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -91,12 +94,49 @@ class PipelineRunProgressServiceTest {
 
         assertThat(service.show(answer(json), CONTEXT)).isEqualTo(json.contains("\"started\":true") ? Shown.STARTED : Shown.CARD);
 
-        ArgumentCaptor<PipelineRunSummary> shown = ArgumentCaptor.captor();
-        verify(notificationService).emitPipelineRun(org.mockito.ArgumentMatchers.eq(CHAT), shown.capture());
-        assertThat(shown.getValue().run()).isEqualTo(80);
-        assertThat(shown.getValue().progress()).isEqualTo(40);
-        assertThat(shown.getValue().agents()).containsExactly(new PipelineAgentState("nba-agent", "running"));
+        ArgumentCaptor<PipelineRun> stored = ArgumentCaptor.captor();
+        verify(repository).save(stored.capture());
+        PipelineRunSummary card = stored.getValue().summary();
+        assertThat(card.run()).isEqualTo(80);
+        assertThat(card.progress()).isEqualTo(40);
+        assertThat(card.agents()).containsExactly(new PipelineAgentState("nba-agent", "running"));
         assertThat(IdentityToolCallback.hasContext()).isFalse();
+    }
+
+    @Test
+    void aStartedRunIsSentAtOnce_aCheckedOneWaitsForTheEndOfTheReply() {
+        mcpAnswers("running", 40, false);
+
+        service.show(answer("{\"id\":1,\"runs\":[{\"run\":79}]}"), CONTEXT);
+        verifyNoInteractions(notificationService);
+
+        service.show(answer("{\"started\":true,\"id\":1,\"run\":80}"), CONTEXT);
+        verify(notificationService).emitPipelineRun(eq(CHAT), argThat(card -> card.run() == 80));
+    }
+
+    @Test
+    void aCheckedRunThatAnEarlierMessageShowsIsUpdatedAtOnce() {
+        PipelineRun bound = stored("running");
+        ReflectionTestUtils.setField(bound, "chatMessageId", UUID.randomUUID());
+        when(repository.findByChatIdAndRepositoryIdAndRunNumber(CHAT, 1, 80)).thenReturn(Optional.of(bound));
+        mcpAnswers("success", 100, false);
+
+        service.show(answer("{\"id\":1,\"runs\":[{\"run\":80}]}"), CONTEXT);
+
+        verify(notificationService).emitPipelineRun(eq(CHAT), argThat(card -> "success".equals(card.state())));
+    }
+
+    @Test
+    void startingADeployDropsTheEndedRunsCheckedInTheSameReply() {
+        PipelineRun ended = stored("success");
+        when(repository.findByChatIdAndChatMessageIdIsNull(CHAT)).thenReturn(List.of(ended, stored("running")));
+        mcpAnswers("running", 40, false);
+
+        service.show(answer("{\"id\":1,\"runs\":[{\"run\":80}]}"), CONTEXT);
+        verify(repository, never()).deleteAll(any());
+
+        service.show(answer("{\"started\":true,\"id\":1,\"run\":81}"), CONTEXT);
+        verify(repository).deleteAll(List.of(ended));
     }
 
     @Test
@@ -105,7 +145,7 @@ class PipelineRunProgressServiceTest {
 
         service.show(answer("{\"id\":1,\"runs\":[{\"run\":80},{\"run\":79}]}"), CONTEXT);
 
-        verify(notificationService, times(2)).emitPipelineRun(any(), any());
+        verify(repository, times(2)).save(any());
     }
 
     @Test

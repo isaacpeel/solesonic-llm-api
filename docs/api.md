@@ -2491,7 +2491,9 @@ data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer 
 ## Deploy Runs
 
 When a deploy tool answers with a Woodpecker run (it started one, found one running, or was asked for a status), the run is
-stored and sent as a `CUSTOM` event with `name: "pipeline"`. Every `ChatMessage` has a `pipelineRuns` array. A chat has one
+stored. A started run is sent at once as a `CUSTOM` event with `name: "pipeline"`, and so is a run that an earlier message
+already shows. Any other run comes with `RUN_FINISHED`, unless it has ended and the same reply goes on to start a deploy: then
+it is dropped, and only the new deploy is shown. Every `ChatMessage` has a `pipelineRuns` array. A chat has one
 entry per run, on the turn that first named it. There is no endpoint that starts a deploy.
 
 - **`GET /pipeline-runs/{pipelineRunId}/metadata`** — the reference with its latest state, for polling. Never cached. While the

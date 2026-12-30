@@ -42,6 +42,16 @@ public class PipelineRunService {
         return pipelineRunRepository.save(pipelineRun).summary();
     }
 
+    /** Drops the ended runs that the reply being written has only checked: it starts a deploy, whose card is the one to show. */
+    @Transactional
+    public void dropChecked(UUID chatId) {
+        List<PipelineRun> checked = pipelineRunRepository.findByChatIdAndChatMessageIdIsNull(chatId).stream()
+                .filter(pipelineRun -> !pipelineRun.isActive())
+                .toList();
+
+        pipelineRunRepository.deleteAll(checked);
+    }
+
     /** Reads the row again: it may have been bound to its message while the run was being read. */
     @Transactional
     public PipelineRunSummary update(UUID pipelineRunId, UUID userId, PipelineRunProgress latest) {

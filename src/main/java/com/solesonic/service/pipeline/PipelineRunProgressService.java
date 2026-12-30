@@ -79,6 +79,8 @@ public class PipelineRunProgressService {
 
     /**
      * Shows a card in the chat for every run that a deploy tool's answer names. Never throws: the answer itself matters more.
+     * The card of a run that was only checked comes with the end of the reply, because a deploy started later in the same
+     * reply drops it. A card that an earlier message already has is updated at once.
      */
     public Shown show(String toolAnswer, Map<String, Object> toolContext) {
         if (!(toolContext.get(USER_ID) instanceof UUID userId) || !(toolContext.get(CHAT_ID) instanceof UUID chatId)
@@ -96,7 +98,16 @@ public class PipelineRunProgressService {
                     Optional<PipelineRunProgress> latest = read(answer.id(), number, userToken);
 
                     if (latest.isPresent()) {
-                        notificationService.emitPipelineRun(chatId, pipelineRunService.record(userId, chatId, latest.get()));
+                        if (answer.started()) {
+                            pipelineRunService.dropChecked(chatId);
+                        }
+
+                        PipelineRunSummary card = pipelineRunService.record(userId, chatId, latest.get());
+
+                        if (answer.started() || card.chatMessageId() != null) {
+                            notificationService.emitPipelineRun(chatId, card);
+                        }
+
                         shown = answer.started() ? Shown.STARTED : Shown.CARD;
                     }
                 }
