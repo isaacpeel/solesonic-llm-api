@@ -44,9 +44,17 @@ public class PipelineRunProgressService {
     private record ToolText(String text) {
     }
 
+    /** What a deploy tool's answer put on screen. */
+    public enum Shown {
+        NOTHING,
+        CARD,
+        /** The card of a deploy that this answer started: all there is to say about it. */
+        STARTED
+    }
+
     /** The parts that name runs in the answers of both deploy tools: a start names one, a status lists several. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record DeployAnswer(long id, Long run, List<RunNumber> runs) {
+    private record DeployAnswer(boolean started, long id, Long run, List<RunNumber> runs) {
         private List<Long> numbers() {
             return run != null ? List.of(run) : Stream.ofNullable(runs).flatMap(List::stream).map(RunNumber::run).toList();
         }
@@ -71,16 +79,14 @@ public class PipelineRunProgressService {
 
     /**
      * Shows a card in the chat for every run that a deploy tool's answer names. Never throws: the answer itself matters more.
-     *
-     * @return whether the chat shows at least one
      */
-    public boolean show(String toolAnswer, Map<String, Object> toolContext) {
+    public Shown show(String toolAnswer, Map<String, Object> toolContext) {
         if (!(toolContext.get(USER_ID) instanceof UUID userId) || !(toolContext.get(CHAT_ID) instanceof UUID chatId)
                 || !(toolContext.get(USER_TOKEN) instanceof String userToken)) {
-            return false;
+            return Shown.NOTHING;
         }
 
-        boolean shown = false;
+        Shown shown = Shown.NOTHING;
 
         try {
             for (ToolText toolText : jsonMapper.readValue(toolAnswer, TOOL_TEXTS)) {
@@ -91,7 +97,7 @@ public class PipelineRunProgressService {
 
                     if (latest.isPresent()) {
                         notificationService.emitPipelineRun(chatId, pipelineRunService.record(userId, chatId, latest.get()));
-                        shown = true;
+                        shown = answer.started() ? Shown.STARTED : Shown.CARD;
                     }
                 }
             }

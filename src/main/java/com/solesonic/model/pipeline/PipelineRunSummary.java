@@ -8,12 +8,13 @@ import java.util.UUID;
  * A deploy run and its state: the chat turn's reference, the side-channel {@code pipeline} event and the status the client
  * polls.
  *
+ * @param repositoryId the pipeline's id, which is its Woodpecker repository ID
  * @param state    Woodpecker's own: created, pending, running or blocked while it goes on, then success, failure, killed,
  *                 canceled, skipped, error or declined
  * @param activity what the run is doing, or was doing when it failed; null when it succeeded
  * @param agents   each agent's own state; null for a pipeline without agents
  */
-public record PipelineRunSummary(UUID pipelineRunId, UUID chatId, UUID chatMessageId, String name, long run, String state,
+public record PipelineRunSummary(UUID pipelineRunId, UUID chatId, UUID chatMessageId, long repositoryId, String name, long run, String state,
                                  int progress, String activity, List<PipelineAgentState> agents, String branch,
                                  String commit, String url, ZonedDateTime started, ZonedDateTime finished) {
 }

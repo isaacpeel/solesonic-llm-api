@@ -2498,7 +2498,9 @@ entry per run, on the turn that first named it. There is no endpoint that starts
   run goes on it is read anew from the MCP server (`woodpecker_get_run`) as the caller, who needs `mcp-deploy-admin`; when
   that fails, the answer is the state last read. `404` for another user's run.
 
-A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, name, run, state, progress, activity, agents[] { name, state },
+The turn that starts a deploy ends with its card: its message has no text, and the model isn't called after the tool.
+
+A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, repositoryId, name, run, state, progress, activity, agents[] { name, state },
 branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
 goes on, then `success`, `failure`, `killed`, `canceled`, `skipped`, `error` or `declined`. `progress` is the share of the
 run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`.

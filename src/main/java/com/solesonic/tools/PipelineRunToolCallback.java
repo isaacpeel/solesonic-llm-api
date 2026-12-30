@@ -8,14 +8,18 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
+import java.util.List;
+
 /**
- * Shows the runs that a deploy tool answers with as progress cards in the chat, and tells the model so.
+ * Shows the runs that a deploy tool answers with as progress cards in the chat. The card of a deploy that was just started
+ * says all there is to say, so it ends the reply and the model writes nothing ({@link LiveAnswer}). For any other answer the
+ * model is told about the card.
  */
 public class PipelineRunToolCallback implements ToolCallback {
 
     static final String NOTE = System.lineSeparator() + System.lineSeparator()
-            + "The user sees a card in this chat with the live progress of this run and each agent's state. Reply in a sentence "
-            + "or two, and don't list the agents' states. Don't wait for the run or check it again in this reply: the card does. If the "
+            + "The user sees a card in this chat with the live progress of this run, its number, id, branch, commit and times, and "
+            + "each agent's state. Reply in a sentence, and repeat none of that. Don't wait for the run or check it again in this reply: the card does. If the "
             + "user asked for more deploys after this one, say which is next and that they can ask for it when the card says this one "
             + "is finished.";
 
@@ -57,6 +61,17 @@ public class PipelineRunToolCallback implements ToolCallback {
     public String call(@NonNull String toolInput, @Nullable ToolContext toolContext) {
         String answer = delegate.call(toolInput, toolContext);
 
-        return toolContext != null && pipelineRunProgressService.show(answer, toolContext.getContext()) ? answer + NOTE : answer;
+        if (toolContext == null) {
+            return answer;
+        }
+
+        PipelineRunProgressService.Shown shown = pipelineRunProgressService.show(answer, toolContext.getContext());
+        LiveAnswer liveAnswer = LiveAnswer.openIn(toolContext);
+
+        if (shown == PipelineRunProgressService.Shown.STARTED && liveAnswer != null) {
+            liveAnswer.finish(List.of());
+        }
+
+        return shown == PipelineRunProgressService.Shown.NOTHING ? answer : answer + NOTE;
     }
 }

@@ -7,6 +7,7 @@ import com.solesonic.model.pipeline.PipelineRunProgress;
 import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.repository.pipeline.PipelineRunRepository;
 import com.solesonic.service.chat.events.NotificationService;
+import com.solesonic.service.pipeline.PipelineRunProgressService.Shown;
 import com.solesonic.tools.PipelineRunToolCallback;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -88,7 +89,7 @@ class PipelineRunProgressServiceTest {
     void aRunNamedByEitherDeployToolGetsACard(String json) {
         mcpAnswers("running", 40, false);
 
-        assertThat(service.show(answer(json), CONTEXT)).isTrue();
+        assertThat(service.show(answer(json), CONTEXT)).isEqualTo(json.contains("\"started\":true") ? Shown.STARTED : Shown.CARD);
 
         ArgumentCaptor<PipelineRunSummary> shown = ArgumentCaptor.captor();
         verify(notificationService).emitPipelineRun(org.mockito.ArgumentMatchers.eq(CHAT), shown.capture());
@@ -122,13 +123,13 @@ class PipelineRunProgressServiceTest {
     @ParameterizedTest
     @ValueSource(strings = {"{\"started\":false,\"id\":1,\"message\":\"Not approved\"}", "{\"id\":1,\"runs\":[]}", "not json"})
     void anAnswerWithoutARunShowsNothingAndNeverFails(String json) {
-        assertThat(service.show(answer(json), CONTEXT)).isFalse();
+        assertThat(service.show(answer(json), CONTEXT)).isEqualTo(Shown.NOTHING);
         verifyNoInteractions(mcpSyncClient, notificationService);
     }
 
     @Test
     void withoutAUserOrChatNothingIsShown() {
-        assertThat(service.show(answer("{\"id\":1,\"run\":80}"), Map.of("chatId", CHAT))).isFalse();
+        assertThat(service.show(answer("{\"id\":1,\"run\":80}"), Map.of("chatId", CHAT))).isEqualTo(Shown.NOTHING);
         verifyNoInteractions(mcpSyncClient);
     }
 
@@ -188,10 +189,11 @@ class PipelineRunProgressServiceTest {
         ToolContext context = new ToolContext(CONTEXT);
         when(tool.call("{}", context)).thenReturn("answer");
         PipelineRunToolCallback callback = new PipelineRunToolCallback(tool, progress);
+        when(progress.show("answer", CONTEXT)).thenReturn(Shown.NOTHING);
 
         assertThat(callback.call("{}", context)).isEqualTo("answer");
 
-        when(progress.show("answer", CONTEXT)).thenReturn(true);
+        when(progress.show("answer", CONTEXT)).thenReturn(Shown.CARD);
         assertThat(callback.call("{}", context)).startsWith("answer").contains("live progress");
     }
 }

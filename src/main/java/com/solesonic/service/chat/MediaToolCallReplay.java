@@ -4,10 +4,13 @@ import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.model.model3d.Model3dStatus;
+import com.solesonic.model.pipeline.PipelineAgentState;
+import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.video.VideoStatus;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -40,6 +43,10 @@ public class MediaToolCallReplay {
             + "You cannot see it.";
     private static final String VIDEO_RESULT = "Video generation was started and the video is displayed to the user when "
             + "it is ready. You cannot see it.";
+    //A status call, not a start: the history must not read as a pattern of starting deploys.
+    private static final String GET_PIPELINE_STATUS = "woodpecker_get_pipeline_status";
+    private static final String PIPELINE_RESULT = "Run %d of the deploy pipeline %s is shown to the user as a card that stays up to "
+            + "date. Its state when last read: %s.";
     private static final String VIDEO_FAILED = "The video could not be generated.";
     private static final String MODEL_3D_RESULT = "The 3D model was started and is displayed to the user with its files when it is "
             + "ready. You cannot see it.";
@@ -48,15 +55,18 @@ public class MediaToolCallReplay {
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
     private final Generated3dModelService generated3dModelService;
+    private final PipelineRunService pipelineRunService;
     private final JsonMapper jsonMapper;
 
     public MediaToolCallReplay(GeneratedImageService generatedImageService,
                                GeneratedVideoService generatedVideoService,
                                Generated3dModelService generated3dModelService,
+                               PipelineRunService pipelineRunService,
                                JsonMapper jsonMapper) {
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
         this.generated3dModelService = generated3dModelService;
+        this.pipelineRunService = pipelineRunService;
         this.jsonMapper = jsonMapper;
     }
 
@@ -95,6 +105,15 @@ public class MediaToolCallReplay {
                             model.status() == Model3dStatus.FAILED ? MODEL_3D_FAILED : MODEL_3D_RESULT));
         }
 
+        for (PipelineRunSummary run : pipelineRunService.forChat(chatId)) {
+            List<String> agents = run.agents() == null ? null : run.agents().stream().map(PipelineAgentState::name).toList();
+
+            callsByMessageId.computeIfAbsent(run.chatMessageId(), _ -> new ArrayList<>())
+                    .add(new Call(run.pipelineRunId(), GET_PIPELINE_STATUS,
+                            jsonMapper.writeValueAsString(new PipelineArguments(run.name(), agents)),
+                            PIPELINE_RESULT.formatted(run.run(), run.name(), run.state())));
+        }
+
         Map<UUID, List<Message>> messagesByMessageId = new HashMap<>();
         callsByMessageId.forEach((messageId, calls) -> messagesByMessageId.put(messageId, messages(calls)));
 
@@ -119,6 +138,10 @@ public class MediaToolCallReplay {
     }
 
     private record Call(UUID id, String name, String arguments, String result) {
+    }
+
+    /** The parameters of the MCP server's {@code woodpecker_get_pipeline_status}. */
+    private record PipelineArguments(String pipeline, List<String> agents) {
     }
 
     /** The parameters of {@code ImageGenerationTool.generateImage}. */

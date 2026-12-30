@@ -40,6 +40,9 @@ class MediaToolCallReplayTest {
     @Mock
     private Generated3dModelService generated3dModelService;
 
+    @Mock
+    private com.solesonic.service.pipeline.PipelineRunService pipelineRunService;
+
     private final UUID chatId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
 
@@ -47,7 +50,7 @@ class MediaToolCallReplayTest {
 
     @BeforeEach
     void setUp() {
-        mediaToolCallReplay = new MediaToolCallReplay(generatedImageService, generatedVideoService, generated3dModelService, JsonMapper.builder().build());
+        mediaToolCallReplay = new MediaToolCallReplay(generatedImageService, generatedVideoService, generated3dModelService, pipelineRunService, JsonMapper.builder().build());
     }
 
     private GeneratedImageSummary image(UUID imageId, String prompt) {
@@ -58,6 +61,17 @@ class MediaToolCallReplayTest {
     private GeneratedVideoSummary video(VideoStatus status) {
         return new GeneratedVideoSummary(UUID.randomUUID(), UUID.randomUUID(), chatId, messageId, null, "a dragon", null, "m",
                 status, 0, null, null, 10, "1x1", null, null, null, ZonedDateTime.now(), null);
+    }
+
+    @Test
+    void aDeployIsReplayedAsAStatusCall_soTheModelKnowsOfItWithoutAnyText() {
+        when(pipelineRunService.forChat(chatId)).thenReturn(List.of(new com.solesonic.model.pipeline.PipelineRunSummary(UUID.randomUUID(),
+                chatId, messageId, 5, "solesonic-llm-ui", 26, "success", 100, null, null, "2.1.0", "abc", "url", null, null)));
+
+        List<Message> messages = mediaToolCallReplay.byMessageId(chatId).get(messageId);
+
+        assertThat(((AssistantMessage) messages.getFirst()).getToolCalls().getFirst().name()).isEqualTo("woodpecker_get_pipeline_status");
+        assertThat(messages.getLast().toString()).contains("Run 26").contains("solesonic-llm-ui").contains("success");
     }
 
     @Test

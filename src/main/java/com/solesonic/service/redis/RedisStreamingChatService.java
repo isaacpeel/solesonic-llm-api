@@ -649,6 +649,11 @@ public class RedisStreamingChatService {
         UUID chatId = turn.chatId();
 
         return Mono.fromCallable(() -> {
+                    //A reply without text isn't saved by the chat memory, but its cards need a message.
+                    if (pipelineRunService.hasUnbound(chatId) && chatMessageService.assistantMessageId(chatId, turn.started()) == null) {
+                        databaseChatMemory.addCards(chatId, content);
+                    }
+
                     saveTraceId(turn);
 
                     return new CompletedTurn(

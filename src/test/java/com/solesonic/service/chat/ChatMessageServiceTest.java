@@ -486,6 +486,15 @@ class ChatMessageServiceTest {
     }
 
     @Test
+    void findByChatIdReplaysAReplyThatWasOnlyACardAsItsCall() {
+        ChatMessage card = chatMessage(MessageType.ASSISTANT, "");
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(chatMessage(MessageType.USER, "Deploy the UI"), card));
+        when(mediaToolCallReplay.byMessageId(chatId)).thenReturn(Map.of(card.getId(), List.of(new AssistantMessage("call"))));
+
+        assertThat(chatMessageService.findByChatId(chatId)).extracting(Message::getText).containsExactly("Deploy the UI", "call");
+    }
+
+    @Test
     void findByChatIdReturnsEmptyForEmptyHistory() {
         when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of());
 

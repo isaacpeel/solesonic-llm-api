@@ -1,5 +1,6 @@
 package com.solesonic.tools;
 
+import com.solesonic.service.pipeline.PipelineRunProgressService;
 import com.solesonic.service.prompt.ChatStreamSupport;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
@@ -131,6 +132,29 @@ class LiveAnswerTest {
 
         assertThat(modelCalls).hasValue(1);
         assertThat(saved()).isEqualTo("Celtics won.");
+    }
+
+    private static PipelineRunToolCallback deployTool(PipelineRunProgressService.Shown shown) {
+        PipelineRunProgressService progress = org.mockito.Mockito.mock(PipelineRunProgressService.class);
+        org.mockito.Mockito.when(progress.show(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(shown);
+        return new PipelineRunToolCallback(tool("deploy", (_, _) -> "{}"), progress);
+    }
+
+    @Test
+    void aStartedDeployEndsTheReplyWithoutAnyText() {
+        StepVerifier.create(turn(new Model("", "deploy"), deployTool(PipelineRunProgressService.Shown.STARTED)))
+                .expectComplete()
+                .verify(Duration.ofSeconds(10));
+
+        assertThat(modelCalls).hasValue(1);
+    }
+
+    @Test
+    void anyOtherAnswerOfADeployToolIsPutIntoWordsByTheModel() {
+        StepVerifier.create(turn(new Model("", "deploy"), deployTool(PipelineRunProgressService.Shown.CARD)))
+                .expectNext("Rewritten.")
+                .expectComplete()
+                .verify(Duration.ofSeconds(10));
     }
 
     @Test

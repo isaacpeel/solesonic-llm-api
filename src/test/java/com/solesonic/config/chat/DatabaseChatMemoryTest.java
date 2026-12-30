@@ -73,6 +73,20 @@ class DatabaseChatMemoryTest {
                 sessionParticipantRepository);
     }
 
+    @Test
+    void aReplyOfOnlyCardsIsSavedWithoutText_andTheCardsAreBoundToIt() {
+        UUID messageId = UUID.randomUUID();
+        when(chatMessageService.save(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            com.solesonic.model.chat.history.ChatMessage saved = call.getArgument(0);
+            saved.setId(messageId);
+            return saved;
+        });
+
+        databaseChatMemory.addCards(CHAT_ID, "");
+
+        org.mockito.Mockito.verify(pipelineRunService).bind(CHAT_ID, messageId);
+    }
+
     private static SessionParticipant participant(UUID userId, String name, boolean left) {
         SessionParticipant participant = new SessionParticipant();
         participant.setSessionId(SESSION_ID);

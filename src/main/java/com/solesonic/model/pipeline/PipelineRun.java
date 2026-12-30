@@ -101,7 +101,7 @@ public class PipelineRun {
     }
 
     public PipelineRunSummary summary() {
-        return new PipelineRunSummary(id, chatId, chatMessageId, name, runNumber, state, progress, activity, agents, branch,
+        return new PipelineRunSummary(id, chatId, chatMessageId, repositoryId, name, runNumber, state, progress, activity, agents, branch,
                 commitSha, url, started, finished);
     }
 }

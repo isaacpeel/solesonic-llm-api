@@ -73,6 +73,12 @@ public class PipelineRunService {
                 .toList();
     }
 
+    /** Whether a card of this chat still waits for the message it belongs to. */
+    @Transactional(readOnly = true)
+    public boolean hasUnbound(UUID chatId) {
+        return pipelineRunRepository.existsByChatIdAndChatMessageIdIsNull(chatId);
+    }
+
     @Transactional
     public void bind(UUID chatId, UUID chatMessageId) {
         pipelineRunRepository.bind(chatId, chatMessageId);

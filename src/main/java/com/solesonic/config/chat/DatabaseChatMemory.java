@@ -137,6 +137,19 @@ public class DatabaseChatMemory implements ChatMemory {
         }
     }
 
+    /**
+     * Saves a reply that is all cards and perhaps no text, which {@link #add} leaves out, so the cards have a message to
+     * belong to.
+     */
+    public void addCards(UUID chatId, String text) {
+        ChatMessage chatMessage = new ChatMessage();
+        chatMessage.setChatId(chatId);
+        chatMessage.setMessageType(MessageType.ASSISTANT);
+        chatMessage.setMessage(text.strip());
+
+        bindGeneratedImages(chatId, chatMessageService.save(chatMessage).getId());
+    }
+
     @Override
     @NullMarked
     public List<Message> get(String conversationId) {

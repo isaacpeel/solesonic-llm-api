@@ -20,6 +20,8 @@ public interface PipelineRunRepository extends JpaRepository<PipelineRun, UUID> 
 
     List<PipelineRun> findByChatIdAndCreatedGreaterThanEqualOrderByCreatedAsc(UUID chatId, ZonedDateTime since);
 
+    boolean existsByChatIdAndChatMessageIdIsNull(UUID chatId);
+
     void deleteByChatId(UUID chatId);
 
     void deleteByChatMessageId(UUID chatMessageId);

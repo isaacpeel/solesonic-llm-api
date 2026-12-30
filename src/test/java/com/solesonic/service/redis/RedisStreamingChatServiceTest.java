@@ -267,6 +267,26 @@ class RedisStreamingChatServiceTest {
                 .verifyComplete();
     }
 
+    @Test
+    void aReplyThatIsOnlyACardIsSavedForTheCardToBelongTo() {
+        when(pipelineRunService.hasUnbound(CHAT_ID)).thenReturn(true);
+        when(promptService.stream(any(), any(), any(), any())).thenReturn(Flux.empty());
+        runTurn();
+
+        verify(databaseChatMemory).addCards(CHAT_ID, "");
+        assertThat(finishedText()).isEmpty();
+    }
+
+    @Test
+    void aReplyThatIsAlreadySavedIsNotSavedAgainForItsCard() {
+        when(pipelineRunService.hasUnbound(CHAT_ID)).thenReturn(true);
+        when(chatMessageService.assistantMessageId(eq(CHAT_ID), any())).thenReturn(java.util.UUID.randomUUID());
+        modelStreams("Hi");
+        runTurn();
+
+        verify(databaseChatMemory, never()).addCards(any(), any());
+    }
+
     // --- turns cut off by a restart ------------------------------------------------------------------------
 
     private static final RunningTurn INTERRUPTED = new RunningTurn(RUN_ID, CHAT_ID, USER_ID, USER_ID, java.time.ZonedDateTime.now(), null);
