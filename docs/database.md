@@ -358,10 +358,10 @@ values.
 
 ### 3D models — `generated_3d_model` (V3_58)
 
-One row per printable 3D model, written when the job is accepted. `provider_model_id` is the 3D service's id for the
-job; the poller works through the rows that are `QUEUED` or `IN_PROGRESS`. `chat_message_id` is null until the
-assistant message is written, as in `generated_image`. The files are on disk, not in the table
-(`MODEL3D_STORAGE_DIRECTORY`), and `DELETE /chats/{chatId}` removes both. Deleting a row in SQL leaves its files.
+One row per printable 3D model, saying which user, chat and message it belongs to, under the id that `solesonic-3d-generation` knows it by. That
+service keeps the model itself. `chat_message_id` is null until the assistant message is written, as in `generated_image`. `DELETE /chats/{chatId}`
+removes the rows and has the service delete the models. The columns for the kind, prompt, state and size are left over from before V3_65 and
+are empty in new rows.
 
 ### Deploy runs — `pipeline_run` (V3_64)
 

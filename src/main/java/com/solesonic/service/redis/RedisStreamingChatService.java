@@ -40,7 +40,6 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.config.interest.InChatOfferSettings;
@@ -732,7 +731,7 @@ public class RedisStreamingChatService {
      */
     private record CompletedTurn(List<GeneratedImageSummary> generatedImages,
                                  List<GeneratedVideoSummary> generatedVideos,
-                                 List<Generated3dModelSummary> generated3dModels,
+                                 List<Map<String, Object>> generated3dModels,
                                  List<PipelineRunSummary> pipelineRuns,
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,

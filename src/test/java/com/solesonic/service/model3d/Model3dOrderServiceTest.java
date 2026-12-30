@@ -1,26 +1,35 @@
 package com.solesonic.service.model3d;
 
-import com.solesonic.exception.model3d.Model3dGenerationException;
+import com.solesonic.exception.model3d.Model3dServiceException;
 import com.solesonic.model.a2a.A2AModel3dOrder;
+import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.chat.history.ChatMessage;
-import com.solesonic.model.model3d.Generated3dModelSummary;
-import com.solesonic.model.model3d.Model3dErrorCode;
-import com.solesonic.model.model3d.Model3dKind;
+import com.solesonic.model.llm.LlmApiKey;
 import com.solesonic.service.chat.ChatMessageService;
+import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.chat.events.NotificationService;
+import com.solesonic.service.image.ReferenceImageResolver;
+import com.solesonic.service.llm.UserLlmKeyService;
+import com.solesonic.service.user.UserProfileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -31,15 +40,16 @@ class Model3dOrderServiceTest {
 
     private final UUID chatId = UUID.randomUUID();
     private final UUID userId = UUID.randomUUID();
-    private final UUID pictureId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
-    private final A2AModel3dOrder order = new A2AModel3dOrder(Model3dKind.SCULPT,
-            List.of(new A2AModel3dOrder.Piece("Dog", "The dog")), 60, List.of(pictureId));
-    private final A2AModel3dOrder box = new A2AModel3dOrder(Model3dKind.PART,
-            List.of(new A2AModel3dOrder.Piece("Box", "Box: open"), new A2AModel3dOrder.Piece("Lid", "Lid: flat")), null, List.of());
+    private final UUID orderId = UUID.randomUUID();
+    private final Model3dServiceClient.Piece box = new Model3dServiceClient.Piece(UUID.randomUUID(), "solesonic-3d-part");
+    private final Model3dServiceClient.Piece lid = new Model3dServiceClient.Piece(UUID.randomUUID(), "solesonic-3d-part");
+    private final Map<String, Object> design = Map.of("kind", "part", "pieces", List.of(Map.of("name", "Box"), Map.of("name", "Lid")));
+    private final A2AModel3dOrder order = new A2AModel3dOrder(design, List.of(), null);
+    private final LlmApiKey llmApiKey = mock(LlmApiKey.class);
 
     @Mock
-    private Model3dGenerationService model3dGenerationService;
+    private Model3dServiceClient model3dServiceClient;
 
     @Mock
     private Generated3dModelService generated3dModelService;
@@ -49,6 +59,18 @@ class Model3dOrderServiceTest {
 
     @Mock
     private ChatMessageService chatMessageService;
+
+    @Mock
+    private ChatAttachmentService chatAttachmentService;
+
+    @Mock
+    private ReferenceImageResolver referenceImageResolver;
+
+    @Mock
+    private UserProfileService userProfileService;
+
+    @Mock
+    private UserLlmKeyService userLlmKeyService;
 
     @InjectMocks
     private Model3dOrderService model3dOrderService;
@@ -60,85 +82,88 @@ class Model3dOrderServiceTest {
             chatMessage.setId(messageId);
             return chatMessage;
         });
+        lenient().when(userLlmKeyService.requireKey(userId)).thenReturn(llmApiKey);
+        lenient().when(userProfileService.username(userId)).thenReturn(Optional.of("ada"));
+        lenient().when(model3dServiceClient.order(any())).thenReturn(new Model3dServiceClient.Order(orderId, List.of(box, lid)));
     }
 
     @Test
-    void anOrderedModelIsShownAndBoundToTheReply() {
-        Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startPiece(Model3dKind.SCULPT, "The dog", 60, List.of(pictureId), userId, chatId, 0)).thenReturn(started(summary, 1, 1));
+    void everyPieceIsStartedOnTheUsersKeyThenShownAndBoundToTheServicesReply() {
+        List<UUID> started = List.of(box.modelId(), lid.modelId());
+        Map<String, Object> summary = Map.of("modelId", box.modelId().toString());
+        when(model3dServiceClient.orderState(orderId)).thenReturn(new Model3dServiceClient.OrderState(started, "On it."));
+        when(generated3dModelService.summariesOf(started)).thenReturn(List.of(summary));
 
-        assertThat(model3dOrderService.start(chatId, userId, order))
-                .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.SCULPT_STARTED));
+        assertThat(model3dOrderService.start(chatId, userId, order)).isEqualTo(new Model3dOrderService.Result(true, "On it."));
 
+        verify(model3dServiceClient).order(new Model3dServiceClient.OrderRequest(userId, "ada", chatId, design, List.of()));
+        verify(model3dServiceClient).start(box, "ada", llmApiKey);
+        verify(model3dServiceClient).start(lid, "ada", llmApiKey);
+        verify(generated3dModelService).record(userId, chatId, started);
         verify(notificationService).emitGenerated3dModel(chatId, summary);
         verify(generated3dModelService).bind(chatId, messageId);
     }
 
     @Test
-    void aChangeStartsFromTheModelItNames() {
+    void theFilesItNamesGoAlong() {
+        UUID pictureId = UUID.randomUUID();
         UUID sourceId = UUID.randomUUID();
-        Generated3dModelSummary summary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startEdit("Remove the cord", sourceId, null, List.of(pictureId), userId, chatId)).thenReturn(started(summary, 1, 1));
+        ChatAttachment picture = attachment(pictureId, "image/png");
+        ChatAttachment source = attachment(sourceId, "model/stl");
+        when(referenceImageResolver.usableAttachments(userId, List.of(pictureId))).thenReturn(List.of(picture));
+        when(chatAttachmentService.attachments(userId, Set.of(sourceId))).thenReturn(List.of(source));
+        when(model3dServiceClient.orderState(orderId)).thenReturn(new Model3dServiceClient.OrderState(List.of(), "No."));
 
-        assertThat(model3dOrderService.start(chatId, userId, new A2AModel3dOrder(null,
-                List.of(new A2AModel3dOrder.Piece("Rest", "Remove the cord")), null, List.of(pictureId), sourceId, null)))
-                .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.EDIT_STARTED));
+        model3dOrderService.start(chatId, userId, new A2AModel3dOrder(design, List.of(pictureId), sourceId));
 
-        verify(notificationService).emitGenerated3dModel(chatId, summary);
-        verify(generated3dModelService).bind(chatId, messageId);
+        ArgumentCaptor<Model3dServiceClient.OrderRequest> request = ArgumentCaptor.forClass(Model3dServiceClient.OrderRequest.class);
+        verify(model3dServiceClient).order(request.capture());
+        assertThat(request.getValue().attachments()).extracting(Model3dServiceClient.Attachment::id, Model3dServiceClient.Attachment::contentType)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(pictureId, "image/png"), org.assertj.core.groups.Tuple.tuple(sourceId, "model/stl"));
     }
 
     @Test
-    void everyPieceOfADesignIsStartedAndShown() {
-        Generated3dModelSummary boxSummary = mock(Generated3dModelSummary.class);
-        Generated3dModelSummary lidSummary = mock(Generated3dModelSummary.class);
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0)).thenReturn(started(boxSummary, 1, 1));
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1)).thenReturn(started(lidSummary, 1, 1));
-
-        assertThat(model3dOrderService.start(chatId, userId, box))
-                .isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.PIECES_STARTED.formatted(2, "1. Box\n2. Lid")));
-
-        verify(notificationService).emitGenerated3dModel(chatId, boxSummary);
-        verify(notificationService).emitGenerated3dModel(chatId, lidSummary);
-        verify(generated3dModelService).bind(chatId, messageId);
-    }
-
-    @Test
-    void aPieceThatCouldNotBeStartedIsNamedAndTheOthersAreKept() {
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Box: open", null, List.of(), userId, chatId, 0))
-                .thenReturn(started(mock(Generated3dModelSummary.class), 0, 0));
-        when(model3dGenerationService.startPiece(Model3dKind.PART, "Lid: flat", null, List.of(), userId, chatId, 1))
-                .thenThrow(new Model3dGenerationException(Model3dErrorCode.BACKEND_UNAVAILABLE));
-
-        Model3dOrderService.Result result = model3dOrderService.start(chatId, userId, box);
-
-        assertThat(result.started()).isTrue();
-        assertThat(result.reply()).startsWith(Model3dOrderService.PIECES_STARTED.formatted(1, "1. Box"))
-                .endsWith(Model3dOrderService.PIECES_NOT_STARTED.formatted("1. Lid", Model3dErrorCode.BACKEND_UNAVAILABLE.userMessage()));
-        verify(generated3dModelService).bind(chatId, messageId);
-    }
-
-    @Test
-    void theReplySaysWhenNotEveryPictureIsUsed() {
-        when(model3dGenerationService.startPiece(any(), any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(started(mock(Generated3dModelSummary.class), 3, 1));
-
-        assertThat(model3dOrderService.start(chatId, userId, order).reply())
-                .startsWith(Model3dOrderService.SCULPT_STARTED).contains("1 of the 3 pictures is used");
-    }
-
-    private static Model3dGenerationService.Started started(Generated3dModelSummary summary, int attachedPictures, int usedPictures) {
-        return new Model3dGenerationService.Started(summary, attachedPictures, usedPictures);
-    }
-
-    @Test
-    void aRefusedOrderSaysWhy() {
-        when(model3dGenerationService.startPiece(any(), any(), any(), any(), any(), any(), anyInt()))
-                .thenThrow(new Model3dGenerationException(Model3dErrorCode.RATE_LIMITED));
+    void aRefusedOrderSaysWhyAndNothingIsStarted() {
+        when(model3dServiceClient.order(any())).thenThrow(new Model3dServiceException("400", "Those pictures show different objects.", null));
 
         assertThat(model3dOrderService.start(chatId, userId, order))
-                .isEqualTo(new Model3dOrderService.Result(false, Model3dErrorCode.RATE_LIMITED.userMessage()));
+                .isEqualTo(new Model3dOrderService.Result(false, "Those pictures show different objects."));
 
+        verify(model3dServiceClient, never()).start(any(), any(), any());
         verify(generated3dModelService, never()).bind(any(), any());
+    }
+
+    @Test
+    void aPieceThatCannotBeStartedStopsTheRest() {
+        doThrow(new Model3dServiceException("402", null, null)).when(model3dServiceClient).start(eq(box), any(), any());
+        when(model3dServiceClient.orderState(orderId)).thenReturn(new Model3dServiceClient.OrderState(List.of(), "Not started."));
+
+        assertThat(model3dOrderService.start(chatId, userId, order)).isEqualTo(new Model3dOrderService.Result(false, "Not started."));
+
+        verify(model3dServiceClient, never()).start(eq(lid), any(), any());
+    }
+
+    @Test
+    void piecesThatWereStartedAreKeptWhenTheServiceCannotSayMore() {
+        when(model3dServiceClient.orderState(orderId)).thenThrow(new Model3dServiceException("down", null, null));
+
+        assertThat(model3dOrderService.start(chatId, userId, order)).isEqualTo(new Model3dOrderService.Result(true, Model3dOrderService.STARTED));
+
+        verify(generated3dModelService).record(userId, chatId, List.of(box.modelId(), lid.modelId()));
+    }
+
+    @Test
+    void anUnexpectedFailureIsAPlainNo() {
+        when(userLlmKeyService.requireKey(userId)).thenThrow(new IllegalStateException("no key"));
+
+        assertThat(model3dOrderService.start(chatId, userId, order)).isEqualTo(new Model3dOrderService.Result(false, Model3dOrderService.NOT_STARTED));
+    }
+
+    private static ChatAttachment attachment(UUID id, String contentType) {
+        ChatAttachment chatAttachment = new ChatAttachment();
+        chatAttachment.setId(id);
+        chatAttachment.setContentType(contentType);
+        chatAttachment.setFileData(new byte[]{1});
+        return chatAttachment;
     }
 }

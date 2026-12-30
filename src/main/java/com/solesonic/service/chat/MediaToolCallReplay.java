@@ -1,15 +1,11 @@
 package com.solesonic.service.chat;
 
 import com.solesonic.model.image.GeneratedImageSummary;
-import com.solesonic.model.model3d.Generated3dModelSummary;
-import com.solesonic.model.model3d.Model3dKind;
-import com.solesonic.model.model3d.Model3dStatus;
 import com.solesonic.model.pipeline.PipelineAgentState;
 import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.video.VideoStatus;
 import com.solesonic.service.image.GeneratedImageService;
-import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -27,13 +23,12 @@ import java.util.Set;
 import java.util.UUID;
 
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
-import static com.solesonic.tools.Model3dGenerationTool.GENERATE_3D_MODEL;
 import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 
 /**
- * The image, video and 3D model tool calls of a chat's earlier turns, as the messages the model saw when it made them.
+ * The image and video tool calls of a chat's earlier turns, as the messages the model saw when it made them.
  * <p>
- * Rebuilt from the stored images, videos and models, not from the message's tool log: the log's arguments are cut short for
+ * Rebuilt from the stored images and videos, not from the message's tool log: the log's arguments are cut short for
  * display, so they are not always valid JSON, and a stored image is proof that the call worked. A call that produced
  * nothing is not replayed; the reply that followed it says so.
  */
@@ -48,24 +43,18 @@ public class MediaToolCallReplay {
     private static final String PIPELINE_RESULT = "Run %d of the deploy pipeline %s is shown to the user as a card that stays up to "
             + "date. Its state when last read: %s.";
     private static final String VIDEO_FAILED = "The video could not be generated.";
-    private static final String MODEL_3D_RESULT = "The 3D model was started and is displayed to the user with its files when it is "
-            + "ready. You cannot see it.";
-    private static final String MODEL_3D_FAILED = "The 3D model could not be generated.";
 
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
-    private final Generated3dModelService generated3dModelService;
     private final PipelineRunService pipelineRunService;
     private final JsonMapper jsonMapper;
 
     public MediaToolCallReplay(GeneratedImageService generatedImageService,
                                GeneratedVideoService generatedVideoService,
-                               Generated3dModelService generated3dModelService,
                                PipelineRunService pipelineRunService,
                                JsonMapper jsonMapper) {
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
-        this.generated3dModelService = generated3dModelService;
         this.pipelineRunService = pipelineRunService;
         this.jsonMapper = jsonMapper;
     }
@@ -95,14 +84,6 @@ public class MediaToolCallReplay {
             callsByMessageId.computeIfAbsent(video.chatMessageId(), _ -> new ArrayList<>())
                     .add(new Call(video.videoId(), GENERATE_VIDEO, arguments,
                             video.status() == VideoStatus.FAILED ? VIDEO_FAILED : VIDEO_RESULT));
-        }
-
-        for (Generated3dModelSummary model : generated3dModelService.forChat(chatId)) {
-            String arguments = jsonMapper.writeValueAsString(new Model3dArguments(model.kind(), model.prompt()));
-
-            callsByMessageId.computeIfAbsent(model.chatMessageId(), _ -> new ArrayList<>())
-                    .add(new Call(model.modelId(), GENERATE_3D_MODEL, arguments,
-                            model.status() == Model3dStatus.FAILED ? MODEL_3D_FAILED : MODEL_3D_RESULT));
         }
 
         for (PipelineRunSummary run : pipelineRunService.forChat(chatId)) {
@@ -150,9 +131,5 @@ public class MediaToolCallReplay {
 
     /** The parameters of {@code VideoGenerationTool.generateVideo}. */
     private record VideoArguments(String prompt, int seconds) {
-    }
-
-    /** The parameters of {@code Model3dGenerationTool.generate3dModel}. */
-    private record Model3dArguments(Model3dKind kind, String prompt) {
     }
 }

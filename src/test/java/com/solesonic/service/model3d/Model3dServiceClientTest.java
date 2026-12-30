@@ -1,168 +1,173 @@
 package com.solesonic.service.model3d;
 
-import com.solesonic.exception.model3d.Model3dGenerationException;
+import com.solesonic.api.model3d.Model3dController;
+import com.solesonic.exception.model3d.Model3dServiceException;
 import com.solesonic.model.llm.LlmApiKey;
-import com.solesonic.model.model3d.Model3dErrorCode;
-import com.solesonic.model.model3d.Model3dFormat;
-import com.solesonic.model.model3d.Model3dKind;
-import com.solesonic.model.model3d.Model3dStatus;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+/**
+ * The client, and the controller that passes a user's request on, against a stand-in for the service in this process.
+ */
 class Model3dServiceClientTest {
 
-    private static final UUID ID = UUID.fromString("00000000-0000-0000-0000-0000000000d1");
-    private static final UUID PICTURES_ID = UUID.fromString("00000000-0000-0000-0000-0000000000d2");
+    private record Request(String method, String uri, String authorization, String body) {
+    }
 
-    private HttpServer httpServer;
+    private final UUID id = UUID.randomUUID();
+    private final List<Request> requests = new ArrayList<>();
+    private HttpServer server;
     private Model3dServiceClient model3dServiceClient;
-    private String request;
-    private String authorization;
-    private String body;
     private int status = 200;
-    private String answer = "";
-
-    @TempDir
-    private Path tempDir;
+    private String answer = "{}";
 
     @BeforeEach
     void setUp() throws IOException {
-        httpServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        httpServer.createContext("/", exchange -> {
-            request = exchange.getRequestMethod() + " " + exchange.getRequestURI();
-            authorization = exchange.getRequestHeaders().getFirst("Authorization");
-            body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            requests.add(new Request(exchange.getRequestMethod(), exchange.getRequestURI().toString(),
+                    exchange.getRequestHeaders().getFirst("Authorization"), new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            byte[] body = answer.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
-            exchange.getResponseBody().write(bytes);
+            exchange.getResponseHeaders().add("Cache-Control", "no-store");
+            exchange.getResponseHeaders().add("X-Internal", "yes");
+            exchange.sendResponseHeaders(status, status == 204 ? -1 : body.length);
+
+            if (status != 204) {
+                exchange.getResponseBody().write(body);
+            }
+
             exchange.close();
         });
-        httpServer.start();
-        model3dServiceClient = new Model3dServiceClient(RestClient.builder(), "http://localhost:" + httpServer.getAddress().getPort(),
-                "secret", "http://localhost:" + httpServer.getAddress().getPort() + "/v1", Duration.ofSeconds(5));
+        server.start();
+
+        String uri = "http://localhost:" + server.getAddress().getPort();
+        model3dServiceClient = new Model3dServiceClient(RestClient.builder(), uri, "shared", uri + "/litellm", Duration.ofSeconds(5));
     }
 
     @AfterEach
     void tearDown() {
-        httpServer.stop(0);
+        server.stop(0);
     }
 
     @Test
-    void createsAJobThroughLiteLlmAsAnImageOnTheUsersKey() {
-        answer = """
-                {"created": 1, "data": [{"url": "%s", "b64_json": null}]}""".formatted(ID);
+    void anOrderGoesToTheServiceAndItsFilesAsBase64() {
+        answer = "{\"id\": \"%s\", \"pieces\": [{\"modelId\": \"%s\", \"model\": \"solesonic-3d-part\"}]}".formatted(id, id);
 
-        Model3dServiceClient.ProviderModel providerModel =
-                model3dServiceClient.create(Model3dKind.SCULPT, "a dragón", 120, PICTURES_ID, "ada", new LlmApiKey("sk-ada"));
+        Model3dServiceClient.Order order = model3dServiceClient.order(new Model3dServiceClient.OrderRequest(id, "ada", id, Map.of("kind", "part"),
+                List.of(new Model3dServiceClient.Attachment(id, "image/png", new byte[]{1, 2, 3}))));
 
-        assertThat(providerModel.id()).isEqualTo(ID);
-        assertThat(providerModel.modelStatus()).isEqualTo(Model3dStatus.QUEUED);
-        assertThat(request).isEqualTo("POST /v1/images/generations");
-        assertThat(authorization).isEqualTo("Bearer sk-ada");
-        assertThat(body).contains("\"model\":\"solesonic-3d-sculpt\"").contains("a dragón").contains("\"size_mm\":120")
-                .contains("\"user\":\"ada\"").contains("\"pictures\":\"" + PICTURES_ID + "\"");
+        assertThat(order.pieces()).containsExactly(new Model3dServiceClient.Piece(id, "solesonic-3d-part"));
+        assertThat(requests.getFirst()).returns("/v1/orders", Request::uri).returns("Bearer shared", Request::authorization);
+        assertThat(requests.getFirst().body()).contains("\"data\":\"AQID\"").contains("\"order\":{\"kind\":\"part\"}").contains("\"contentType\":\"image/png\"");
     }
 
     @Test
-    void uploadsPicturesDirectlyAsBase64() {
-        answer = """
-                {"id": "%s", "used": 1}""".formatted(PICTURES_ID);
+    void aPieceIsStartedThroughLiteLlmOnTheUsersKey() {
+        LlmApiKey llmApiKey = mock(LlmApiKey.class);
+        when(llmApiKey.bearer()).thenReturn("Bearer sk-user");
 
-        assertThat(model3dServiceClient.uploadPictures(Model3dKind.SCULPT,
-                List.of("PNG".getBytes(StandardCharsets.UTF_8), "JPG".getBytes(StandardCharsets.UTF_8))))
-                .isEqualTo(new Model3dServiceClient.Pictures(PICTURES_ID, 1));
-        assertThat(request).isEqualTo("POST /v1/pictures");
-        assertThat(authorization).isEqualTo("Bearer secret");
-        assertThat(body).contains("\"kind\":\"sculpt\"").contains("\"images\":[\"UE5H\",\"SlBH\"]");
+        model3dServiceClient.start(new Model3dServiceClient.Piece(id, "solesonic-3d-part"), "ada", llmApiKey);
+
+        assertThat(requests.getFirst()).returns("/litellm/images/generations", Request::uri).returns("Bearer sk-user", Request::authorization);
+        assertThat(requests.getFirst().body()).contains("\"piece\":\"" + id + "\"").contains("\"model\":\"solesonic-3d-part\"");
     }
 
     @Test
-    void uploadsAModelDirectlyAndOrdersItsChangeAsAPart() {
-        answer = """
-                {"id": "%s"}""".formatted(ID);
-        assertThat(model3dServiceClient.upload("solid".getBytes(StandardCharsets.UTF_8), Model3dFormat.THREE_MF)).isEqualTo(ID);
-        assertThat(request).isEqualTo("POST /v1/sources?format=3mf");
-        assertThat(authorization).isEqualTo("Bearer secret");
-        assertThat(body).isEqualTo("solid");
+    void aRefusalCarriesTheServicesTextForTheUser() {
+        status = 400;
+        answer = "{\"error\": {\"code\": \"invalid_size\", \"message\": \"invalid_size: x\", \"text\": \"That size is not available.\"}}";
 
-        answer = """
-                {"data": [{"url": "%s"}]}""".formatted(ID);
-        model3dServiceClient.createEdit("Remove the cord", ID, null, "ada", new LlmApiKey("sk-ada"));
-        assertThat(request).isEqualTo("POST /v1/images/generations");
-        assertThat(authorization).isEqualTo("Bearer sk-ada");
-        assertThat(body).contains("\"model\":\"solesonic-3d-part\"").contains("\"source\":\"" + ID + "\"").doesNotContain("size_mm").doesNotContain("pictures");
+        assertThatThrownBy(() -> model3dServiceClient.orderState(id)).isInstanceOfSatisfying(Model3dServiceException.class,
+                refused -> assertThat(refused.getUserMessage()).isEqualTo("That size is not available."));
+
+        status = 502;
+        answer = "<html>";
+        assertThatThrownBy(() -> model3dServiceClient.orderState(id)).isInstanceOfSatisfying(Model3dServiceException.class,
+                failed -> assertThat(failed.getUserMessage()).isNull());
     }
 
     @Test
-    void readsAFinishedJobAndDownloadsAFile() throws Exception {
-        answer = """
-                {"id": "%s", "status": "completed", "progress": 100, "dimensions_mm": [60.0, 40, 5.5]}""".formatted(ID);
-        assertThat(model3dServiceClient.retrieve(ID).dimensionsMm()).containsExactly(60.0, 40.0, 5.5);
+    void modelsAreAskedForByIdAndDeletingOneThatIsGoneIsFine() {
+        UUID other = UUID.randomUUID();
+        answer = "[{\"modelId\": \"%s\", \"notes\": []}]".formatted(id);
 
-        answer = "solid";
-        model3dServiceClient.downloadTo(ID, Model3dFormat.THREE_MF, tempDir.resolve("a.3mf"));
+        assertThat(model3dServiceClient.models(List.of(id, other))).containsExactly(Map.of("modelId", id.toString(), "notes", List.of()));
+        assertThat(requests.getFirst().uri()).isEqualTo("/v1/3d-models?id=%s&id=%s".formatted(id, other));
 
-        assertThat(request).isEqualTo("GET /v1/3d-models/" + ID + "/content?format=3mf");
-        assertThat(tempDir.resolve("a.3mf")).hasContent("solid");
-        try (var files = Files.list(tempDir)) {
-            assertThat(files).hasSize(1);
-        }
+        status = 404;
+        answer = "{}";
+        model3dServiceClient.delete(id);
+        assertThat(requests.getLast()).returns("DELETE", Request::method).returns("/v1/3d-models/" + id, Request::uri);
     }
 
     @Test
-    void deletesAJob() {
+    void eventsAreRead() {
+        answer = "[{\"id\": 7, \"event\": \"deleted\", \"modelId\": \"%s\", \"chatId\": \"%s\", \"userId\": \"%s\", \"model\": null}]".formatted(id, id, id);
+
+        assertThat(model3dServiceClient.events()).containsExactly(new Model3dServiceClient.Event(7, "deleted", id, id, id, null));
+    }
+
+    private MockHttpServletResponse browse(String method, String path, String query, byte[] body) {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, "/izzybot" + path);
+        request.setContextPath("/izzybot");
+        request.setQueryString(query);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        new Model3dController(model3dServiceClient).passOn(request, response, "Bearer user-token", body);
+        return response;
+    }
+
+    @Test
+    void aUsersRequestGoesOnWithTheirOwnTokenAndNeverTheSharedOne() throws IOException {
+        answer = "{\"name\": \"Shelf\"}";
+
+        MockHttpServletResponse response = browse("PATCH", "/3d-models/" + id, null, "{\"name\": \"Shelf\"}".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(requests).containsExactly(new Request("PATCH", "/3d-models/" + id, "Bearer user-token", "{\"name\": \"Shelf\"}"));
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString()).isEqualTo(answer);
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(response.getHeader("X-Internal")).isNull();
+
+        browse("GET", "/3d-models/admin", "page=0&username=a%20b", null);
+        assertThat(requests.getLast().uri()).isEqualTo("/3d-models/admin?page=0&username=a%20b");
+    }
+
+    @Test
+    void theServicesRefusalReachesTheUserAsItIs() {
+        status = 404;
+        assertThat(browse("GET", "/3d-models/" + id + "/metadata", null, null).getStatus()).isEqualTo(404);
+
         status = 204;
-
-        model3dServiceClient.delete(ID);
-
-        assertThat(request).isEqualTo("DELETE /v1/3d-models/" + ID);
-        assertThat(authorization).isEqualTo("Bearer secret");
+        assertThat(browse("DELETE", "/3d-models/" + id, null, null).getStatus()).isEqualTo(204);
     }
 
     @Test
-    void mapsRefusalsOntoCodesAndWritesNoFile() {
-        answer = """
-                {"error": {"code": "400", "message": "litellm.BadRequestError: OpenAIException - invalid_image: x"}}""";
-        fails(400, Model3dErrorCode.INVALID_REFERENCE_IMAGE);
-        answer = """
-                {"error": {"code": "different_objects", "message": "different_objects: The pictures show different objects."}}""";
-        fails(400, Model3dErrorCode.DIFFERENT_OBJECTS);
-        answer = """
-                {"error": {"code": "invalid_source", "message": "the model is not a closed solid"}}""";
-        fails(400, Model3dErrorCode.INVALID_SOURCE_MODEL);
-        fails(413, Model3dErrorCode.INVALID_SOURCE_MODEL);
-        fails(404, Model3dErrorCode.GENERATION_FAILED);
-        fails(429, Model3dErrorCode.RATE_LIMITED);
-        fails(401, Model3dErrorCode.BACKEND_UNAVAILABLE);
-        fails(500, Model3dErrorCode.BACKEND_UNAVAILABLE);
-        httpServer.stop(0);
-        fails(0, Model3dErrorCode.BACKEND_UNAVAILABLE);
+    void whileTheServiceIsDownTheUserIsToldSo() {
+        server.stop(0);
 
-        assertThat(tempDir).isEmptyDirectory();
-    }
-
-    private void fails(int responseStatus, Model3dErrorCode errorCode) {
-        status = responseStatus;
-
-        assertThatThrownBy(() -> model3dServiceClient.downloadTo(ID, Model3dFormat.STL, tempDir.resolve("a.stl")))
-                .isInstanceOfSatisfying(Model3dGenerationException.class,
-                        exception -> assertThat(exception.getErrorCode()).isEqualTo(errorCode));
+        assertThatThrownBy(() -> browse("GET", "/3d-models", null, null)).isInstanceOfSatisfying(ResponseStatusException.class,
+                unavailable -> assertThat(unavailable.getStatusCode().value()).isEqualTo(503));
     }
 }

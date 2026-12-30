@@ -9,7 +9,6 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatKind;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
@@ -317,9 +316,7 @@ public class ChatMessageService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
 
-        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
-                .stream()
-                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+        Map<UUID, List<Map<String, Object>>> generated3dModelsByMessageId = generated3dModelService.byMessageId(chatId);
 
         for (ChatMessage chatMessage : chatMessages) {
             chatMessage.setAttachments(attachmentsByMessageId.getOrDefault(chatMessage.getId(), List.of()));

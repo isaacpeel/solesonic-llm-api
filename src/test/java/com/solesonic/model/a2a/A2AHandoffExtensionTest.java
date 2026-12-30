@@ -1,6 +1,5 @@
 package com.solesonic.model.a2a;
 
-import com.solesonic.model.model3d.Model3dKind;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.TextPart;
@@ -46,51 +45,35 @@ class A2AHandoffExtensionTest {
     }
 
     @Test
-    void aChangeToA3dModelNamesTheModelOrTheFile() {
-        UUID source = UUID.randomUUID();
-        List<Map<String, String>> change = List.of(Map.of("name", "Wrist rest", "prompt", "Remove the cord"));
+    void a3dModelOrderIsPassedOnAsTheExpertWroteItWithTheFilesItNames() {
+        UUID front = UUID.randomUUID();
+        UUID back = UUID.randomUUID();
+        Map<String, Object> design = Map.of("kind", "part", "sizeMm", 60.0, "attachmentIds", List.of(front.toString(), back.toString()),
+                "pieces", List.of(Map.of("name", "Box", "prompt", "A box", "at", List.of(0, 0, 0), "joined", List.of(1)), Map.of("name", "Lid", "prompt", "A lid")));
 
-        assertThat(order(Map.of("pieces", change, "sourceModelId", source.toString())))
-                .contains(new A2AModel3dOrder(null, List.of(new A2AModel3dOrder.Piece("Wrist rest", "Remove the cord")), null, List.of(), source, null));
-        assertThat(order(Map.of("pieces", change, "sourceAttachmentId", source.toString()))).get()
-                .returns(source, A2AModel3dOrder::sourceAttachmentId).returns(true, A2AModel3dOrder::isEdit);
-        assertThat(order(Map.of("pieces", change))).isEmpty();
-        assertThat(order(Map.of("pieces", change, "sourceModelId", "the last one"))).isEmpty();
-        assertThat(order(Map.of("pieces", change, "sourceModelId", source.toString(), "sourceAttachmentId", source.toString()))).isEmpty();
-        assertThat(order(Map.of("pieces", List.of(change.getFirst(), change.getFirst()), "sourceModelId", source.toString()))).isEmpty();
+        assertThat(order(design)).contains(new A2AModel3dOrder(design, List.of(front, back), null));
     }
 
     @Test
-    void anOrderCanHaveSeveralPicturesAndABadOneSpoilsIt() {
-        UUID front = UUID.randomUUID();
-        UUID back = UUID.randomUUID();
+    void aChangeToAnUploadedModelNamesItsFile() {
+        UUID source = UUID.randomUUID();
+        List<Map<String, String>> change = List.of(Map.of("name", "Wrist rest", "prompt", "Remove the cord"));
+
+        assertThat(order(Map.of("pieces", change, "sourceAttachmentId", source.toString()))).get()
+                .returns(source, A2AModel3dOrder::sourceAttachmentId).returns(List.of(), A2AModel3dOrder::attachmentIds);
+    }
+
+    @Test
+    void anOrderWithoutPiecesOrWithABadFileIdIsNone() {
         List<Map<String, String>> dog = List.of(Map.of("name", "Dog", "prompt", "The dog"));
 
-        assertThat(order(Map.of("kind", "sculpt", "pieces", dog, "attachmentIds", List.of(front.toString(), back.toString()))))
-                .get().returns(List.of(front, back), A2AModel3dOrder::attachmentIds);
+        assertThat(order(Map.of("kind", "part"))).isEmpty();
+        assertThat(order(Map.of("kind", "part", "pieces", List.of()))).isEmpty();
         assertThat(order(Map.of("kind", "sculpt", "pieces", dog, "attachmentIds", List.of("the first one")))).isEmpty();
+        assertThat(order(Map.of("pieces", dog, "sourceAttachmentId", "that file"))).isEmpty();
     }
 
     private static Optional<A2AModel3dOrder> order(Map<String, Object> model3d) {
         return A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d", model3d))).map(A2AHandoff::model3dOrder);
-    }
-
-    @Test
-    void a3dModelOrderCarriesWhatToMake() {
-        UUID picture = UUID.randomUUID();
-
-        assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "sculpt", "pieces", List.of(Map.of("name", "Dog", "prompt", "The dog in the picture")), "sizeMm", 60.0, "attachmentId", picture.toString()))))
-                .orElseThrow().model3dOrder())
-                .isEqualTo(new A2AModel3dOrder(Model3dKind.SCULPT,
-                        List.of(new A2AModel3dOrder.Piece("Dog", "The dog in the picture")), 60, List.of(picture)));
-        assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "part", "pieces", List.of(Map.of("name", "Box", "prompt", "A box"), Map.of("name", "Lid", "prompt", "A lid")))))).orElseThrow().model3dOrder())
-                .isEqualTo(new A2AModel3dOrder(Model3dKind.PART,
-                        List.of(new A2AModel3dOrder.Piece("Box", "A box"), new A2AModel3dOrder.Piece("Lid", "A lid")), null, List.of()));
-        assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "video", "pieces", List.of(Map.of("name", "Cube", "prompt", "A cube"))))))).isEmpty();
-        assertThat(A2AHandoffExtension.handoff(artifact(Map.of("action", "generate_3d_model", "model3d",
-                Map.of("kind", "part", "pieces", List.of(Map.of("name", "Box", "prompt", "A box"), Map.of("name", "Lid"))))))).isEmpty();
     }
 }

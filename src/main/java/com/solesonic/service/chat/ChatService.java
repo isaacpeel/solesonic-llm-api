@@ -13,7 +13,6 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.model.image.GeneratedImageSummary;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.redis.model.TerminalEvents;
@@ -621,9 +620,7 @@ public class ChatService {
                 .stream()
                 .collect(Collectors.groupingBy(GeneratedVideoSummary::chatMessageId));
 
-        Map<UUID, List<Generated3dModelSummary>> generated3dModelsByMessageId = generated3dModelService.forChat(chatId)
-                .stream()
-                .collect(Collectors.groupingBy(Generated3dModelSummary::chatMessageId));
+        Map<UUID, List<Map<String, Object>>> generated3dModelsByMessageId = generated3dModelService.byMessageId(chatId);
 
         Map<UUID, List<PipelineRunSummary>> pipelineRunsByMessageId = pipelineRunService.forChat(chatId)
                 .stream()

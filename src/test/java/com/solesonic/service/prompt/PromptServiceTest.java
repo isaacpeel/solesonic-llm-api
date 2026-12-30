@@ -30,7 +30,6 @@ import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResoluti
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.ImageGenerationTool;
-import com.solesonic.tools.Model3dGenerationTool;
 import com.solesonic.tools.VideoGenerationTool;
 import com.solesonic.tools.LocalToolRegistry;
 import com.solesonic.util.AttachmentContextFormatter;
@@ -152,9 +151,6 @@ class PromptServiceTest {
 
     @Mock
     private ToolCallback videoToolCallback;
-
-    @Mock
-    private ToolCallback model3dToolCallback;
 
     @Mock
     private ToolCallback expertsToolCallback;
@@ -703,7 +699,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, expertsToolCallback);
         assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
     }
 
@@ -711,7 +707,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, expertsToolCallback);
         verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
     }
 
@@ -744,7 +740,7 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
         assertThat(tools.getValue().get(1)).isInstanceOf(PipelineRunToolCallback.class);
-        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback);
     }
 
     @Test
@@ -814,7 +810,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback);
         assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
@@ -924,7 +920,6 @@ class PromptServiceTest {
         lenient().when(mcpIdentityProvider.getToolCallbacks(ArgumentMatchers.anySet())).thenReturn(List.of());
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
         lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
-        lenient().when(localToolRegistry.callback(Model3dGenerationTool.GENERATE_3D_MODEL)).thenReturn(model3dToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ExpertsTool.ASK_EXPERTS)).thenReturn(expertsToolCallback);
         when(requestSpec.tools(ArgumentMatchers.any())).thenReturn(requestSpec);
         lenient().when(requestSpec.messages(ArgumentMatchers.<Message>any())).thenReturn(requestSpec);
@@ -1208,7 +1203,7 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback));
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback));
     }
 
     /**
@@ -1437,7 +1432,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, expertsToolCallback));
     }
 
     @Test
@@ -1716,7 +1711,7 @@ class PromptServiceTest {
         when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
         when(model3dRoute.applies(chatId, userId, "", Set.of(FILE_ID))).thenReturn(true);
         when(model3dRoute.models(chatId, userId)).thenReturn(List.of(
-                new Model3dRoute.Model(modelId, false, "A wrist rest", com.solesonic.model.model3d.Model3dKind.SCULPT, List.of(80.0, 40.0, 20.0)),
+                new Model3dRoute.Model(modelId, false, "A wrist rest", "sculpt", List.of(80.0, 40.0, 20.0)),
                 new Model3dRoute.Model(FILE_ID, true, "clip.stl", null, null)));
         when(a2aAgentService.delegate(eq(chatId), eq("model3d"), anyString(), any(), any(), any())).thenReturn(Flux.just("What should change?"));
 
@@ -1735,8 +1730,7 @@ class PromptServiceTest {
     void stream_aModelOrderedOnThe3dExpertsCommandIsStarted() {
         AgentSlashCommand command = new AgentSlashCommand("model3d", "model3d", "3D printing expert");
         com.solesonic.model.a2a.A2AModel3dOrder order = new com.solesonic.model.a2a.A2AModel3dOrder(
-                com.solesonic.model.model3d.Model3dKind.PART,
-                List.of(new com.solesonic.model.a2a.A2AModel3dOrder.Piece("Cube", "A 20 mm cube")), null, null);
+                Map.of("kind", "part", "pieces", List.of(Map.of("name", "Cube", "prompt", "A 20 mm cube"))), List.of(), null);
         when(slashCommandService.commands(Set.of("model3d"))).thenReturn(List.of(command));
         when(a2aStickyAgentService.activate(chatId, "model3d")).thenReturn(Mono.empty());
         when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());

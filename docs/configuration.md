@@ -353,16 +353,14 @@ logged at WARN with the attachment id, the elapsed time, and the reason.
 
 ### 3D Model Configuration
 
-Printable 3D models come from the `solesonic-3d-generation` service. The API starts each one through LiteLLM
-(`CHAT_OPENAI_HOST`) on the user's own [model access key](#per-user-model-keys), as the model `solesonic-3d-sculpt` or
-`solesonic-3d-part`, which holds its price. It then follows the job on the service directly. Finished files are
-downloaded once to local disk, and the service's own copy is then deleted.
+Printable 3D models belong to the `solesonic-3d-generation` service, which keeps them and their files. The API sends it the designs users
+approve, and starts each piece through LiteLLM (`CHAT_OPENAI_HOST`) on the user's own [model access key](#per-user-model-keys), as the model
+`solesonic-3d-sculpt` or `solesonic-3d-part`, which holds its price. Every few seconds it collects what chats have to be told.
 
 | Variable | Description | Example | Required | Notes |
 |----------|-------------|---------|----------|--------|
 | `MODEL3D_SERVICE_TOKEN` | Token shared with the service | `<random hex>` | For 3D models | The service's `API_TOKEN`. Without it every 3D model fails as unavailable; nothing else is affected |
 | `MODEL3D_SERVICE_URI` | Where the service is | `http://localhost:8097` | No | Default shown |
-| `MODEL3D_STORAGE_DIRECTORY` | Where finished files are kept | `/var/lib/solesonic-llm-api/3d-models` | No | Default shown. A named Docker volume in production |
 
 ### Speech Configuration
 

@@ -4,7 +4,6 @@ import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.model.a2a.A2AHandoff;
 import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.model.a2a.A2AModel3dOrder;
-import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.model3d.Model3dOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -137,8 +136,8 @@ class A2AHandoffServiceTest {
         verify(a2aAgentService).delegate(eq(chatId), eq("jira"), anyString(), any(), eq(files), any());
     }
 
-    private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(Model3dKind.SCULPT,
-            List.of(new A2AModel3dOrder.Piece("Owl", "A sitting owl")), 80, java.util.List.of());
+    private static final A2AModel3dOrder ORDER = new A2AModel3dOrder(
+            Map.of("kind", "sculpt", "pieces", List.of(Map.of("name", "Owl", "prompt", "A sitting owl"))), List.of(), null);
     private static final A2AHandoff ORDERED = new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, ORDER);
 
     @Test

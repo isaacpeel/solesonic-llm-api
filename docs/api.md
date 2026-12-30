@@ -2511,23 +2511,22 @@ run's steps that are done, and `activity` what it is doing, such as `Testing nba
 
 ## 3D Models
 
-Files for a 3D printer, made by the `solesonic-3d-generation` service. A model is always asked for in a
-conversation, through the `generate_3d_model` tool or the `/generate_3d_model` slash command; there is no
-endpoint that starts one. The tool picks one of two kinds:
+Files for a 3D printer. They belong to the `solesonic-3d-generation` service, which has no public address: this API passes every
+request under `/3d-models` on to it with the caller's own token, and the service decides what they may see. A model is always asked for
+in a conversation, from the 3D printing expert (`model3d`); there is no endpoint that starts one. Two kinds are made:
 
 - `sculpt`: a shape made from a picture, for its looks. The picture is an attachment on the message, or is
   made from the prompt. Sides the picture does not show are guessed.
-- `part`: a functional object with exact dimensions, designed as CAD.
+- `part`: a functional object with exact dimensions, designed as CAD, of as many pieces as it needs.
 
-It takes minutes, so the tool returns at once. The reference, a `Generated3dModelSummary`, is sent as a
-`CUSTOM` event with `name: "model3d"` when the job starts and again when it ends, and is stored with the
-assistant turn: every `ChatMessage` has a `generated3dModels` array. A user can have one model being made at
-a time, except that a design approved with the 3D printing expert (`model3d`) can have up to six pieces: each is its own
-model with its own files, all on the same turn. When it is ready the user also gets a push notification (`MODEL_3D_READY`).
+Nothing is made until the user approves the expert's card. Each piece is its own model with its own files, all on the same turn. The
+reference is sent as a `CUSTOM` event with `name: "model3d"` when a model starts and again when it ends, and every `ChatMessage` has a
+`generated3dModels` array. While the service can't be reached a reference can be only `{"modelId": "..."}`; the client then polls for the rest.
+A user can have one design being made at a time. When a model is ready the user also gets a push notification (`MODEL_3D_READY`).
 
 - **`GET /3d-models/{modelId}/metadata`** — the reference with live progress, for polling. Never cached.
 - **`GET /3d-models/{modelId}/content?format=stl`** — a finished file: `stl`, `3mf`, or `step` for a part.
-  `400` for any other format, `404` while it is not ready or has no such file.
+  `422` for any other format, `409` while it is not ready, `404` when it has no such file.
 - **`GET /3d-models/{modelId}/thumbnail`** — a PNG still of a finished model, drawn on first request. `409` while
   it is not ready, `404` when it cannot be drawn.
 - **`GET /3d-models?page=0&size=20`** — the caller's own models, newest first, as a page.
@@ -2545,11 +2544,10 @@ Another user's model is a `404` on all of these. The **`image-admin`** role can 
 {
   "modelId": "7c2f...",
   "chatId": "a1b2...",
-  "chatMessageId": null,
   "kind": "part",
   "prompt": "A 60 x 40 x 4 mm mounting plate with four 3.2 mm holes",
-  "contentUrl": "/izzybot/3d-models/7c2f.../content",
   "formats": ["stl", "3mf", "step"],
+  "notes": [],
   "status": "completed",
   "progress": 100,
   "progressMessage": null,

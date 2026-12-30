@@ -1,33 +1,18 @@
 package com.solesonic.model.a2a;
 
-import com.solesonic.model.model3d.Model3dKind;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * The design a user approved with the 3D printing expert, for llm-api to have made: one 3D model for each of its pieces; or a
- * change to one model that exists, which is a single piece whose prompt is the change.
+ * The design a user approved with the 3D printing expert, for solesonic-3d-generation to make. What it says is between those two:
+ * llm-api adds the files of the chat that it names, and passes it on as it is.
  *
- * @param kind               null for a change
- * @param pieces             at least one, the main one first
- * @param sizeMm             a sculpt's longest side, or null for the default
- * @param attachmentIds      the pictures it is made from, empty for none
- * @param sourceModelId      the earlier model to change, or null
- * @param sourceAttachmentId the uploaded model file to change, or null
+ * @param design             as the expert wrote it
+ * @param attachmentIds      the pictures it names, empty for none
+ * @param sourceAttachmentId the uploaded model file it changes, or null
  */
-public record A2AModel3dOrder(@Nullable Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, List<UUID> attachmentIds,
-                              @Nullable UUID sourceModelId, @Nullable UUID sourceAttachmentId) {
-
-    public A2AModel3dOrder(Model3dKind kind, List<Piece> pieces, @Nullable Integer sizeMm, List<UUID> attachmentIds) {
-        this(kind, pieces, sizeMm, attachmentIds, null, null);
-    }
-
-    public boolean isEdit() {
-        return sourceModelId != null || sourceAttachmentId != null;
-    }
-
-    public record Piece(String name, String prompt) {
-    }
+public record A2AModel3dOrder(Map<String, Object> design, List<UUID> attachmentIds, @Nullable UUID sourceAttachmentId) {
 }

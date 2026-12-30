@@ -3,11 +3,9 @@ package com.solesonic.model.a2a;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.Part;
-import com.solesonic.model.model3d.Model3dKind;
-import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +24,7 @@ import java.util.UUID;
  * {"handoff": {"action": "generate_3d_model", "model3d": {"pieces": [{"name": "...", "prompt": "the change"}], "sourceModelId": "..."}}}
  * </pre>
  * The last one changes a model that exists; {@code sourceAttachmentId} in place of {@code sourceModelId} names a file the user uploaded.
+ * Only the files are read here; the rest is between the expert and solesonic-3d-generation, which checks it.
  * What llm-api does with one is {@code A2AHandoffService}'s decision.
  */
 public final class A2AHandoffExtension {
@@ -82,63 +81,22 @@ public final class A2AHandoffExtension {
     }
 
     private static Optional<A2AModel3dOrder> model3dOrder(Map<?, ?> model3d) {
-        Model3dKind kind = model3d.get("kind") instanceof String value ? EnumUtils.getEnumIgnoreCase(Model3dKind.class, value) : null;
-        List<A2AModel3dOrder.Piece> pieces = pieces(model3d.get("pieces"));
-
-        Integer sizeMm = model3d.get("sizeMm") instanceof Number value ? value.intValue() : null;
-        A2AModel3dOrder order;
-
-        try {
-            order = new A2AModel3dOrder(kind, pieces, sizeMm, attachmentIds(model3d),
-                    id(model3d.get("sourceModelId")), id(model3d.get("sourceAttachmentId")));
-        } catch (IllegalArgumentException _) {
+        if (!(model3d.get("pieces") instanceof List<?> pieces) || pieces.isEmpty()) {
             return Optional.empty();
         }
 
-        boolean usable = order.isEdit()
-                ? pieces.size() == 1 && (order.sourceModelId() == null || order.sourceAttachmentId() == null)
-                : kind != null && !pieces.isEmpty();
+        Map<String, Object> design = new LinkedHashMap<>();
+        model3d.forEach((name, value) -> design.put(String.valueOf(name), value));
 
-        return usable ? Optional.of(order) : Optional.empty();
-    }
+        try {
+            List<UUID> attachmentIds = model3d.get("attachmentIds") instanceof List<?> values
+                    ? values.stream().map(value -> UUID.fromString(String.valueOf(value))).toList()
+                    : List.of();
+            UUID sourceAttachmentId = model3d.get("sourceAttachmentId") instanceof String id ? UUID.fromString(id) : null;
 
-    /**
-     * An expert from before a model could have several pictures sends {@code attachmentId}.
-     */
-    private static List<UUID> attachmentIds(Map<?, ?> model3d) {
-        if (model3d.get("attachmentIds") instanceof List<?> values) {
-            return values.stream().map(value -> UUID.fromString(String.valueOf(value))).toList();
+            return Optional.of(new A2AModel3dOrder(design, attachmentIds, sourceAttachmentId));
+        } catch (IllegalArgumentException _) {
+            return Optional.empty();
         }
-
-        UUID attachmentId = id(model3d.get("attachmentId"));
-
-        return attachmentId == null ? List.of() : List.of(attachmentId);
-    }
-
-    private static UUID id(Object value) {
-        return value instanceof String id ? UUID.fromString(id) : null;
-    }
-
-    /**
-     * Empty when any piece is unusable: part of a design is no use to the user.
-     */
-    private static List<A2AModel3dOrder.Piece> pieces(Object value) {
-        if (!(value instanceof List<?> entries)) {
-            return List.of();
-        }
-
-        List<A2AModel3dOrder.Piece> pieces = new ArrayList<>();
-
-        for (Object entry : entries) {
-            if (!(entry instanceof Map<?, ?> piece)
-                    || !(piece.get("name") instanceof String name) || StringUtils.isBlank(name)
-                    || !(piece.get("prompt") instanceof String prompt) || StringUtils.isBlank(prompt)) {
-                return List.of();
-            }
-
-            pieces.add(new A2AModel3dOrder.Piece(name, prompt));
-        }
-
-        return List.copyOf(pieces);
     }
 }

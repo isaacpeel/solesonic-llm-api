@@ -1,7 +1,6 @@
 package com.solesonic.service.prompt;
 
 import com.solesonic.config.a2a.A2AAgentRegistry;
-import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.decision.DecisionModel;
 import com.solesonic.service.model3d.Generated3dModelService;
@@ -119,10 +118,11 @@ public class Model3dRoute {
      * A 3D model of the chat that can be changed.
      *
      * @param uploaded     whether it is a file the user attached, and {@code id} the attachment's
+     * @param kind         sculpt or part; null for an uploaded file
      * @param description  what was asked for, or the file's name
      * @param dimensionsMm width, depth and height; null for an uploaded file
      */
-    public record Model(UUID id, boolean uploaded, String description, @Nullable Model3dKind kind, @Nullable List<Double> dimensionsMm) {
+    public record Model(UUID id, boolean uploaded, String description, @Nullable String kind, @Nullable List<Double> dimensionsMm) {
     }
 
     /**
@@ -130,8 +130,7 @@ public class Model3dRoute {
      */
     public List<Model> models(UUID chatId, UUID userId) {
         Stream<Model> made = generated3dModelService.completedForChat(chatId, userId).stream()
-                .map(model -> new Model(model.getId(), false, shortened(model.getPrompt()), model.getKind(),
-                        List.of(model.getWidthMm(), model.getDepthMm(), model.getHeightMm())));
+                .map(model -> new Model(model.modelId(), false, shortened(model.prompt()), model.kind(), model.dimensionsMm()));
         Stream<Model> uploaded = chatAttachmentService.forChat(chatId).reversed().stream()
                 .filter(attachment -> ChatAttachmentService.isModel3d(attachment.contentType()))
                 .map(attachment -> new Model(attachment.id(), true,

@@ -3,11 +3,10 @@ package com.solesonic.service.prompt;
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.model.a2a.RegisteredAgent;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
-import com.solesonic.model.model3d.Generated3dModel;
-import com.solesonic.model.model3d.Model3dKind;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.decision.DecisionModel;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.model3d.Model3dServiceClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -52,14 +51,8 @@ class Model3dRouteTest {
     }
 
     private void theChatHasAModelAndAnUploadedFile() {
-        Generated3dModel generated3dModel = new Generated3dModel();
-        generated3dModel.setId(UUID.randomUUID());
-        generated3dModel.setKind(Model3dKind.SCULPT);
-        generated3dModel.setPrompt("A wrist rest");
-        generated3dModel.setWidthMm(80.0);
-        generated3dModel.setDepthMm(40.0);
-        generated3dModel.setHeightMm(20.0);
-        when(generated3dModelService.completedForChat(chatId, userId)).thenReturn(List.of(generated3dModel));
+        when(generated3dModelService.completedForChat(chatId, userId)).thenReturn(List.of(
+                new Model3dServiceClient.ChatModel(UUID.randomUUID(), "sculpt", "A wrist rest", List.of(80.0, 40.0, 20.0))));
         when(chatAttachmentService.forChat(chatId)).thenReturn(List.of(file(UUID.randomUUID(), "old.stl", "model/stl"),
                 file(UUID.randomUUID(), "notes.pdf", "application/pdf"), file(fileId, "clip.step", "model/step")));
     }

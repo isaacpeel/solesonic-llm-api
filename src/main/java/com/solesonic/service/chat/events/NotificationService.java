@@ -4,7 +4,6 @@ import com.solesonic.model.chat.TurnErrorCode;
 import com.solesonic.model.chat.attachment.ChatAttachmentEvent;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
-import com.solesonic.model.model3d.Generated3dModelSummary;
 import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.service.chat.ChatMessageService;
@@ -119,12 +118,14 @@ public class NotificationService {
     }
 
     /**
-     * A 3D model's state changed: accepted mid-turn, finished or failed. Durable and polled as a video is.
+     * A 3D model's state changed: started mid-turn, finished or failed. Durable and polled as a video is.
+     *
+     * @param model as solesonic-3d-generation gives it, passed on unread
      */
-    public void emitGenerated3dModel(UUID chatId, Generated3dModelSummary generated3dModelSummary) {
-        log.info("Emitting 3D model {} ({}) for chat {}", generated3dModelSummary.modelId(), generated3dModelSummary.status().value(), chatId);
+    public void emitGenerated3dModel(UUID chatId, Map<String, Object> model) {
+        log.info("Emitting 3D model {} ({}) for chat {}", model.get("modelId"), model.get("status"), chatId);
 
-        sideChannelPublisher.publish(chatId, MODEL_3D, generated3dModelSummary)
+        sideChannelPublisher.publish(chatId, MODEL_3D, model)
                 .subscribe(subscriberCount ->
                         log.debug("Emitted 3D model event to {} subscribers for chat {}", subscriberCount, chatId));
     }
