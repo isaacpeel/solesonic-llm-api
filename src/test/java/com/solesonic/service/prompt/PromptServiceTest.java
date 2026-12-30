@@ -540,6 +540,9 @@ class PromptServiceTest {
         StepVerifier.create(sharedStream("deploy nba")).expectNext("hello").verifyComplete();
 
         verify(mcpIdentityProvider, never()).getToolCallbacks(DEPLOY_TOOLS);
+        assertThat(systemPromptSent())
+                .contains("only administrators can start or check deploys")
+                .doesNotContain("deploy pipeline tools");
     }
 
     @Test
@@ -741,6 +744,10 @@ class PromptServiceTest {
         verify(requestSpec).tools(tools.capture());
         assertThat(tools.getValue().get(1)).isInstanceOf(PipelineRunToolCallback.class);
         assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback);
+
+        assertThat(systemPromptSent())
+                .contains("Deploys go through the deploy pipeline tools.")
+                .doesNotContain("only administrators");
     }
 
     @Test
@@ -748,6 +755,15 @@ class PromptServiceTest {
         defaultRouteToolsWithGmailRole(true);
 
         verify(mcpIdentityProvider, never()).getToolCallbacks(DEPLOY_TOOLS);
+        assertThat(systemPromptSent())
+                .contains("only administrators can start or check deploys")
+                .doesNotContain("deploy pipeline tools");
+    }
+
+    private String systemPromptSent() {
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+        return system.getValue();
     }
 
     @Mock
