@@ -353,6 +353,16 @@ Branch on the status code or on `code` — never on the message text, which is n
 - **The `github_*` tools are kept from the chat model and out of the slash commands.** `McpIdentityProvider` and
   `SlashCommandService` each skip them, because each lists the MCP server's tools itself.
 
+## Deploy Tools
+
+`woodpecker_start_pipeline` and `woodpecker_get_pipeline_status` start and check Woodpecker deploys.
+
+- **Who gets them:** `PromptService` names them for a user with the role `mcp-deploy-admin`, in a private chat only. They are no
+  slash commands, and `McpIdentityProvider.getToolCallbacks()`, which MCP prompt commands use, leaves them out.
+- **Listing them:** the MCP server hides them from callers without a role. This API lists tools as its service account
+  (`MCP_CLIENT_ID`), which needs the role `mcp-tool-catalog` to see them. That role can't run them.
+- **Approval:** the start tool asks for it itself, by MCP elicitation, and the UI shows the approval card.
+
 ## Image Tools and Reference Images
 
 The API calls the MCP server's single ComfyUI-backed image tool, `generate_image`, on the user's own token, and finds it by name. The server routes each call itself: it classifies the intent (a new image, restyling the photo, editing the person in it), picks the workflow, and rewrites the prompt. So `prompt` carries the user's request in their own words. When the tool declares a `referenceImages` input property, the user's attached images are sent as `[{ "data": "<base64>", "mimeType": "image/png", "description": "..." }]`, at most three of them. The model writes each `description` (what the image shows, and whether a person is the focus); the server uses it only to choose the workflow. The API injects `data` and `mimeType` at the tool-callback boundary, and the model is shown the parameter with only `description` in it. When the model gives no description, the attachment's vision description is used. The server enforces the count each workflow takes and reports a count it cannot route as an `isError` result, which is relayed to the model as text. A tool that does not declare the property is never sent it, and the attachment ids that supplied the images are kept out of the request's `_meta`. See [api.md — Reference Images](api.md#reference-images).

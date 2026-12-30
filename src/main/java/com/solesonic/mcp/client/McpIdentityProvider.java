@@ -44,6 +44,9 @@ public class McpIdentityProvider implements ToolCallbackProvider {
      */
     static final List<String> AGENT_ONLY_TOOL_PREFIXES = List.of("jira_", "github_");
 
+    /** The deploy tools: offered only when they are named, which {@code PromptService} does for an administrator. */
+    static final String BY_NAME_ONLY_TOOL_PREFIX = "woodpecker_";
+
     static boolean agentOnly(String toolName) {
         return AGENT_ONLY_TOOL_PREFIXES.stream().anyMatch(toolName::startsWith);
     }
@@ -119,13 +122,18 @@ public class McpIdentityProvider implements ToolCallbackProvider {
         return List.copyOf(toolsByName.values());
     }
 
+    /**
+     * Every tool offered to the chat model, except those that have to be named ({@link #BY_NAME_ONLY_TOOL_PREFIX}).
+     */
     @Override
     public ToolCallback[] getToolCallbacks() {
-        return toolCallbacks.toArray(new ToolCallback[0]);
+        return toolCallbacks.stream()
+                .filter(toolCallback -> !toolCallback.getToolDefinition().name().startsWith(BY_NAME_ONLY_TOOL_PREFIX))
+                .toArray(ToolCallback[]::new);
     }
 
     /**
-     * The identity-wrapped subset of {@link #getToolCallbacks()} whose name is in {@code toolNames}.
+     * The identity-wrapped tools whose name is in {@code toolNames}.
      * <p>
      * Spring AI's {@code ChatClient} only ever adds request-level tools on top of a builder's
      * default tools, so a caller that must offer fewer than the full MCP catalog cannot rely on

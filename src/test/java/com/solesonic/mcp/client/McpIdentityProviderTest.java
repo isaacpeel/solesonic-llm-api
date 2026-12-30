@@ -18,7 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * No {@code github_*} tool may reach the chat model, in any turn.
+ * No {@code github_*} tool may reach the chat model, in any turn. A {@code woodpecker_*} tool does only when it is named.
  */
 class McpIdentityProviderTest {
 
@@ -28,7 +28,8 @@ class McpIdentityProviderTest {
     void setUp() {
         McpSyncClient mcpClient = mock(McpSyncClient.class);
         when(mcpClient.listTools()).thenReturn(new McpSchema.ListToolsResult(List.of(
-                tool("github_merge_pull_request"), tool("jira_delete_issue"), tool("web_search")), null, null));
+                tool("github_merge_pull_request"), tool("jira_delete_issue"), tool("web_search"),
+                tool("woodpecker_start_pipeline")), null, null));
 
         mcpIdentityProvider = new McpIdentityProvider(mcpClient, mock(JwtDecoder.class),
                 mock(JwtAuthenticationConverter.class), mock(ToolActivityReporter.class));
@@ -43,7 +44,17 @@ class McpIdentityProviderTest {
         assertThat(mcpIdentityProvider.getToolCallbacks())
                 .extracting(toolCallback -> toolCallback.getToolDefinition().name())
                 .containsExactly("web_search");
-        assertThat(mcpIdentityProvider.tools()).extracting(Tool::name).containsExactly("web_search");
+        assertThat(mcpIdentityProvider.tools()).extracting(Tool::name).doesNotContain("github_merge_pull_request");
+    }
+
+    @Test
+    void aDeployToolIsLeftOutOfTheFullCatalogButReturnedWhenItIsNamed() {
+        assertThat(mcpIdentityProvider.getToolCallbacks())
+                .extracting(toolCallback -> toolCallback.getToolDefinition().name())
+                .doesNotContain("woodpecker_start_pipeline");
+        assertThat(mcpIdentityProvider.getToolCallbacks(Set.of("woodpecker_start_pipeline")))
+                .extracting(toolCallback -> toolCallback.getToolDefinition().name())
+                .containsExactly("woodpecker_start_pipeline");
     }
 
     @Test

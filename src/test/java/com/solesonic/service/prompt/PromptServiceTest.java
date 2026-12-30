@@ -535,6 +535,16 @@ class PromptServiceTest {
     }
 
     @Test
+    void streamShared_neverOffersTheDeployToolsEvenToAnAdministrator() {
+        stubBasicPromptChain(Flux.just("hello"));
+        lenient().doReturn(List.of(new SimpleGrantedAuthority(PromptService.DEPLOY_AUTHORITY))).when(authentication).getAuthorities();
+
+        StepVerifier.create(sharedStream("deploy nba")).expectNext("hello").verifyComplete();
+
+        verify(mcpIdentityProvider, never()).getToolCallbacks(DEPLOY_TOOLS);
+    }
+
+    @Test
     void streamShared_leavesOutImageGenerationWhenItIsNotAllowlisted() {
         PromptService withoutImages = promptServiceWithSharedTools(Set.of("web_search"));
         ToolCallback webSearch = webTool("web_search");
@@ -716,6 +726,33 @@ class PromptServiceTest {
         verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
         verify(userPreferencesService, never()).get(userId);
     }
+
+    @Test
+    void stream_onTheDefaultRoute_offersTheDeployToolsToAnAdministrator() {
+        stubBasicPromptChain(Flux.just("hello"));
+        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.empty()));
+        doReturn(List.of(new SimpleGrantedAuthority(PromptService.DEPLOY_AUTHORITY))).when(authentication).getAuthorities();
+        when(mcpIdentityProvider.getToolCallbacks(DEFAULT_TOOLS)).thenReturn(List.of(webTool));
+        when(mcpIdentityProvider.getToolCallbacks(DEPLOY_TOOLS)).thenReturn(List.of(startPipeline));
+
+        StepVerifier.create(promptService.stream(chatId, userId, new ChatRequest("deploy nba", Set.of(), Set.of(), null), authentication))
+                .expectNext("hello")
+                .verifyComplete();
+
+        ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
+        verify(requestSpec).tools(tools.capture());
+        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
+    }
+
+    @Test
+    void stream_onTheDefaultRoute_leavesOutTheDeployToolsWithoutTheRole() {
+        defaultRouteToolsWithGmailRole(true);
+
+        verify(mcpIdentityProvider, never()).getToolCallbacks(DEPLOY_TOOLS);
+    }
+
+    private static final Set<String> DEPLOY_TOOLS = Set.of("woodpecker_start_pipeline", "woodpecker_get_pipeline_status");
+    private final ToolCallback startPipeline = webTool("woodpecker_start_pipeline");
 
     private static final Set<String> DEFAULT_TOOLS = Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content");
     private static final Set<String> GMAIL_TOOLS = Set.of(

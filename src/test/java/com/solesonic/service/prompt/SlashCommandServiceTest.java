@@ -316,11 +316,12 @@ class SlashCommandServiceTest {
     }
 
     @Test
-    void refreshLeavesOutTheGithubToolsButKeepsTheJiraOnes() {
+    void refreshLeavesOutTheGithubAndDeployToolsButKeepsTheJiraOnes() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(mcpSyncClient.listPrompts()).thenReturn(new McpSchema.ListPromptsResult(List.of(), null, null));
         when(mcpSyncClient.listTools()).thenReturn(new McpSchema.ListToolsResult(List.of(
                 McpSchema.Tool.builder("github_merge_pull_request", Map.of("type", "object")).description("Merge").build(),
+                McpSchema.Tool.builder("woodpecker_start_pipeline", Map.of("type", "object")).description("Deploy").build(),
                 McpSchema.Tool.builder("jira_search", Map.of("type", "object")).description("Search").build()), null, null));
         when(jsonMapper.writerFor(ArgumentMatchers.<TypeReference<?>>any())).thenReturn(objectWriter);
         when(objectWriter.writeValueAsString(any())).thenReturn("refreshed-json");

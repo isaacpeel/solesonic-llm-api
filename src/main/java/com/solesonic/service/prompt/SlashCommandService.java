@@ -51,9 +51,10 @@ public class SlashCommandService {
     };
 
     /**
-     * The GitHub tools are not slash commands: running one would let the model fill in the arguments of a write.
+     * Tools that are never slash commands: the GitHub ones, because the model would fill in a write's arguments with no
+     * approval step, and the deploy tools, which only administrators have.
      */
-    private static final String GITHUB_TOOL_PREFIX = "github_";
+    private static final List<String> HIDDEN_TOOL_PREFIXES = List.of("github_", "woodpecker_");
 
     private static final List<SlashCommand> BUILT_IN_COMMANDS = List.of(new ModelSlashCommand());
 
@@ -282,7 +283,7 @@ public class SlashCommandService {
             //A local tool of the same name wins: routing takes the first match, and MCP tools come first.
             toolCommands = listToolsResult.tools().stream()
                     .filter(tool -> StringUtils.isNotBlank(tool.name()))
-                    .filter(tool -> !tool.name().startsWith(GITHUB_TOOL_PREFIX))
+                    .filter(tool -> HIDDEN_TOOL_PREFIXES.stream().noneMatch(tool.name()::startsWith))
                     .filter(tool -> !localToolRegistry.contains(tool.name()))
                     .<SlashCommand>map(ToolSlashCommand::new)
                     .sorted(Comparator.comparing(SlashCommand::command))

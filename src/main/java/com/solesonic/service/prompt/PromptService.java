@@ -157,6 +157,16 @@ public class PromptService {
     );
     static final String GMAIL_AUTHORITY = SecurityConfig.ROLE + "mcp-gmail-list";
 
+    /**
+     * The deploy tools the default chat path offers a user who holds {@link #DEPLOY_AUTHORITY}, the role the MCP
+     * server checks on each of them. Never in a shared conversation.
+     */
+    private static final Set<String> DEPLOY_TOOLS = Set.of(
+            "woodpecker_start_pipeline",
+            "woodpecker_get_pipeline_status"
+    );
+    static final String DEPLOY_AUTHORITY = SecurityConfig.ROLE + "mcp-deploy-admin";
+
     private final ChatClient chatClient;
     private final SlashCommandService slashCommandService;
     private final SlashCommandRouter slashCommandRouter;
@@ -661,7 +671,7 @@ public class PromptService {
         //Never in a shared conversation: the tools would read the sender's mailbox into the room.
         boolean gmail = shared == null && gmailConnected(userId, authentication);
 
-        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(gmail) : sharedToolCallbacks();
+        List<ToolCallback> toolCallbacks = shared == null ? privateToolCallbacks(gmail, holds(authentication, DEPLOY_AUTHORITY)) : sharedToolCallbacks();
 
         Advisor retrievalAdvisor = shared == null
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
@@ -778,22 +788,30 @@ public class PromptService {
      * the MCP server requires, so the model never sees a tool that could only refuse.
      */
     private boolean gmailConnected(UUID userId, Authentication authentication) {
-        boolean hasRole = authentication != null && authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .anyMatch(GMAIL_AUTHORITY::equals);
+        return holds(authentication, GMAIL_AUTHORITY) && userPreferencesService.get(userId).isGoogleAuthentication();
+    }
 
-        return hasRole && userPreferencesService.get(userId).isGoogleAuthentication();
+    private static boolean holds(Authentication authentication, String authority) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(authority::equals);
     }
 
     /**
      * @param gmail whether the user has Gmail connected, which adds the {@link #GMAIL_TOOLS}
+     * @param deploys whether the user may deploy, which adds the {@link #DEPLOY_TOOLS}
      */
-    private List<ToolCallback> privateToolCallbacks(boolean gmail) {
+    private List<ToolCallback> privateToolCallbacks(boolean gmail, boolean deploys) {
         List<ToolCallback> toolCallbacks = new ArrayList<>(undated(mcpIdentityProvider.getToolCallbacks(DEFAULT_PROMPT_TOOLS)));
 
         if (gmail) {
             toolCallbacks.addAll(mcpIdentityProvider.getToolCallbacks(GMAIL_TOOLS));
         }
+
+        if (deploys) {
+            toolCallbacks.addAll(mcpIdentityProvider.getToolCallbacks(DEPLOY_TOOLS));
+        }
+
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_3D_MODEL));
