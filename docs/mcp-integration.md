@@ -353,6 +353,13 @@ Branch on the status code or on `code` — never on the message text, which is n
 - **The `github_*` tools are kept from the chat model and out of the slash commands.** `McpIdentityProvider` and
   `SlashCommandService` each skip them, because each lists the MCP server's tools itself.
 
+## Connection to the MCP Server
+
+`McpConnectionKeeper` lists the MCP server's tools every `solesonic.mcp.heartbeat-interval` (10 seconds). After a restart of
+the MCP server that opens the new session and picks up its new tools, so this API doesn't have to be restarted. The API also
+starts while the MCP server is down, and has its tools as soon as it answers. A tool call under way when the server stops
+fails; it is never repeated, because it may already have done its work.
+
 ## Deploy Tools
 
 `woodpecker_start_pipeline` and `woodpecker_get_pipeline_status` start and check Woodpecker deploys.

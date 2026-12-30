@@ -198,7 +198,11 @@ candidate. The remaining four models are hand-built in `config/openai` as
 
 `spring.ai.openai.api-key` is `${OPENAI_API_KEY}`, the shared service key described above.
 
-### Slash Commands Cache Configuration
+### Slash Commands Configuration
+
+`solesonic.llm.slash-commands.names` in `application.properties` names the slash commands users have, separated by commas. It
+is empty, so there are none. To add one, add its name: an MCP tool or prompt, an agent, a local tool, or `model`. In a shared
+chat it must also be in `SHARED_CONVERSATION_COMMANDS`.
 
 Slash commands are loaded from the MCP tool catalog and cached in Redis with type-ahead search support.
 

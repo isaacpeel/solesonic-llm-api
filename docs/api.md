@@ -163,6 +163,9 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
 | `RUN_ERROR` | Terminal. `message` is user-facing; `code` is one of a closed set — see below. No `RUN_FINISHED` follows |
 
+A turn that a restart of the API cuts off is finished when the API starts again: `RUN_FINISHED`, whose message is the text
+written so far and a note that the app restarted. A client that resumes the stream gets it like any other ending.
+
 A turn ends with exactly one of `RUN_FINISHED` or `RUN_ERROR`. `CUSTOM` values are the payloads
 documented below, unchanged — only the envelope moved.
 
@@ -1842,6 +1845,10 @@ Deleting an address nulls out `UserPreferences.addressId` at the database level
 
 ## Slash Commands
 
+**There are none at present.** MCP tools and prompts, agents, local tools and `model` can each be a slash command, but only
+the ones named in `solesonic.llm.slash-commands.names` are listed or run, and that is empty. The one exception is `logs`,
+which the client's "Analyze" button on an error message runs: it is in the list, and the client doesn't show it.
+
 Slash commands are loaded from the connected MCP tool catalog and cached in Redis. The type-ahead endpoint powers command pickers in frontend clients.
 
 ### Type-Ahead Search
@@ -1853,7 +1860,7 @@ Slash commands are loaded from the connected MCP tool catalog and cached in Redi
 
 ### `/model` (built-in setting command)
 
-`/model` is the one command not sourced from the MCP server. It is always in the catalog, first, so
+`/model` is the one command not sourced from the MCP server. When it is named, it is in the catalog, first, so
 it shows up in typeahead — but it is a **setting command**: the client applies it itself through
 [Chat Model Selection](#chat-model-selection), and **never sends it as a chat message**. It produces
 no turn, no message row, no SSE frames and no assistant response.

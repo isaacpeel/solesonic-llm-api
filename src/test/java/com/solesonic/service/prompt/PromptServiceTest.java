@@ -760,6 +760,16 @@ class PromptServiceTest {
     private static final Set<String> DEPLOY_TOOLS = Set.of("woodpecker_start_pipeline", "woodpecker_get_pipeline_status");
     private final ToolCallback startPipeline = webTool("woodpecker_start_pipeline");
 
+    @Test
+    void stream_onTheDefaultRoute_mentionsSlashCommandsOnlyWhenThereAreSome() {
+        when(slashCommandService.offersCommands()).thenReturn(true);
+        defaultRouteToolsWithGmailRole(false);
+
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).system(system.capture());
+        assertThat(system.getValue()).contains("type \"/\" to browse");
+    }
+
     private static final Set<String> DEFAULT_TOOLS = Set.of("web_search", "web_search_advanced", "web_search_news", "web_extract_content");
     private static final Set<String> GMAIL_TOOLS = Set.of(
             "search_gmail_messages", "list_gmail_messages", "list_gmail_messages_by_label", "get_gmail_message_body");
@@ -809,7 +819,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         verify(requestSpec).system(system.capture());
-        assertThat(system.getValue()).contains("User address").contains("type \"/\" to browse").doesNotContain("group conversation");
+        assertThat(system.getValue()).contains("User address").doesNotContain("type \"/\" to browse").doesNotContain("group conversation");
 
         verify(vectorStoreService).retrievalAugmentationAdvisor(userId, chatId, LLM_API_KEY);
         verify(vectorStoreService, never()).sharedRetrievalAugmentationAdvisor(any(), any());

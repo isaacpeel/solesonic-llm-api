@@ -437,7 +437,7 @@ every path. This is enforced by structure rather than convention:
 - **`/remember` and chat deletion serialize** on a row lock on the chat, so a memory is either
   written before the delete and forgotten with it, or finds the chat already gone.
 - **Reflection cannot delete**, and cannot change a memory the user set (`REMEMBERED`/`AUTHORED`).
-- **`/remember` exists only as a slash command**, which only the user can type. It is never offered
+- **`/remember` exists only as a slash command**, which only the user can type. It isn't offered at present (`solesonic.llm.slash-commands.names`). It is never offered
   to the model as a tool: a model-callable "remember" is an injection target. Its owner comes from
   the conversation in the server-side tool context, never from tool arguments.
 - **Memories never enter `vector_store`, Redis, or any shared cache**, and leave the process only in

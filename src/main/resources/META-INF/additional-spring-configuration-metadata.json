@@ -111,6 +111,11 @@
       "description": "How often the A2A agents are discovered again through LiteLLM's agent gateway, so an agent added to or removed from LiteLLM is offered or withdrawn without a restart. A refresh that cannot reach LiteLLM keeps the last known agents. Defaults to PT30S."
     },
     {
+      "name": "solesonic.llm.slash-commands.names",
+      "type": "java.util.Set<java.lang.String>",
+      "description": "The slash commands users have, by name. Every other one is neither listed nor run."
+    },
+    {
       "name": "solesonic.llm.slash-commands.cache.ttl-seconds",
       "type": "java.lang.Long",
       "description": "Time-to-live for slash-command prompt catalog cache, in seconds."
@@ -121,9 +126,9 @@
       "description": "Whether to pre-populate slash-command prompt catalog cache on application startup."
     },
     {
-      "name": "solesonic.mcp.reconnect.enabled",
-      "type": "java.lang.Boolean",
-      "description": "Experimental: enables automatic reconnection to the MCP server after a connection loss, with exponential backoff. Disabled by default."
+      "name": "solesonic.mcp.heartbeat-interval",
+      "type": "java.time.Duration",
+      "description": "How often the connection to the MCP server is checked and its tools are listed again."
     },
     {
       "name": "solesonic.llm.etl.openai.read-timeout",

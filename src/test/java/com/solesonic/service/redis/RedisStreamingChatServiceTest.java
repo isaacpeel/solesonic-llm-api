@@ -197,8 +197,15 @@ class RedisStreamingChatServiceTest {
     private record PublishedEvent(String type, Object payload) {
     }
 
+    private final RunningTurns runningTurns = org.mockito.Mockito.mock(RunningTurns.class);
+
+    private final com.solesonic.config.chat.DatabaseChatMemory databaseChatMemory = org.mockito.Mockito.mock(com.solesonic.config.chat.DatabaseChatMemory.class);
+
     @BeforeEach
     void setUp() {
+        when(runningTurns.started(any())).thenReturn(Mono.empty());
+        when(runningTurns.finished(any())).thenReturn(Mono.empty());
+
         redisStreamingChatService = new RedisStreamingChatService(chatRepository,
                 promptService,
                 elicitationService,
@@ -215,6 +222,9 @@ class RedisStreamingChatServiceTest {
                 pushNotificationService,
                 pendingMessageMetadata,
                 turnToolCalls,
+                runningTurns,
+                databaseChatMemory,
+                JSON_MAPPER,
                 inChatInterestOffers,
                 InChatOfferSettingsFixture.settings());
 
@@ -255,6 +265,90 @@ class RedisStreamingChatServiceTest {
         StepVerifier.create(redisStreamingChatService
                         .runTurn(CHAT_ID, USER_ID, RUN_ID, new ChatRequest("hello", Set.of(), Set.of(), null), authentication))
                 .verifyComplete();
+    }
+
+    // --- turns cut off by a restart ------------------------------------------------------------------------
+
+    private static final RunningTurn INTERRUPTED = new RunningTurn(RUN_ID, CHAT_ID, USER_ID, USER_ID, java.time.ZonedDateTime.now(), null);
+
+    private void streamHolds(String tailType, RedisStreamService.Frame... frames) {
+        when(redisStreamService.tail(CHAT_ID, USER_ID)).thenReturn(Mono.just(new RedisStreamService.StreamTail("1-0", tailType)));
+        when(redisStreamService.frames(CHAT_ID, USER_ID)).thenReturn(Flux.just(frames));
+    }
+
+    private static RedisStreamService.Frame delta(String text) {
+        return new RedisStreamService.Frame("TEXT_MESSAGE_CONTENT", "{\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"" + text + "\"}");
+    }
+
+    private String finishedText() {
+        com.agui.community.core.event.RunFinishedEvent finished =
+                (com.agui.community.core.event.RunFinishedEvent) eventsOfType("RUN_FINISHED").getFirst().payload();
+        return ((com.solesonic.model.SolesonicChatResponse) finished.result()).message().getMessage();
+    }
+
+    @Test
+    void aTurnIsRecordedBeforeItRuns_andForgottenAfterIt() {
+        modelStreams("Hi");
+        runTurn();
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(runningTurns, promptService);
+        order.verify(runningTurns).started(org.mockito.ArgumentMatchers.argThat(turn -> turn.runId().equals(RUN_ID) && turn.chatId().equals(CHAT_ID)));
+        order.verify(promptService).stream(any(), any(), any(), any());
+        order.verify(runningTurns).finished(RUN_ID);
+    }
+
+    @Test
+    void aTurnRunsEvenWhenItCantBeRecorded() {
+        when(runningTurns.started(any())).thenReturn(Mono.error(new IllegalStateException("redis")));
+        modelStreams("Hi");
+        runTurn();
+
+        assertThat(finishedText()).isEqualTo("Hi");
+    }
+
+    @Test
+    void anInterruptedTurnEndsWithWhatItHadWrittenSinceTheLastPrompt() {
+        streamHolds("CUSTOM", delta("an older turn"), new RedisStreamService.Frame("RUN_STARTED", "{}"), delta("Let me see. "),
+                new RedisStreamService.Frame("TOOL_CALL_START", "{}"), delta("The deploy "), delta("has started."));
+
+        StepVerifier.create(redisStreamingChatService.finishInterrupted(INTERRUPTED)).verifyComplete();
+
+        String expected = "The deploy has started.\n\n" + RedisStreamingChatService.INTERRUPTED_MESSAGE;
+        assertThat(finishedText()).isEqualTo(expected);
+        verify(databaseChatMemory).add(eq(CHAT_ID.toString()),
+                org.mockito.ArgumentMatchers.<List<org.springframework.ai.chat.messages.Message>>argThat(messages -> messages.getFirst().getText().equals(expected)));
+        verify(activeStreamTracker).remove(USER_ID, CHAT_ID);
+    }
+
+    @Test
+    void anInterruptedTurnThatHadWrittenNothingStillGetsAnEnding() {
+        streamHolds("TOOL_CALL_END", new RedisStreamService.Frame("RUN_STARTED", "{}"));
+
+        StepVerifier.create(redisStreamingChatService.finishInterrupted(INTERRUPTED)).verifyComplete();
+
+        assertThat(finishedText()).isEqualTo(RedisStreamingChatService.INTERRUPTED_MESSAGE);
+    }
+
+    @Test
+    void anAnswerThatWasCompleteIsNotCalledInterrupted_norSavedTwice() {
+        streamHolds("TEXT_MESSAGE_END", new RedisStreamService.Frame("RUN_STARTED", "{}"), delta("Done."),
+                new RedisStreamService.Frame("TEXT_MESSAGE_END", "{}"));
+
+        StepVerifier.create(redisStreamingChatService.finishInterrupted(INTERRUPTED)).verifyComplete();
+
+        assertThat(finishedText()).isEqualTo("Done.");
+        verify(databaseChatMemory, never()).add(anyString(), org.mockito.ArgumentMatchers.<List<org.springframework.ai.chat.messages.Message>>any());
+    }
+
+    @Test
+    void aTurnThatEndedOrWhoseStreamIsGoneIsLeftAlone() {
+        streamHolds("RUN_FINISHED");
+        StepVerifier.create(redisStreamingChatService.finishInterrupted(INTERRUPTED)).verifyComplete();
+
+        when(redisStreamService.tail(CHAT_ID, USER_ID)).thenReturn(Mono.empty());
+        StepVerifier.create(redisStreamingChatService.finishInterrupted(INTERRUPTED)).verifyComplete();
+
+        assertThat(published).isEmpty();
     }
 
     private void modelStreams(String... chunks) {

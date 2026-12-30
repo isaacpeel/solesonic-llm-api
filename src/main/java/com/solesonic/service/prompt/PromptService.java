@@ -741,7 +741,8 @@ public class PromptService {
 
         //Only this route carries memory. Tool routes keep their no-prose rule so it cannot leak into
         //tool arguments, and experts are sent the memories with the question (ExpertMemories).
-        return systemPrompt(templateAddress, currentDateTime(zone), UserTimeZoneRule.forUser(zone, Instant.now()), userMemoryService.promptBlock(userId, chatId, message), SLASH_COMMAND_HINT,
+        return systemPrompt(templateAddress, currentDateTime(zone), UserTimeZoneRule.forUser(zone, Instant.now()), userMemoryService.promptBlock(userId, chatId, message),
+                slashCommandService.offersCommands() ? SLASH_COMMAND_HINT : "",
                 EXPERTS_RULE);
     }
 

@@ -101,6 +101,22 @@ public class RedisStreamService {
     }
 
     /**
+     * A retained frame, as it was written.
+     */
+    public record Frame(String type, String payload) {
+    }
+
+    /**
+     * Every frame of a stream still retained, oldest first.
+     */
+    public Flux<Frame> frames(UUID chatId, UUID userId) {
+        return redisTemplate.<String, String>opsForStream()
+                .range(buildStreamKey(chatId, userId), unbounded())
+                .map(record -> new Frame(record.getValue().getOrDefault(RedisChatEvent.TYPE, ""),
+                        record.getValue().getOrDefault(RedisChatEvent.PAYLOAD, "")));
+    }
+
+    /**
      * The id of the oldest frame still retained. A resume cursor older than this one has had the
      * frames after it trimmed away, which is a gap rather than a resume.
      */
