@@ -32,7 +32,8 @@ public class JiraRoute {
                     + "left in the sprint'")
             .whenFalse("anything else, such as a question about how Jira works, an opinion about Jira, writing or "
                     + "debugging code that uses Jira, a question about a file that names no issue, such as 'what does "
-                    + "this log say', or a request about email, the calendar, the web or images")
+                    + "this log say', a request about a GitHub pull request (PR), branch or release, such as "
+                    + "'comment on PR 12', or a request about email, the calendar, the web or images")
             .build();
 
     /**
