@@ -50,6 +50,18 @@ public class SlashCommandService {
     private static final TypeReference<List<SlashCommand>> CATALOG_TYPE_REFERENCE = new TypeReference<>() {
     };
 
+    /**
+     * Tools that are never slash commands: the GitHub ones, because the model would fill in a write's arguments with no
+     * approval step, and the deploy tools, which only administrators have.
+     */
+    private static final List<String> HIDDEN_TOOL_PREFIXES = List.of("github_", "woodpecker_");
+
+    /**
+     * The log agent, which the client's "Analyze" button on an error message runs. It resolves without being offered; the
+     * client leaves it out of its list.
+     */
+    static final String ANALYZE_COMMAND = "logs";
+
     private static final List<SlashCommand> BUILT_IN_COMMANDS = List.of(new ModelSlashCommand());
 
     private final McpSyncClient mcpSyncClient;
@@ -66,6 +78,8 @@ public class SlashCommandService {
     private final JwtDecoder jwtDecoder;
     private final JwtAuthenticationConverter jwtAuthenticationConverter;
     private final ToolActivityReporter toolActivityReporter;
+    private final String githubAgentName;
+    private final Set<String> offeredNames;
 
     public SlashCommandService(List<McpSyncClient> mcpSyncClients,
                                ReactiveStringRedisTemplate redisTemplate,
@@ -77,6 +91,8 @@ public class SlashCommandService {
                                JwtDecoder jwtDecoder,
                                JwtAuthenticationConverter jwtAuthenticationConverter,
                                ToolActivityReporter toolActivityReporter,
+                               @Value("${solesonic.github-agent.name}") String githubAgentName,
+                               @Value("${solesonic.llm.slash-commands.names}") Set<String> offeredNames,
                                @Value("${solesonic.llm.slash-commands.cache.ttl-seconds:3600}") long cacheTtlSeconds,
                                @Value("${solesonic.llm.slash-commands.cache.warmup-on-startup:true}") boolean warmupOnStartup) {
         this.redisTemplate = redisTemplate;
@@ -89,6 +105,8 @@ public class SlashCommandService {
         this.jwtDecoder = jwtDecoder;
         this.jwtAuthenticationConverter = jwtAuthenticationConverter;
         this.toolActivityReporter = toolActivityReporter;
+        this.githubAgentName = githubAgentName;
+        this.offeredNames = Set.copyOf(offeredNames);
         this.taskChatModel = taskChatModel;
 
         mcpSyncClient = mcpSyncClients.getFirst();
@@ -174,16 +192,32 @@ public class SlashCommandService {
      * <p>
      * Only the MCP prompts and tools are cached. The agents and local tools are already held in memory,
      * and the agents are read live so that one added to or removed from LiteLLM is offered or withdrawn
-     * as soon as the registry refreshes, not when the cached catalog expires.
+     * as soon as the registry refreshes, not when the cached catalog expires. The GitHub agent is left out: only
+     * the decision model chooses it (GithubRoute).
+     * <p>
+     * Of all these only the ones named in {@code solesonic.llm.slash-commands.names} exist, to be listed or run.
      */
     public List<SlashCommand> slashCommands() {
         List<SlashCommand> agentCommands = a2aAgentRegistry
                 .map(A2AAgentRegistry::asSlashCommands)
-                .orElse(List.of());
+                .orElse(List.of())
+                .stream()
+                .filter(slashCommand -> !githubAgentName.equals(slashCommand.command()))
+                .toList();
 
         return ListUtils.union(
-                ListUtils.union(ListUtils.union(BUILT_IN_COMMANDS, catalogCommands()), agentCommands),
-                localToolRegistry.asSlashCommands());
+                        ListUtils.union(ListUtils.union(BUILT_IN_COMMANDS, catalogCommands()), agentCommands),
+                        localToolRegistry.asSlashCommands())
+                .stream()
+                .filter(slashCommand -> offeredNames.contains(slashCommand.command()) || ANALYZE_COMMAND.equals(slashCommand.command()))
+                .toList();
+    }
+
+    /**
+     * Whether a user can choose any slash command at all.
+     */
+    public boolean offersCommands() {
+        return !offeredNames.isEmpty();
     }
 
     private List<SlashCommand> catalogCommands() {
@@ -241,8 +275,13 @@ public class SlashCommandService {
                 })
                 .block();
 
-        List<SlashCommand> slashCommands = slashCommands();
-        log.info("Slash-commands prompt catalog ready with {} commands(s)", slashCommands.size());
+        try {
+            List<SlashCommand> slashCommands = slashCommands();
+            log.info("Slash-commands prompt catalog ready with {} commands(s)", slashCommands.size());
+        } catch (RuntimeException exception) {
+            //Loaded by the first request that finds the MCP server answering.
+            log.warn("The slash-commands catalog isn't available yet: {}", exception.toString());
+        }
     }
 
     private List<SlashCommand> loadSlashCommandsFromMcp() {
@@ -270,6 +309,7 @@ public class SlashCommandService {
             //A local tool of the same name wins: routing takes the first match, and MCP tools come first.
             toolCommands = listToolsResult.tools().stream()
                     .filter(tool -> StringUtils.isNotBlank(tool.name()))
+                    .filter(tool -> HIDDEN_TOOL_PREFIXES.stream().noneMatch(tool.name()::startsWith))
                     .filter(tool -> !localToolRegistry.contains(tool.name()))
                     .<SlashCommand>map(ToolSlashCommand::new)
                     .sorted(Comparator.comparing(SlashCommand::command))

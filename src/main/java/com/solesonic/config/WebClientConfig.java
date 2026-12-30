@@ -1,7 +1,6 @@
 package com.solesonic.config;
 
 import com.solesonic.mcp.client.IdentityToolCallback;
-import com.solesonic.mcp.client.McpServerDisconnectedEvent;
 import com.solesonic.mcp.client.TokenExchangeService;
 import com.solesonic.model.security.McpFilterService;
 import io.micrometer.observation.ObservationRegistry;
@@ -9,16 +8,13 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import reactor.netty.http.client.PrematureCloseException;
 import reactor.util.context.Context;
 
 import java.util.Map;
@@ -29,12 +25,6 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 @Configuration
 public class WebClientConfig {
     private static final Logger log = LoggerFactory.getLogger(WebClientConfig.class);
-
-    private final ApplicationEventPublisher applicationEventPublisher;
-
-    public WebClientConfig(ApplicationEventPublisher applicationEventPublisher) {
-        this.applicationEventPublisher = applicationEventPublisher;
-    }
 
     /**
      * @param maxInMemorySize ceiling on a buffered MCP response. The default of 256KB is far too
@@ -58,7 +48,6 @@ public class WebClientConfig {
             TokenExchangeService tokenExchangeService,
             McpFilterService mcpFilterService,
             ObservationRegistry observationRegistry,
-            @Value("${solesonic.mcp.reconnect.enabled:false}") boolean reconnectEnabled,
             @Value("${solesonic.mcp.client.max-in-memory-size}") DataSize maxInMemorySize) {
 
         log.info("MCP WebClient buffers up to {} per response", maxInMemorySize);
@@ -67,11 +56,6 @@ public class WebClientConfig {
                 .observationRegistry(observationRegistry)
                 .codecs(codecConfigurer -> codecConfigurer.defaultCodecs()
                         .maxInMemorySize((int) maxInMemorySize.toBytes()));
-
-        if (reconnectEnabled) {
-            builder = builder.filter((request, next) -> next.exchange(request)
-                    .onErrorMap(exception -> handleMcpConnectionException(exception, request)));
-        }
 
         return builder.filter((request, next) -> Mono.deferContextual(_ -> {
 
@@ -107,15 +91,6 @@ public class WebClientConfig {
                                 return next.exchange(newRequest);
                             });
                 }));
-    }
-
-    private Throwable handleMcpConnectionException(Throwable throwable, ClientRequest clientRequest) {
-        if (throwable instanceof WebClientRequestException && throwable.getCause() instanceof PrematureCloseException) {
-            log.warn("MCP server connection lost ({}): {}", clientRequest.url(), throwable.getMessage());
-            applicationEventPublisher.publishEvent(new McpServerDisconnectedEvent(this));
-        }
-
-        return throwable;
     }
 
     private String threadLocalUserToken() {

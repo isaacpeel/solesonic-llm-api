@@ -7,6 +7,7 @@ import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import org.jspecify.annotations.NonNull;
@@ -31,6 +32,7 @@ public class DatabaseChatMemory implements ChatMemory {
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
     private final Generated3dModelService generated3dModelService;
+    private final PipelineRunService pipelineRunService;
 
     private final SharedSessionRepository sharedSessionRepository;
     private final SessionParticipantRepository sessionParticipantRepository;
@@ -39,12 +41,14 @@ public class DatabaseChatMemory implements ChatMemory {
                               GeneratedImageService generatedImageService,
                               GeneratedVideoService generatedVideoService,
                               Generated3dModelService generated3dModelService,
+                              PipelineRunService pipelineRunService,
                               SharedSessionRepository sharedSessionRepository,
                               SessionParticipantRepository sessionParticipantRepository) {
         this.chatMessageService = chatMessageService;
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
         this.generated3dModelService = generated3dModelService;
+        this.pipelineRunService = pipelineRunService;
         this.sharedSessionRepository = sharedSessionRepository;
         this.sessionParticipantRepository = sessionParticipantRepository;
     }
@@ -125,6 +129,25 @@ public class DatabaseChatMemory implements ChatMemory {
         } catch (RuntimeException runtimeException) {
             log.error("Could not attach generated 3D models to chat message {}", chatMessageId, runtimeException);
         }
+
+        try {
+            pipelineRunService.bind(chatId, chatMessageId);
+        } catch (RuntimeException runtimeException) {
+            log.error("Could not attach deploy runs to chat message {}", chatMessageId, runtimeException);
+        }
+    }
+
+    /**
+     * Saves a reply that is all cards and perhaps no text, which {@link #add} leaves out, so the cards have a message to
+     * belong to.
+     */
+    public void addCards(UUID chatId, String text) {
+        ChatMessage chatMessage = new ChatMessage();
+        chatMessage.setChatId(chatId);
+        chatMessage.setMessageType(MessageType.ASSISTANT);
+        chatMessage.setMessage(text.strip());
+
+        bindGeneratedImages(chatId, chatMessageService.save(chatMessage).getId());
     }
 
     @Override

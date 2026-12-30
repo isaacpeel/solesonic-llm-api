@@ -16,6 +16,7 @@ import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
@@ -69,6 +70,7 @@ public class ChatMessageService {
     private final MediaToolCallReplay mediaToolCallReplay;
     private final GeneratedVideoService generatedVideoService;
     private final Generated3dModelService generated3dModelService;
+    private final PipelineRunService pipelineRunService;
     private final UserMemoryService userMemoryService;
 
     public ChatMessageService(ChatMessageRepository chatMessageRepository,
@@ -80,6 +82,7 @@ public class ChatMessageService {
                               MediaToolCallReplay mediaToolCallReplay,
                               GeneratedVideoService generatedVideoService,
                               Generated3dModelService generated3dModelService,
+                              PipelineRunService pipelineRunService,
                               UserMemoryService userMemoryService) {
         this.chatMessageRepository = chatMessageRepository;
         this.chatRepository = chatRepository;
@@ -90,6 +93,7 @@ public class ChatMessageService {
         this.mediaToolCallReplay = mediaToolCallReplay;
         this.generatedVideoService = generatedVideoService;
         this.generated3dModelService = generated3dModelService;
+        this.pipelineRunService = pipelineRunService;
         this.userMemoryService = userMemoryService;
     }
 
@@ -182,6 +186,7 @@ public class ChatMessageService {
         generatedImageService.deleteForChatMessage(messageId);
         generatedVideoService.deleteForChatMessage(messageId);
         generated3dModelService.deleteForChatMessage(messageId);
+        pipelineRunService.deleteForChatMessage(messageId);
         userMemoryService.forgetChatMessage(chatId, messageId, userId);
 
         chatMessageRepository.delete(chatMessage);
@@ -521,6 +526,11 @@ public class ChatMessageService {
                         // Ahead of the reply they led to. Without them the history shows pictures appearing
                         // because the reply says so, and the model answers the next request the same way.
                         messages.addAll(mediaCallsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
+
+                        //A reply that was only a card: its call and result above say what it was.
+                        if (messageText.isBlank()) {
+                            continue;
+                        }
 
                         message = new AssistantMessage(messageText);
                     }

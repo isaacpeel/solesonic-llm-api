@@ -31,18 +31,26 @@ public class McpIdentityProvider implements ToolCallbackProvider {
     private static final Logger log = LoggerFactory.getLogger(McpIdentityProvider.class);
 
     private final McpSyncClient mcpClient;
-    private final List<ToolCallback> toolCallbacks;
     private final JwtDecoder jwtDecoder;
     private final JwtAuthenticationConverter jwtAuthenticationConverter;
     private final ToolActivityReporter toolActivityReporter;
-    private final Map<String, Tool> toolsByName;
+    private volatile Catalog catalog = new Catalog(List.of(), List.of(), Map.of());
 
     /**
-     * MCP tools only the agents may call, never the chat model: the Jira operation tools ({@code jira_*}), whose
-     * writes must pass a Jira agent's approval step first (solesonic-agents, jira-agent). They are left out of
-     * every catalog this provider builds.
+     * The MCP server's tools as last listed, replaced as a whole.
      */
-    static final List<String> AGENT_ONLY_TOOL_PREFIXES = List.of("jira_");
+    private record Catalog(List<Tool> listed, List<ToolCallback> toolCallbacks, Map<String, Tool> toolsByName) {
+    }
+
+    /**
+     * MCP tools never offered to the chat model: the Jira operation tools ({@code jira_*}), whose writes must pass
+     * a Jira agent's approval step first (solesonic-agents, jira-agent), and the GitHub tools ({@code github_*}),
+     * which have no approval step. They are left out of every catalog this provider builds.
+     */
+    static final List<String> AGENT_ONLY_TOOL_PREFIXES = List.of("jira_", "github_");
+
+    /** The deploy tools: offered only when they are named, which {@code PromptService} does for an administrator. */
+    static final String BY_NAME_ONLY_TOOL_PREFIX = "woodpecker_";
 
     static boolean agentOnly(String toolName) {
         return AGENT_ONLY_TOOL_PREFIXES.stream().anyMatch(toolName::startsWith);
@@ -56,76 +64,79 @@ public class McpIdentityProvider implements ToolCallbackProvider {
         this.jwtDecoder = jwtDecoder;
         this.jwtAuthenticationConverter = jwtAuthenticationConverter;
         this.toolActivityReporter = toolActivityReporter;
-        this.toolCallbacks = new ArrayList<>();
-        this.toolsByName = new LinkedHashMap<>();
-        initializeToolCallbacks();
-    }
 
-    private void initializeToolCallbacks() {
         try {
-            Map<Tool, ToolCallback> rawCallbacks = allMcpToolCallbacks();
-
-            log.debug("Initializing {} MCP tools with security context propagation", rawCallbacks.size());
-
-            for (Map.Entry<Tool, ToolCallback> rawCallback : rawCallbacks.entrySet()) {
-                toolCallbacks.add(new ActivityReportingToolCallback(
-                        new IdentityToolCallback(rawCallback.getValue(), jwtDecoder, jwtAuthenticationConverter),
-                        toolActivityReporter));
-                log.debug("Wrapped MCP tool: {}", rawCallback.getKey().name());
-            }
-        } catch (Exception exception) {
-            log.error("Failed to initialize MCP tools", exception);
+            refresh();
+        } catch (RuntimeException exception) {
+            //McpConnectionKeeper lists them as soon as the server answers.
+            log.warn("The MCP server's tools aren't available yet: {}", exception.toString());
         }
     }
 
-    private Map<Tool, ToolCallback> allMcpToolCallbacks() {
-        McpSchema.ListToolsResult listToolsResult = mcpClient.listTools();
-        List<Tool> tools = Objects.requireNonNull(listToolsResult).tools();
+    /**
+     * Lists the MCP server's tools again. Throws when it can't be reached, and then keeps the ones it had.
+     */
+    public synchronized void refresh() {
+        List<Tool> tools = Objects.requireNonNull(mcpClient.listTools()).tools();
+
+        if (tools.equals(catalog.listed())) {
+            return;
+        }
 
         log.info("Found {} MCP tools from client", tools.size());
 
-        Map<Tool, ToolCallback> callbacks = new LinkedHashMap<>();
+        List<ToolCallback> toolCallbacks = new ArrayList<>();
+        Map<String, Tool> toolsByName = new LinkedHashMap<>();
 
         for (Tool tool : tools) {
             if (agentOnly(tool.name())) {
-                log.info("MCP tool for the agents only, not offered to the chat model: {}", tool.name());
+                log.info("MCP tool not offered to the chat model: {}", tool.name());
                 continue;
             }
 
             log.info("Available MCP tool: {}", tool.name());
-            toolsByName.put(tool.name(), tool);
-            callbacks.put(tool, SyncMcpToolCallback.builder()
+
+            ToolCallback toolCallback = SyncMcpToolCallback.builder()
                     .mcpClient(mcpClient)
                     .tool(tool)
-                    .build());
+                    .build();
+
+            toolsByName.put(tool.name(), tool);
+            toolCallbacks.add(new ActivityReportingToolCallback(
+                    new IdentityToolCallback(toolCallback, jwtDecoder, jwtAuthenticationConverter), toolActivityReporter));
         }
 
-        return callbacks;
+        catalog = new Catalog(tools, List.copyOf(toolCallbacks), toolsByName);
     }
 
     /**
-     * The MCP server's own description of a tool, as listed at startup — the original input schema
+     * The MCP server's own description of a tool, as last listed — the original input schema
      * and {@code _meta}, before {@link IdentityToolCallback} trims anything from what the model is
      * shown.
      */
     public Optional<Tool> tool(String toolName) {
-        return Optional.ofNullable(toolsByName.get(toolName));
+        return Optional.ofNullable(catalog.toolsByName().get(toolName));
     }
 
     /**
-     * Every tool the MCP server listed at startup, in its order.
+     * Every tool the MCP server last listed, in its order.
      */
     public List<Tool> tools() {
-        return List.copyOf(toolsByName.values());
-    }
-
-    @Override
-    public ToolCallback[] getToolCallbacks() {
-        return toolCallbacks.toArray(new ToolCallback[0]);
+        return List.copyOf(catalog.toolsByName().values());
     }
 
     /**
-     * The identity-wrapped subset of {@link #getToolCallbacks()} whose name is in {@code toolNames}.
+     * Every tool offered to the chat model, except those that have to be named ({@link #BY_NAME_ONLY_TOOL_PREFIX}).
+     */
+    @Override
+    public ToolCallback[] getToolCallbacks() {
+        return catalog.toolCallbacks().stream()
+                .filter(toolCallback -> !toolCallback.getToolDefinition().name().startsWith(BY_NAME_ONLY_TOOL_PREFIX))
+                .toArray(ToolCallback[]::new);
+    }
+
+    /**
+     * The identity-wrapped tools whose name is in {@code toolNames}.
      * <p>
      * Spring AI's {@code ChatClient} only ever adds request-level tools on top of a builder's
      * default tools, so a caller that must offer fewer than the full MCP catalog cannot rely on
@@ -133,7 +144,7 @@ public class McpIdentityProvider implements ToolCallbackProvider {
      * This is the one place that list is assembled from.
      */
     public List<ToolCallback> getToolCallbacks(Set<String> toolNames) {
-        return toolCallbacks.stream()
+        return catalog.toolCallbacks().stream()
                 .filter(toolCallback -> toolNames.contains(toolCallback.getToolDefinition().name()))
                 .toList();
     }

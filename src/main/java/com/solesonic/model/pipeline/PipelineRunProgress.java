@@ -1,0 +1,19 @@
+package com.solesonic.model.pipeline;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+import java.time.ZonedDateTime;
+import java.util.List;
+
+/**
+ * What the MCP server's {@code woodpecker_get_run} answers.
+ *
+ * @param id       the pipeline's Woodpecker repository ID
+ * @param progress 0 to 100, the share of the run's steps that are done
+ * @param activity what the run is doing, or was doing when it failed; null when it succeeded
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record PipelineRunProgress(long id, String name, long run, String state, int progress, String activity,
+                                  ZonedDateTime createdAt, ZonedDateTime finishedAt, String branch, String commit,
+                                  String url, List<PipelineAgentState> agents) {
+}

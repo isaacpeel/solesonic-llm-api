@@ -2,7 +2,6 @@ package com.solesonic.service.a2a;
 
 import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.model.a2a.A2AHandoff;
-import com.solesonic.service.flags.FlaggedCommands;
 import com.solesonic.service.model3d.Model3dOrderService;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -23,8 +22,8 @@ import java.util.function.Supplier;
  * Acts on the handoffs agents ask for (A2AHandoffExtension), after the turn that asked has finished.
  * <ul>
  *   <li><b>transfer</b>: honoured only from the experts orchestrator, only to a configured handoff target
- *   ({@code solesonic.a2a.handoff-targets}) that is registered and whose flag is on for the chat's owner. The chat
- *   is pinned to that agent and the carried message is sent to it in the same turn.</li>
+ *   ({@code solesonic.a2a.handoff-targets}) that is registered. The chat is pinned to that agent
+ *   and the carried message is sent to it in the same turn.</li>
  *   <li><b>release</b>: from the agent the chat is pinned to. The chat is unpinned and the message is answered by the
  *   default route, as if it had never been pinned.</li>
  *   <li><b>3D model order</b>: honoured only from the 3D printing expert. The pieces that the user approved are started for
@@ -43,7 +42,6 @@ public class A2AHandoffService {
     private final A2AAgentService a2aAgentService;
     private final A2AStickyAgentService a2aStickyAgentService;
     private final A2AAgentRegistry agentRegistry;
-    private final FlaggedCommands flaggedCommands;
     private final Set<String> handoffTargets;
     private final String orchestratorName;
     private final Model3dOrderService model3dOrderService;
@@ -52,7 +50,6 @@ public class A2AHandoffService {
     public A2AHandoffService(A2AAgentService a2aAgentService,
                              A2AStickyAgentService a2aStickyAgentService,
                              A2AAgentRegistry agentRegistry,
-                             FlaggedCommands flaggedCommands,
                              @Value("${solesonic.a2a.handoff-targets}") Set<String> handoffTargets,
                              @Value("${solesonic.jira-agent.orchestrator}") String orchestratorName,
                              Model3dOrderService model3dOrderService,
@@ -60,7 +57,6 @@ public class A2AHandoffService {
         this.a2aAgentService = a2aAgentService;
         this.a2aStickyAgentService = a2aStickyAgentService;
         this.agentRegistry = agentRegistry;
-        this.flaggedCommands = flaggedCommands;
         this.handoffTargets = handoffTargets;
         this.orchestratorName = orchestratorName;
         this.model3dOrderService = model3dOrderService;
@@ -101,7 +97,7 @@ public class A2AHandoffService {
         String target = handoff.agent();
 
         if (!orchestratorName.equals(fromAgent) || !handoffTargets.contains(target)
-                || agentRegistry.agent(target).isEmpty() || !flaggedCommands.allowed(target, userId)) {
+                || agentRegistry.agent(target).isEmpty()) {
             log.warn("Ignoring a transfer of chat {} from '{}' to '{}': not a permitted handoff", chatId, fromAgent, target);
             return Flux.just(NOT_HANDED_OVER.formatted(target));
         }

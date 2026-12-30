@@ -9,5 +9,8 @@ package com.solesonic.service.flags;
  */
 public interface FeatureFlags {
 
-    boolean enabled(FeatureFlag flag, FlagContext context);
+    /**
+     * @param flagName the flag's name in Unleash; a name it doesn't know is off
+     */
+    boolean enabled(String flagName, FlagContext context);
 }

@@ -293,6 +293,12 @@ selects the key column.
 - **The user lifecycle purge leaves it alone**: a dormant user keeps their key. Only an administrator's
   `DELETE` removes it.
 
+### GitHub connections (V3_63)
+
+`github_connection` holds each user's GitHub connection: `user_id` (PK), `token` (`bytea`: the access and refresh
+tokens as JSON, encrypted by the same `BytesEncryptor`), `github_login`, `created`, `updated`. A refresh token works
+once, so `GithubConnectionRepository.lock` holds the row during a refresh. Disconnecting deletes the row.
+
 ### Push notifications — two tables (V3_36)
 
 | Table | Holds |
@@ -356,6 +362,12 @@ One row per printable 3D model, written when the job is accepted. `provider_mode
 job; the poller works through the rows that are `QUEUED` or `IN_PROGRESS`. `chat_message_id` is null until the
 assistant message is written, as in `generated_image`. The files are on disk, not in the table
 (`MODEL3D_STORAGE_DIRECTORY`), and `DELETE /chats/{chatId}` removes both. Deleting a row in SQL leaves its files.
+
+### Deploy runs — `pipeline_run` (V3_64)
+
+One row per Woodpecker run and chat, for the progress card. Nothing polls in the background: a row holds the state as last
+read, and an unfinished one is read again when its card is on screen. `chat_message_id` is null until the assistant message
+is written, as in `generated_image`.
 
 ### Shared sessions — three tables (V3_42)
 

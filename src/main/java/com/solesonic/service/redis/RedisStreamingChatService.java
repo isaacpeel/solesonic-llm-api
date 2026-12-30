@@ -1,6 +1,11 @@
 package com.solesonic.service.redis;
 
 import com.agui.community.core.agent.RunAgentInput;
+import java.util.Objects;
+import tools.jackson.databind.json.JsonMapper;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import com.solesonic.config.chat.DatabaseChatMemory;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.agui.community.core.event.CustomEvent;
 import com.agui.community.core.event.Event;
 import com.agui.community.core.event.EventType;
@@ -36,6 +41,7 @@ import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.config.interest.InChatOfferSettings;
 import com.solesonic.model.interest.InterestOfferEvent;
@@ -51,6 +57,7 @@ import com.solesonic.service.interest.InChatInterestOffers;
 import com.solesonic.service.interest.InChatTurn;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatModelSelection;
@@ -105,6 +112,7 @@ import static org.springframework.ai.chat.messages.MessageType.SYSTEM;
 public class RedisStreamingChatService {
     private static final Logger log = LoggerFactory.getLogger(RedisStreamingChatService.class);
     public static final String CHAT_CANCELED = "Chat canceled.";
+    static final String INTERRUPTED_MESSAGE = "*The app restarted before this answer was finished. Ask again if you still need it.*";
     public static final String FAILURE = "failure";
     private static final String MESSAGE = "message";
 
@@ -131,11 +139,15 @@ public class RedisStreamingChatService {
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
     private final Generated3dModelService generated3dModelService;
+    private final PipelineRunService pipelineRunService;
     private final SideChannelEventTranslator sideChannelEventTranslator;
     private final ChatModelSelection chatModelSelection;
     private final PushNotificationService pushNotificationService;
     private final PendingMessageMetadata pendingMessageMetadata;
     private final TurnToolCalls turnToolCalls;
+    private final RunningTurns runningTurns;
+    private final DatabaseChatMemory databaseChatMemory;
+    private final JsonMapper jsonMapper;
     private final InChatInterestOffers inChatInterestOffers;
     private final InChatOfferSettings inChatOfferSettings;
 
@@ -149,11 +161,15 @@ public class RedisStreamingChatService {
                                      GeneratedImageService generatedImageService,
                                      GeneratedVideoService generatedVideoService,
                                      Generated3dModelService generated3dModelService,
+                                     PipelineRunService pipelineRunService,
                                      SideChannelEventTranslator sideChannelEventTranslator,
                                      ChatModelSelection chatModelSelection,
                                      PushNotificationService pushNotificationService,
                                      PendingMessageMetadata pendingMessageMetadata,
                                      TurnToolCalls turnToolCalls,
+                                     RunningTurns runningTurns,
+                                     DatabaseChatMemory databaseChatMemory,
+                                     JsonMapper jsonMapper,
                                      InChatInterestOffers inChatInterestOffers,
                                      InChatOfferSettings inChatOfferSettings) {
         this.chatRepository = chatRepository;
@@ -166,11 +182,15 @@ public class RedisStreamingChatService {
         this.generatedImageService = generatedImageService;
         this.generatedVideoService = generatedVideoService;
         this.generated3dModelService = generated3dModelService;
+        this.pipelineRunService = pipelineRunService;
         this.sideChannelEventTranslator = sideChannelEventTranslator;
         this.chatModelSelection = chatModelSelection;
         this.pushNotificationService = pushNotificationService;
         this.pendingMessageMetadata = pendingMessageMetadata;
         this.turnToolCalls = turnToolCalls;
+        this.runningTurns = runningTurns;
+        this.databaseChatMemory = databaseChatMemory;
+        this.jsonMapper = jsonMapper;
         this.inChatInterestOffers = inChatInterestOffers;
         this.inChatOfferSettings = inChatOfferSettings;
     }
@@ -451,7 +471,15 @@ public class RedisStreamingChatService {
         Turn turn = new Turn(chatId, turnPlan.streamUserId(), turnPlan.senderUserId(), turnPlan.runId(),
                 UUID.randomUUID().toString(), turnStarted, turnPlan.hooks(), traceId);
 
-        return streamTurn(turn, turnPlan.chunks(), cancelEvents, promptEvents)
+        RunningTurn runningTurn = new RunningTurn(turn.runId(), chatId, turn.streamUserId(), turn.senderUserId(), turnStarted, traceId);
+
+        return runningTurns.started(runningTurn)
+                .onErrorResume(error -> {
+                    log.warn("Could not record run {} of chat {}; a restart would leave it unfinished", turn.runId(), chatId, error);
+
+                    return Mono.empty();
+                })
+                .then(streamTurn(turn, turnPlan.chunks(), cancelEvents, promptEvents))
                 .onErrorResume(error -> handleStreamError(turn, error))
                 .doFinally(_ -> cleanup(turn));
     }
@@ -536,6 +564,79 @@ public class RedisStreamingChatService {
                 new MetadataTextMessageStartEvent(turn.messageId(), Role.ASSISTANT, metadata)).then();
     }
 
+    /**
+     * Ends a turn whose process was restarted: with what it had written so far and a note that it was cut off, or as it
+     * was when the answer was already complete. Cards of the turn, such as a deploy's, are attached to that message.
+     */
+    Mono<Void> finishInterrupted(RunningTurn interrupted) {
+        UUID chatId = interrupted.chatId();
+
+        return redisStreamService.tail(chatId, interrupted.streamUserId())
+                //Without a stream nobody is waiting any more.
+                .filter(tail -> !TerminalEvents.isTerminal(tail.type()))
+                .flatMap(_ -> redisStreamService.frames(chatId, interrupted.streamUserId()).collectList())
+                .flatMap(frames -> {
+                    Turn turn = new Turn(chatId, interrupted.streamUserId(), interrupted.senderUserId(), interrupted.runId(),
+                            UUID.randomUUID().toString(), interrupted.started(), NO_HOOKS, interrupted.traceId());
+                    PartialAnswer partialAnswer = partialAnswer(frames);
+
+                    log.info("Finishing run {} of chat {}, which a restart cut off", interrupted.runId(), chatId);
+
+                    if (partialAnswer.complete()) {
+                        return publishCompletedOutcome(turn, partialAnswer.text());
+                    }
+
+                    String text = partialAnswer.text().isBlank() ? INTERRUPTED_MESSAGE
+                            : partialAnswer.text().strip() + "\n\n" + INTERRUPTED_MESSAGE;
+
+                    return Mono.fromRunnable(() -> databaseChatMemory.add(chatId.toString(), List.of(new AssistantMessage(text))))
+                            .subscribeOn(Schedulers.boundedElastic())
+                            .then(publishCompletedOutcome(turn, text));
+                })
+                .doFinally(_ -> untrackActiveStream(interrupted.senderUserId(), chatId));
+    }
+
+    private record PartialAnswer(String text, boolean complete) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record TextDelta(@Nullable String delta) {
+    }
+
+    /** The text of the last run since its latest prompt, as {@link #streamTurn} assembles it. */
+    private PartialAnswer partialAnswer(List<RedisStreamService.Frame> frames) {
+        StringBuilder text = new StringBuilder();
+        boolean complete = false;
+
+        for (RedisStreamService.Frame frame : frames) {
+            if (EventType.RUN_STARTED.value().equals(frame.type()) || EventType.TOOL_CALL_START.value().equals(frame.type())) {
+                text.setLength(0);
+                complete = false;
+            } else if (EventType.TEXT_MESSAGE_CONTENT.value().equals(frame.type())) {
+                text.append(Objects.toString(jsonMapper.readValue(frame.payload(), TextDelta.class).delta(), ""));
+            } else if (EventType.TEXT_MESSAGE_END.value().equals(frame.type())) {
+                complete = true;
+            }
+        }
+
+        return new PartialAnswer(text.toString(), complete);
+    }
+
+    private static final TurnHooks NO_HOOKS = new TurnHooks() {
+        @Override
+        public Mono<Void> beforeTerminal(UUID runId, TurnOutcome outcome) {
+            return Mono.empty();
+        }
+
+        @Override
+        public void afterTerminal(UUID runId, TurnOutcome outcome) {
+        }
+
+        @Override
+        public void finished(UUID runId) {
+        }
+    };
+
     private Mono<Void> endMessageIfStarted(Turn turn, AtomicBoolean messageStarted) {
         if (!messageStarted.get()) {
             return Mono.empty();
@@ -548,12 +649,18 @@ public class RedisStreamingChatService {
         UUID chatId = turn.chatId();
 
         return Mono.fromCallable(() -> {
+                    //A reply without text isn't saved by the chat memory, but its cards need a message.
+                    if (pipelineRunService.hasUnbound(chatId) && chatMessageService.assistantMessageId(chatId, turn.started()) == null) {
+                        databaseChatMemory.addCards(chatId, content);
+                    }
+
                     saveTraceId(turn);
 
                     return new CompletedTurn(
                             generatedImageService.forChatSince(chatId, turn.started()),
                             generatedVideoService.forChatSince(chatId, turn.started()),
                             generated3dModelService.forChatSince(chatId, turn.started()),
+                            pipelineRunService.forChatSince(chatId, turn.started()),
                             chatMessageService.responseMetadata(chatId, turn.started()),
                             chatMessageService.responseMetadataCalls(chatId, turn.started()),
                             saveToolCalls(turn),
@@ -574,6 +681,7 @@ public class RedisStreamingChatService {
                     responseMessage.setGeneratedImages(completedTurn.generatedImages());
                     responseMessage.setGeneratedVideos(completedTurn.generatedVideos());
                     responseMessage.setGenerated3dModels(completedTurn.generated3dModels());
+                    responseMessage.setPipelineRuns(completedTurn.pipelineRuns());
 
                     //Read back rather than carried down from the model call: the row is written by the
                     //chat memory advisor mid-turn and the accounting is attached to it once the stream
@@ -625,6 +733,7 @@ public class RedisStreamingChatService {
     private record CompletedTurn(List<GeneratedImageSummary> generatedImages,
                                  List<GeneratedVideoSummary> generatedVideos,
                                  List<Generated3dModelSummary> generated3dModels,
+                                 List<PipelineRunSummary> pipelineRuns,
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,
                                  @Nullable List<ToolCallSummary> toolCalls,
@@ -895,6 +1004,9 @@ public class RedisStreamingChatService {
         pendingMessageMetadata.clear(chatId);
         turnToolCalls.clear(chatId);
         untrackActiveStream(turn.senderUserId(), chatId);
+        runningTurns.finished(turn.runId())
+                .subscribeOn(Schedulers.boundedElastic())
+                .subscribe(null, error -> log.warn("Could not forget run {} of chat {}", turn.runId(), chatId, error));
 
         try {
             turn.hooks().finished(turn.runId());

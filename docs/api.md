@@ -157,10 +157,14 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
 | `CUSTOM` `name: "model3d"` | A 3D model was started, or has ended, by reference — see [3D Models](#3d-models) |
+| `CUSTOM` `name: "pipeline"` | A deploy run was started or reported on, by reference — see [Deploy Runs](#deploy-runs) |
 | `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
 | `RUN_ERROR` | Terminal. `message` is user-facing; `code` is one of a closed set — see below. No `RUN_FINISHED` follows |
+
+A turn that a restart of the API cuts off is finished when the API starts again: `RUN_FINISHED`, whose message is the text
+written so far and a note that the app restarted. A client that resumes the stream gets it like any other ending.
 
 A turn ends with exactly one of `RUN_FINISHED` or `RUN_ERROR`. `CUSTOM` values are the payloads
 documented below, unchanged — only the envelope moved.
@@ -1841,6 +1845,10 @@ Deleting an address nulls out `UserPreferences.addressId` at the database level
 
 ## Slash Commands
 
+**There are none at present.** MCP tools and prompts, agents, local tools and `model` can each be a slash command, but only
+the ones named in `solesonic.llm.slash-commands.names` are listed or run, and that is empty. The one exception is `logs`,
+which the client's "Analyze" button on an error message runs: it is in the list, and the client doesn't show it.
+
 Slash commands are loaded from the connected MCP tool catalog and cached in Redis. The type-ahead endpoint powers command pickers in frontend clients.
 
 ### Type-Ahead Search
@@ -1852,7 +1860,7 @@ Slash commands are loaded from the connected MCP tool catalog and cached in Redi
 
 ### `/model` (built-in setting command)
 
-`/model` is the one command not sourced from the MCP server. It is always in the catalog, first, so
+`/model` is the one command not sourced from the MCP server. When it is named, it is in the catalog, first, so
 it shows up in typeahead — but it is a **setting command**: the client applies it itself through
 [Chat Model Selection](#chat-model-selection), and **never sends it as a chat message**. It produces
 no turn, no message row, no SSE frames and no assistant response.
@@ -2024,6 +2032,32 @@ with a stable `code` to branch on. Google's own error text is logged, never retu
 Unlike the Atlassian endpoints, which render a failure as `200 OK` carrying a chat message, these are
 plain REST: a success is `204` and a failure is a 4xx/5xx. A client can branch on the status line
 alone.
+
+---
+
+## GitHub Authentication
+
+The OAuth flow that connects a user's GitHub account. The MCP server's `github_*` tools act with it.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /github/auth/uri` | Returns `{"uri": "..."}`, GitHub's consent page. Each call issues a new `state`, valid once, for 10 minutes and for this user only. Ask for the link when the user clicks Connect, not earlier. |
+| `GET /github/auth/callback?code&state` | Checks the `state`, exchanges the code (PKCE, `S256`) and stores the encrypted token. `204`; `400` for a `state` that is unknown, expired, used or another user's. |
+| `GET /github/auth/connection` | `{"connected": true, "login": "octocat"}`, checked at GitHub. Not connected: `{"connected": false, "login": null}`. `400 RECONNECT_REQUIRED` when GitHub no longer accepts the stored token. |
+| `POST /github/auth/revoke` | Deletes the grant at GitHub, then the stored token. `204`, also when nothing is connected. If GitHub can't be asked, the connection stays and the answer is an error: try again. |
+
+Errors have the same shape and codes as [Google's](#google-error-responses): `RECONNECT_REQUIRED` (`400`),
+`RATE_LIMITED` (`429`), `UPSTREAM_UNAVAILABLE` (`503`) and `INTERNAL` (`500`).
+
+---
+
+## GitHub Token Broker
+
+- **Endpoint**: `POST /broker/github/token`
+- **Request and response**: as [Google's](#google-token-broker), except that `expiresInSeconds` is the time the token
+  has **left**. A token with less than 10 minutes left is refreshed first.
+- **Authorization**: `BrokerAccess`, provider `github`. With `solesonic.identity.broker=enforce`, only the user's own
+  delegated token; otherwise also the `token-mint-github` role.
 
 ---
 
@@ -2451,6 +2485,27 @@ status is already committed by the time a generation can fail:
 event: error
 data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer than expected. Please try again."}
 ```
+
+---
+
+## Deploy Runs
+
+When a deploy tool answers with a Woodpecker run (it started one, found one running, or was asked for a status), the run is
+stored. A started run is sent at once as a `CUSTOM` event with `name: "pipeline"`, and so is a run that an earlier message
+already shows. Any other run comes with `RUN_FINISHED`, unless it has ended and the same reply goes on to start a deploy: then
+it is dropped, and only the new deploy is shown. Every `ChatMessage` has a `pipelineRuns` array. A chat has one
+entry per run, on the turn that first named it. There is no endpoint that starts a deploy.
+
+- **`GET /pipeline-runs/{pipelineRunId}/metadata`** — the reference with its latest state, for polling. Never cached. While the
+  run goes on it is read anew from the MCP server (`woodpecker_get_run`) as the caller, who needs `mcp-deploy-admin`; when
+  that fails, the answer is the state last read. `404` for another user's run.
+
+The turn that starts a deploy ends with its card: its message has no text, and the model isn't called after the tool.
+
+A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, repositoryId, name, run, state, progress, activity, agents[] { name, state },
+branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
+goes on, then `success`, `failure`, `killed`, `canceled`, `skipped`, `error` or `declined`. `progress` is the share of the
+run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`.
 
 ---
 
