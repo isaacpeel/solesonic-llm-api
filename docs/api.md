@@ -2503,9 +2503,11 @@ entry per run, on the turn that first named it. There is no endpoint that starts
 The turn that starts a deploy ends with its card: its message has no text, and the model isn't called after the tool.
 
 A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, repositoryId, name, run, state, progress, activity, agents[] { name, state },
-branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
+stages[] { name, state, done, total, startedAt, finishedAt }, branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
 goes on, then `success`, `failure`, `killed`, `canceled`, `skipped`, `error` or `declined`. `progress` is the share of the
-run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`.
+run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`. A stage
+is one step (`git`, `checkout`, `build`, `test`, `deploy`) of every agent in the run, `done` of `total` of them ended; `stages` is
+null for older runs and until Woodpecker has created the steps.
 
 ---
 

@@ -5,6 +5,7 @@ import com.solesonic.model.pipeline.PipelineAgentState;
 import com.solesonic.model.pipeline.PipelineRun;
 import com.solesonic.model.pipeline.PipelineRunProgress;
 import com.solesonic.model.pipeline.PipelineRunSummary;
+import com.solesonic.model.pipeline.PipelineStage;
 import com.solesonic.repository.pipeline.PipelineRunRepository;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.pipeline.PipelineRunProgressService.Shown;
@@ -70,7 +71,8 @@ class PipelineRunProgressServiceTest {
             return CallToolResult.builder().isError(error).content(List.of(TextContent.builder("""
                     {"id":1,"name":"solesonic-agents","run":%s,"state":"%s","progress":%d,"activity":"Testing",
                      "createdAt":"2026-12-30T07:00:00-05:00","branch":"main","commit":"abc","url":"https://ci.test/1",
-                     "agents":[{"name":"nba-agent","state":"running"}],"added":"later"}"""
+                     "agents":[{"name":"nba-agent","state":"running"}],
+                     "stages":[{"name":"test","state":"running","done":0,"total":1,"startedAt":"2026-12-30T07:01:00-05:00"}],"added":"later"}"""
                     .formatted(request.arguments().get("run"), state, progress)).build())).build();
         });
     }
@@ -81,7 +83,7 @@ class PipelineRunProgressServiceTest {
 
     private static PipelineRun stored(String state) {
         return new PipelineRun(USER, CHAT, new PipelineRunProgress(1, "solesonic-agents", 80, state, 20, "Building",
-                ZonedDateTime.now(), null, "main", "abc", "url", List.of()));
+                ZonedDateTime.now(), null, "main", "abc", "url", List.of(), null));
     }
 
     @ParameterizedTest
@@ -100,6 +102,7 @@ class PipelineRunProgressServiceTest {
         assertThat(card.run()).isEqualTo(80);
         assertThat(card.progress()).isEqualTo(40);
         assertThat(card.agents()).containsExactly(new PipelineAgentState("nba-agent", "running"));
+        assertThat(card.stages()).containsExactly(new PipelineStage("test", "running", 0, 1, "2026-12-30T07:01:00-05:00", null));
         assertThat(IdentityToolCallback.hasContext()).isFalse();
     }
 

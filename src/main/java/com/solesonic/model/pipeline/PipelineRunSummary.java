@@ -13,8 +13,10 @@ import java.util.UUID;
  *                 canceled, skipped, error or declined
  * @param activity what the run is doing, or was doing when it failed; null when it succeeded
  * @param agents   each agent's own state; null for a pipeline without agents
+ * @param stages   its stages in order; null while they aren't known
  */
 public record PipelineRunSummary(UUID pipelineRunId, UUID chatId, UUID chatMessageId, long repositoryId, String name, long run, String state,
-                                 int progress, String activity, List<PipelineAgentState> agents, String branch,
+                                 int progress, String activity, List<PipelineAgentState> agents,
+                                 List<PipelineStage> stages, String branch,
                                  String commit, String url, ZonedDateTime started, ZonedDateTime finished) {
 }

@@ -47,6 +47,10 @@ public class PipelineRun {
     @JdbcTypeCode(SqlTypes.JSON)
     private List<PipelineAgentState> agents;
 
+    @Column(columnDefinition = "jsonb")
+    @JdbcTypeCode(SqlTypes.JSON)
+    private List<PipelineStage> stages;
+
     private String branch;
 
     private String commitSha;
@@ -77,6 +81,7 @@ public class PipelineRun {
         progress = latest.progress();
         activity = latest.activity();
         agents = latest.agents();
+        stages = latest.stages();
         branch = latest.branch();
         commitSha = latest.commit();
         url = latest.url();
@@ -101,7 +106,7 @@ public class PipelineRun {
     }
 
     public PipelineRunSummary summary() {
-        return new PipelineRunSummary(id, chatId, chatMessageId, repositoryId, name, runNumber, state, progress, activity, agents, branch,
+        return new PipelineRunSummary(id, chatId, chatMessageId, repositoryId, name, runNumber, state, progress, activity, agents, stages, branch,
                 commitSha, url, started, finished);
     }
 }
