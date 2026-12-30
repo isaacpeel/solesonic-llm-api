@@ -10,11 +10,12 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 
 /**
- * Whether a plain chat message asks to read or change something on GitHub. Such a message pins the chat to the GitHub
- * agent, which acts as the user and shows a card before every change. It has no slash command (SlashCommandService).
+ * Whether a plain chat message asks to read or change something on GitHub, or asks about the user's own application
+ * suite, which the GitHub agent is the expert on. Such a message pins the chat to that agent, which acts as the user
+ * and shows a card before every change. It has no slash command (SlashCommandService).
  * <p>
- * The threshold was set from labelled messages: requests score lowest at about 0.55 and others highest at about 0.50, so
- * measure again after changing the wording.
+ * The thresholds were set from labelled messages: GitHub requests score lowest at about 0.55 and others highest at about
+ * 0.50, so measure again after changing the wording.
  * <p>
  * Blocking; call it inside the turn's credential scope, which carries the user's key. No answer is no route, and
  * while the agent isn't registered the decision model isn't asked.
@@ -37,18 +38,40 @@ public class GithubRoute {
                     + "opinion about GitHub")
             .build();
 
+    /**
+     * Asked on its own, and only when the first question says no: one question covering both made the decision model less
+     * sure of plain GitHub requests (routing-calibration, 2026-12-30). A few questions about the logs of a service pass
+     * too; the agent hands those back.
+     */
+    static final Noul SUITE_QUESTION = Noul.builder()
+            .instructions("Is the user asking a question about what is in their own application suite or its "
+                    + "repositories, such as the solesonic projects, or how these work?")
+            .whenTrue("a question about the user's own application suite, projects, repositories or services: which "
+                    + "there are, what one does or contains, how it works, how they fit or work together, which one "
+                    + "handles something, or what its code, settings or documentation say, such as 'what is in my "
+                    + "application suite?', 'which of my projects sends the emails?', 'what does solesonic-speech do?', "
+                    + "'what port does solesonic-unleash use?' or 'how does the web repo call the backend repo?'")
+            .whenFalse("anything else, such as a question about software or technology in general, a question about "
+                    + "another company's product, a request to deploy a service or to look in its logs, a request about "
+                    + "Jira issues, tickets, stories or tasks, a request to write something, a question about apps for a "
+                    + "phone, about the assistant itself or about the user's life")
+            .build();
+
     private final DecisionModel decisionModel;
     private final A2AAgentRegistry agentRegistry;
     private final double threshold;
+    private final double suiteThreshold;
     private final String agentName;
 
     public GithubRoute(DecisionModel decisionModel,
                        A2AAgentRegistry agentRegistry,
                        @Value("${solesonic.decision.github-route-threshold}") double threshold,
+                       @Value("${solesonic.decision.suite-route-threshold}") double suiteThreshold,
                        @Value("${solesonic.github-agent.name}") String agentName) {
         this.decisionModel = decisionModel;
         this.agentRegistry = agentRegistry;
         this.threshold = threshold;
+        this.suiteThreshold = suiteThreshold;
         this.agentName = agentName;
     }
 
@@ -64,6 +87,9 @@ public class GithubRoute {
             return false;
         }
 
-        return decisionModel.probability("github route", Map.of("message", message), GITHUB_REQUEST).orElse(0.0) >= threshold;
+        Map<String, String> state = Map.of("message", message);
+
+        return decisionModel.probability("github route", state, GITHUB_REQUEST).orElse(0.0) >= threshold
+                || decisionModel.probability("suite route", state, SUITE_QUESTION).orElse(0.0) >= suiteThreshold;
     }
 }
