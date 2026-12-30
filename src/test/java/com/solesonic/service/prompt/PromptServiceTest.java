@@ -2,6 +2,7 @@ package com.solesonic.service.prompt;
 
 import com.solesonic.config.chat.MediaClaimAdvisor;
 import com.solesonic.config.chat.TrailingUserNoteAdvisor;
+import com.solesonic.tools.PipelineRunToolCallback;
 import com.solesonic.tools.UndatedWebResultToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import com.solesonic.config.session.SharedSessionSettings;
@@ -211,6 +212,7 @@ class PromptServiceTest {
                 vectorStoreService,
                 userPreferencesService,
                 mcpIdentityProvider,
+                pipelineRunProgressService,
                 chatMessageService,
                 userMemoryService,
                 new LiteLlmHeaderRegistry(Clock.systemUTC()),
@@ -741,6 +743,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
+        assertThat(tools.getValue().get(1)).isInstanceOf(PipelineRunToolCallback.class);
         assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, model3dToolCallback, expertsToolCallback);
     }
 
@@ -750,6 +753,9 @@ class PromptServiceTest {
 
         verify(mcpIdentityProvider, never()).getToolCallbacks(DEPLOY_TOOLS);
     }
+
+    @Mock
+    private com.solesonic.service.pipeline.PipelineRunProgressService pipelineRunProgressService;
 
     private static final Set<String> DEPLOY_TOOLS = Set.of("woodpecker_start_pipeline", "woodpecker_get_pipeline_status");
     private final ToolCallback startPipeline = webTool("woodpecker_start_pipeline");
@@ -813,7 +819,7 @@ class PromptServiceTest {
     private PromptService promptServiceWithSharedTools(Set<String> tools) {
         PromptService service = new PromptService(chatClient, slashCommandService, slashCommandRouter, attachmentContextResolver,
                 a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
-                mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                mcpIdentityProvider, pipelineRunProgressService, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
@@ -933,7 +939,11 @@ class PromptServiceTest {
      */
     private static List<ToolCallback> unwrapped(List<ToolCallback> toolCallbacks) {
         return toolCallbacks.stream()
-                .map(toolCallback -> toolCallback instanceof UndatedWebResultToolCallback undated ? undated.delegate() : toolCallback)
+                .map(toolCallback -> switch (toolCallback) {
+                    case UndatedWebResultToolCallback undated -> undated.delegate();
+                    case PipelineRunToolCallback pipelineRun -> pipelineRun.delegate();
+                    default -> toolCallback;
+                })
                 .toList();
     }
 
@@ -1437,7 +1447,7 @@ class PromptServiceTest {
     private PromptService promptServiceWithHandoffs() {
         PromptService service = new PromptService(chatClient, slashCommandService, slashCommandRouter, attachmentContextResolver,
                 a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
-                mcpIdentityProvider, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
+                mcpIdentityProvider, pipelineRunProgressService, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
                 expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, "qwen3-8b", Duration.ofMinutes(30));
 

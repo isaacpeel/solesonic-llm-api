@@ -363,6 +363,12 @@ job; the poller works through the rows that are `QUEUED` or `IN_PROGRESS`. `chat
 assistant message is written, as in `generated_image`. The files are on disk, not in the table
 (`MODEL3D_STORAGE_DIRECTORY`), and `DELETE /chats/{chatId}` removes both. Deleting a row in SQL leaves its files.
 
+### Deploy runs — `pipeline_run` (V3_64)
+
+One row per Woodpecker run and chat, for the progress card. Nothing polls in the background: a row holds the state as last
+read, and an unfinished one is read again when its card is on screen. `chat_message_id` is null until the assistant message
+is written, as in `generated_image`.
+
 ### Shared sessions — three tables (V3_42)
 
 - **`chat.kind`** (`CONVERSATION` | `SHARED`, default `CONVERSATION`) separates shared chats from conversations;

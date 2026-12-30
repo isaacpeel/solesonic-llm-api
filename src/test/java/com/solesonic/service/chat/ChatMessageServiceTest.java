@@ -13,6 +13,7 @@ import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
@@ -77,6 +78,9 @@ class ChatMessageServiceTest {
 
     @Mock
     private Generated3dModelService generated3dModelService;
+
+    @Mock
+    private PipelineRunService pipelineRunService;
 
     @Mock
     private UserMemoryService userMemoryService;
@@ -659,6 +663,7 @@ class ChatMessageServiceTest {
         verify(chatService).requireOwned(chatId);
         verify(chatAttachmentService).deleteForChatMessage(message.getId());
         verify(generatedImageService).deleteForChatMessage(message.getId());
+        verify(pipelineRunService).deleteForChatMessage(message.getId());
         verify(chatMessageRepository).delete(message);
     }
 

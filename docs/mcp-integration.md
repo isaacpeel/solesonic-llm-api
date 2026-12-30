@@ -361,6 +361,8 @@ Branch on the status code or on `code` — never on the message text, which is n
   slash commands, and `McpIdentityProvider.getToolCallbacks()`, which MCP prompt commands use, leaves them out.
 - **Listing them:** the MCP server hides them from callers without a role. This API lists tools as its service account
   (`MCP_CLIENT_ID`), which needs the role `mcp-tool-catalog` to see them. That role can't run them.
+- **Progress card:** `PipelineRunToolCallback` shows each run a deploy tool answers with as a card in the chat. The card is kept
+  up to date with a third tool, `woodpecker_get_run`, which the model is never offered. See [api.md](api.md#deploy-runs).
 - **Approval:** the start tool asks for it itself, by MCP elicitation, and the UI shows the approval card.
 
 ## Image Tools and Reference Images

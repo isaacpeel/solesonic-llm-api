@@ -6,6 +6,7 @@ import com.solesonic.model.chat.ResponseMetadata;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.model3d.Generated3dModelSummary;
+import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -134,6 +135,12 @@ public class ChatMessage {
      */
     @Transient
     private List<Generated3dModelSummary> generated3dModels;
+
+    /**
+     * Deploy runs this turn started or reported on, as last read. Transient like {@link #generatedVideos}.
+     */
+    @Transient
+    private List<PipelineRunSummary> pipelineRuns;
 
     public UUID getId() {
         return id;
@@ -270,6 +277,14 @@ public class ChatMessage {
 
     public void setGeneratedVideos(List<GeneratedVideoSummary> generatedVideos) {
         this.generatedVideos = generatedVideos;
+    }
+
+    public List<PipelineRunSummary> getPipelineRuns() {
+        return pipelineRuns;
+    }
+
+    public void setPipelineRuns(List<PipelineRunSummary> pipelineRuns) {
+        this.pipelineRuns = pipelineRuns;
     }
 
     public List<Generated3dModelSummary> getGenerated3dModels() {

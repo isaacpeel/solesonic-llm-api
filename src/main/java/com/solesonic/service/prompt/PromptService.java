@@ -28,11 +28,13 @@ import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import com.solesonic.service.llm.LlmCredentialScope;
 import com.solesonic.service.llm.UserLlmKeyService;
 import com.solesonic.service.memory.UserMemoryService;
+import com.solesonic.service.pipeline.PipelineRunProgressService;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.prompt.AttachmentContextResolver.ImageHandling;
 import com.solesonic.service.rag.VectorStoreService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.tools.LocalToolRegistry;
+import com.solesonic.tools.PipelineRunToolCallback;
 import com.solesonic.tools.UndatedWebResultToolCallback;
 import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.AuthenticationTokens;
@@ -177,6 +179,7 @@ public class PromptService {
     private final VectorStoreService vectorStoreService;
     private final UserPreferencesService userPreferencesService;
     private final McpIdentityProvider mcpIdentityProvider;
+    private final PipelineRunProgressService pipelineRunProgressService;
     private final ChatMessageService chatMessageService;
     private final UserMemoryService userMemoryService;
     private final LiteLlmHeaderRegistry liteLlmHeaderRegistry;
@@ -233,6 +236,7 @@ public class PromptService {
             VectorStoreService vectorStoreService,
             UserPreferencesService userPreferencesService,
             McpIdentityProvider mcpIdentityProvider,
+            PipelineRunProgressService pipelineRunProgressService,
             ChatMessageService chatMessageService,
             UserMemoryService userMemoryService,
             LiteLlmHeaderRegistry liteLlmHeaderRegistry,
@@ -259,6 +263,7 @@ public class PromptService {
         this.vectorStoreService = vectorStoreService;
         this.userPreferencesService = userPreferencesService;
         this.mcpIdentityProvider = mcpIdentityProvider;
+        this.pipelineRunProgressService = pipelineRunProgressService;
         this.chatMessageService = chatMessageService;
         this.userMemoryService = userMemoryService;
         this.liteLlmHeaderRegistry = liteLlmHeaderRegistry;
@@ -809,7 +814,8 @@ public class PromptService {
         }
 
         if (deploys) {
-            toolCallbacks.addAll(mcpIdentityProvider.getToolCallbacks(DEPLOY_TOOLS));
+            mcpIdentityProvider.getToolCallbacks(DEPLOY_TOOLS).forEach(deployTool ->
+                    toolCallbacks.add(new PipelineRunToolCallback(deployTool, pipelineRunProgressService)));
         }
 
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));

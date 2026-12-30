@@ -157,6 +157,7 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
 | `CUSTOM` `name: "model3d"` | A 3D model was started, or has ended, by reference — see [3D Models](#3d-models) |
+| `CUSTOM` `name: "pipeline"` | A deploy run was started or reported on, by reference — see [Deploy Runs](#deploy-runs) |
 | `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
 | `RUN_FINISHED` | Terminal. `result` is the structured chat response — see below |
@@ -2477,6 +2478,23 @@ status is already committed by the time a generation can fail:
 event: error
 data: {"code":"GENERATION_TIMEOUT","message":"Image generation is taking longer than expected. Please try again."}
 ```
+
+---
+
+## Deploy Runs
+
+When a deploy tool answers with a Woodpecker run (it started one, found one running, or was asked for a status), the run is
+stored and sent as a `CUSTOM` event with `name: "pipeline"`. Every `ChatMessage` has a `pipelineRuns` array. A chat has one
+entry per run, on the turn that first named it. There is no endpoint that starts a deploy.
+
+- **`GET /pipeline-runs/{pipelineRunId}/metadata`** — the reference with its latest state, for polling. Never cached. While the
+  run goes on it is read anew from the MCP server (`woodpecker_get_run`) as the caller, who needs `mcp-deploy-admin`; when
+  that fails, the answer is the state last read. `404` for another user's run.
+
+A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, name, run, state, progress, activity, agents[] { name, state },
+branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
+goes on, then `success`, `failure`, `killed`, `canceled`, `skipped`, `error` or `declined`. `progress` is the share of the
+run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`.
 
 ---
 
