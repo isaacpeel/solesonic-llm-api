@@ -49,7 +49,7 @@ public class ExpertsTool implements LocalTool {
 
     public ExpertsTool(A2AAgentQuery a2aAgentQuery,
                        @Value("${solesonic.experts.agent-name:experts}") String agentName,
-                       @Value("${solesonic.experts.timeout:150s}") Duration timeout) {
+                       @Value("${solesonic.experts.timeout:30m}") Duration timeout) {
         this.a2aAgentQuery = a2aAgentQuery;
         this.agentName = agentName;
         this.timeout = timeout;
