@@ -57,21 +57,39 @@ public class GithubRoute {
                     + "phone, about the assistant itself or about the user's life")
             .build();
 
+    /**
+     * Asked only of a message that would go to the GitHub agent: a deploy that names a branch or a version sounds like GitHub, but the chat
+     * model has the deploy tools. On 101 messages (2026-12-30) kev rated the 16 deploy requests 0.58 or more and the others 0.39 or less.
+     */
+    static final Noul DEPLOY_REQUEST = Noul.builder()
+            .instructions("Is the user asking to deploy one of their applications or agents, to run its deploy pipeline, or how a deploy is going?")
+            .whenTrue("a request to deploy, redeploy or ship an application, service or agent to production, to run or start its "
+                    + "pipeline or build, with or without a branch, or to say whether a deploy is finished, such as 'deploy the api', "
+                    + "'deploy branch 1.4 of the web app', 'run the deploy pipeline for the backend', 'redeploy the news agent' or "
+                    + "'did the deploy succeed?'")
+            .whenFalse("anything else, such as a request to create a tag, a release, a branch or a pull request, to merge one or to "
+                    + "say what changed in a branch, like 'create a release for 1.4' or 'merge #12', or a question about how deploying "
+                    + "works, like 'how are my services deployed?'")
+            .build();
+
     private final DecisionModel decisionModel;
     private final A2AAgentRegistry agentRegistry;
     private final double threshold;
     private final double suiteThreshold;
+    private final double deployThreshold;
     private final String agentName;
 
     public GithubRoute(DecisionModel decisionModel,
                        A2AAgentRegistry agentRegistry,
                        @Value("${solesonic.decision.github-route-threshold}") double threshold,
                        @Value("${solesonic.decision.suite-route-threshold}") double suiteThreshold,
+                       @Value("${solesonic.decision.deploy-threshold}") double deployThreshold,
                        @Value("${solesonic.github-agent.name}") String agentName) {
         this.decisionModel = decisionModel;
         this.agentRegistry = agentRegistry;
         this.threshold = threshold;
         this.suiteThreshold = suiteThreshold;
+        this.deployThreshold = deployThreshold;
         this.agentName = agentName;
     }
 
@@ -89,7 +107,9 @@ public class GithubRoute {
 
         Map<String, String> state = Map.of("message", message);
 
-        return decisionModel.probability("github route", state, GITHUB_REQUEST).orElse(0.0) >= threshold
+        boolean github = decisionModel.probability("github route", state, GITHUB_REQUEST).orElse(0.0) >= threshold
                 || decisionModel.probability("suite route", state, SUITE_QUESTION).orElse(0.0) >= suiteThreshold;
+
+        return github && decisionModel.probability("deploy request", state, DEPLOY_REQUEST).orElse(0.0) < deployThreshold;
     }
 }

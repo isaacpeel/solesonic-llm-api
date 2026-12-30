@@ -544,8 +544,9 @@ Eastern (`America/New_York`) when none, or an invalid one, is saved. It also goe
 Messages about GitHub go to the GitHub agent, which the decision model chooses; it has no slash command. These are set
 in `application.properties`, not by environment variables: `solesonic.decision.github-route-threshold=0.52` (how sure the
 decision model must be that a plain private message asks to read or change something on GitHub),
-`solesonic.decision.suite-route-threshold=0.55` (the same for a question about the user's own application suite) and
-`solesonic.github-agent.name=github` (the agent's registered name). While no such agent is registered, nothing is asked.
+`solesonic.decision.suite-route-threshold=0.55` (the same for a question about the user's own application suite),
+`solesonic.decision.deploy-threshold=0.5` (at or above it the message is about a deploy, and stays with the chat model, which has the
+deploy tools) and `solesonic.github-agent.name=github` (the agent's registered name). While no such agent is registered, nothing is asked.
 
 ### Agent Updates Configuration
 

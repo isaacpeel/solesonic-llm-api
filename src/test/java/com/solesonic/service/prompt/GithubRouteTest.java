@@ -29,7 +29,7 @@ class GithubRouteTest {
     private A2AAgentRegistry agentRegistry;
 
     private boolean applies(String message) {
-        return new GithubRoute(decisionModel, agentRegistry, 0.5, 0.6, "github").applies(message);
+        return new GithubRoute(decisionModel, agentRegistry, 0.5, 0.6, 0.5, "github").applies(message);
     }
 
     private void answers(String message, OptionalDouble probability) {
@@ -42,12 +42,30 @@ class GithubRouteTest {
                 .thenReturn(probability);
     }
 
+    private void deployAnswers(String message, OptionalDouble probability) {
+        when(decisionModel.probability(anyString(), eq(Map.of("message", message)), eq(GithubRoute.DEPLOY_REQUEST)))
+                .thenReturn(probability);
+    }
+
+    @Test
+    void aDeployThatSoundsLikeGithubStaysWithTheChatModelAndItsDeployTools() {
+        when(agentRegistry.agent("github")).thenReturn(Optional.of(mock(RegisteredAgent.class)));
+        answers("Deploy the api branch 2.1.1", OptionalDouble.of(0.57));
+        deployAnswers("Deploy the api branch 2.1.1", OptionalDouble.of(0.5));
+        answers("create a release for 2.1.1", OptionalDouble.of(0.8));
+        deployAnswers("create a release for 2.1.1", OptionalDouble.of(0.49));
+
+        assertThat(applies("Deploy the api branch 2.1.1")).isFalse();
+        assertThat(applies("create a release for 2.1.1")).isTrue();
+    }
+
     @Test
     void aRequestAtTheThresholdIsRoutedAndNoAnswerIsNoRoute() {
         when(agentRegistry.agent("github")).thenReturn(Optional.of(mock(RegisteredAgent.class)));
         suiteAnswers("how do I rebase a branch", OptionalDouble.of(0.59));
         suiteAnswers("hello", OptionalDouble.empty());
         answers("merge octo/app #12", OptionalDouble.of(0.5));
+        deployAnswers("merge octo/app #12", OptionalDouble.empty());
         answers("how do I rebase a branch", OptionalDouble.of(0.49));
         answers("hello", OptionalDouble.empty());
 
@@ -61,6 +79,7 @@ class GithubRouteTest {
         when(agentRegistry.agent("github")).thenReturn(Optional.of(mock(RegisteredAgent.class)));
         answers("which of my projects handles sign-in?", OptionalDouble.of(0.41));
         suiteAnswers("which of my projects handles sign-in?", OptionalDouble.of(0.6));
+        deployAnswers("which of my projects handles sign-in?", OptionalDouble.of(0.1));
 
         assertThat(applies("which of my projects handles sign-in?")).isTrue();
     }
