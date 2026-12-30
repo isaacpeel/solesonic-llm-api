@@ -15,7 +15,7 @@ class AttachmentContentCheckTest {
     private static final byte[] PDF = "%PDF-1.7\n1 0 obj".getBytes(StandardCharsets.UTF_8);
     private static final byte[] TEXT = "2026-12-23 01:00:00 INFO started, ok\n".getBytes(StandardCharsets.UTF_8);
 
-    private final AttachmentContentCheck check = new AttachmentContentCheck();
+    private static final AttachmentContentCheck check = new AttachmentContentCheck();
 
     @Test
     void anEmptyFileIsRefusedByName() {

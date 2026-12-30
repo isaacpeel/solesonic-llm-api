@@ -329,8 +329,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
-                    <forkCount>1</forkCount>
+                    <forkCount>8</forkCount>
                     <reuseForks>true</reuseForks>
+                    <argLine>-XX:TieredStopAtLevel=1 -Xmx1g</argLine>
                     <useSystemClassLoader>true</useSystemClassLoader>
                 </configuration>
             </plugin>
