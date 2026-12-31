@@ -278,6 +278,16 @@ class RedisStreamingChatServiceTest {
     }
 
     @Test
+    void aReplyThatIsOnlyACalendarIsSavedForItToBelongTo() {
+        doReturn(true).when(turnToolCalls).hasActivities(CHAT_ID);
+        when(promptService.stream(any(), any(), any(), any())).thenReturn(Flux.empty());
+        runTurn();
+
+        verify(databaseChatMemory).addCards(CHAT_ID, "");
+        assertThat(finishedText()).isEmpty();
+    }
+
+    @Test
     void aReplyThatIsAlreadySavedIsNotSavedAgainForItsCard() {
         when(pipelineRunService.hasUnbound(CHAT_ID)).thenReturn(true);
         when(chatMessageService.assistantMessageId(eq(CHAT_ID), any())).thenReturn(java.util.UUID.randomUUID());

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -36,8 +37,18 @@ public class GoogleCalendarTools implements LocalTool {
 
     static final String NOT_APPROVED = "The user didn't approve it, so nothing was changed. Say so briefly, and don't try again unless they ask.";
 
-    static final String SHOWN = "\n\nThe user sees a card in this chat with these events: their days, times, places and guests. Don't list them again. "
-            + "Reply in one short sentence that answers what was asked, or points out what matters, such as two events that overlap.";
+    static final String SHOWN = "\n\nThe user sees a card in this chat with these events. Never list, count or describe them: write only what the user "
+            + "asked that the card doesn't show, in one short sentence.";
+
+    /** What a listing is for, which decides what the user sees of it. */
+    public enum Purpose {
+        /** The card is the whole reply. */
+        SHOW,
+        /** The card, and the model answers beside it. */
+        ANSWER,
+        /** Nothing: the model needs the events for something else. */
+        LOOK_UP
+    }
 
     private static final String TIME_FORMAT = "in the user's local time, as 2027-01-15T14:00, or 2027-01-15 for a whole day";
 
@@ -59,8 +70,10 @@ public class GoogleCalendarTools implements LocalTool {
     public String list(@ToolParam(required = false, description = "The first day, as 2027-01-15.") String from,
                        @ToolParam(required = false, description = "The last day, included. Leave it out for the first day alone.") String to,
                        @ToolParam(required = false, description = "Words to look for in the events.") String query,
-                       @ToolParam(required = false, description = "false only when you are looking an event up to change or delete it, or to answer "
-                               + "about something else. Otherwise leave it out, and the user sees the events as a card.") Boolean show,
+                       @ToolParam(required = false, description = "SHOW, the default, when the user wants to see their events and nothing more: they get a "
+                               + "card, which is the whole reply. ANSWER when they asked a question about them, such as whether they are free at 3, or "
+                               + "asked for something else as well: they get the card and you reply. LOOK_UP when you only need an event to change or "
+                               + "delete it: they see nothing.") Purpose purpose,
                        ToolContext toolContext) {
         ToolTurn turn = ToolTurn.of(toolContext);
 
@@ -70,11 +83,18 @@ public class GoogleCalendarTools implements LocalTool {
             Agenda agenda = calendar.agenda(turn.userId(), zone, from, to, query);
             String text = GoogleCalendarService.text(agenda, zone);
 
-            if (agenda.events().isEmpty() || Boolean.FALSE.equals(show)) {
+            if (agenda.events().isEmpty() || purpose == Purpose.LOOK_UP) {
                 return text;
             }
 
+            //Ending the reply here would lose what the turn's earlier tools found.
+            LiveAnswer reply = purpose == Purpose.ANSWER || activityCards.followsAnotherTool(turn.chatId()) ? null : LiveAnswer.openIn(toolContext);
+
             activityCards.show(turn.chatId(), CalendarCard.TYPE, GoogleCalendarService.card(agenda, zone));
+
+            if (reply != null) {
+                reply.finish(List.of());
+            }
 
             return text + SHOWN;
         });

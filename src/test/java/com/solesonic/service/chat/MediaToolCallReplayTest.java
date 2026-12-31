@@ -56,6 +56,18 @@ class MediaToolCallReplayTest {
                 status, 0, null, null, 10, "1x1", null, null, null, ZonedDateTime.now(), null);
     }
 
+    /** Such a reply has no words, so this is all a follow-up like "move the first one" has to go on. */
+    @Test
+    void aCalendarCardIsReplayedWithTheEventsItShowed() {
+        List<Message> replayed = mediaToolCallReplay.activities(List.of(new com.solesonic.model.chat.ActivitySnapshot(UUID.randomUUID().toString(), "calendar",
+                Map.of("from", "2027-01-15", "to", "2027-01-15", "events", List.of(Map.of("id", "e1", "title", "Standup"))))));
+
+        assertThat(((AssistantMessage) replayed.getFirst()).getToolCalls().getFirst().name()).isEqualTo("list_calendar_events");
+        assertThat(((AssistantMessage) replayed.getFirst()).getToolCalls().getFirst().arguments()).isEqualTo("{\"from\":\"2027-01-15\",\"to\":\"2027-01-15\"}");
+        assertThat(((ToolResponseMessage) replayed.getLast()).getResponses().getFirst().responseData()).contains("\"id\":\"e1\"", "Standup");
+        assertThat(mediaToolCallReplay.activities(null)).isEmpty();
+    }
+
     @Test
     void aDeployIsReplayedAsAStatusCall_soTheModelKnowsOfItWithoutAnyText() {
         when(pipelineRunService.forChat(chatId)).thenReturn(List.of(new com.solesonic.model.pipeline.PipelineRunSummary(UUID.randomUUID(),

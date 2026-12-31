@@ -6,11 +6,14 @@ import com.solesonic.model.pipeline.PipelineRunSummary;
 import com.solesonic.model.video.GeneratedVideoSummary;
 import com.solesonic.model.video.VideoStatus;
 import com.solesonic.service.image.GeneratedImageService;
+import com.solesonic.model.chat.ActivitySnapshot;
+import com.solesonic.service.google.GoogleCalendarService;
 import com.solesonic.service.pipeline.PipelineRunService;
 import com.solesonic.service.video.GeneratedVideoService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,6 +45,7 @@ public class MediaToolCallReplay {
     private static final String GET_PIPELINE_STATUS = "woodpecker_get_pipeline_status";
     private static final String PIPELINE_RESULT = "Run %d of the deploy pipeline %s is shown to the user as a card that stays up to "
             + "date. Its state when last read: %s.";
+    private static final String LIST_CALENDAR_EVENTS = "list_calendar_events";
     private static final String VIDEO_FAILED = "The video could not be generated.";
 
     private final GeneratedImageService generatedImageService;
@@ -101,6 +105,25 @@ public class MediaToolCallReplay {
         return messagesByMessageId;
     }
 
+    /**
+     * The calls behind the cards a message showed, with what they showed: a reply can be a card and no words, and the next message may be
+     * about it. Empty for none.
+     */
+    List<Message> activities(@Nullable List<ActivitySnapshot> activities) {
+        if (activities == null) {
+            return List.of();
+        }
+
+        List<Call> calls = activities.stream()
+                .filter(activity -> GoogleCalendarService.CalendarCard.TYPE.equals(activity.activityType()))
+                .map(activity -> new Call(UUID.fromString(activity.messageId()), LIST_CALENDAR_EVENTS,
+                        jsonMapper.writeValueAsString(new CalendarArguments(activity.content().get("from"), activity.content().get("to"))),
+                        "The user was shown these events as a card: " + jsonMapper.writeValueAsString(activity.content().get("events"))))
+                .toList();
+
+        return calls.isEmpty() ? List.of() : messages(calls);
+    }
+
     private static List<Message> messages(List<Call> calls) {
         AssistantMessage request = AssistantMessage.builder()
                 .content("")
@@ -116,6 +139,10 @@ public class MediaToolCallReplay {
                 .build();
 
         return List.of(request, results);
+    }
+
+    /** The parameters of {@code GoogleCalendarTools.list}. */
+    private record CalendarArguments(Object from, Object to) {
     }
 
     private record Call(UUID id, String name, String arguments, String result) {

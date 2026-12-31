@@ -64,15 +64,66 @@ class GoogleToolsTest {
     }
 
     @Test
-    void listedEventsAreShownAsACardUnlessTheyAreOnlyLookedUp() {
+    void eventsTheUserOnlyWantsToSeeAreACardAndNoWords() {
+        Agenda agenda = oneEvent();
+        LiveAnswer reply = openReply();
+
+        calendarTools.list("2027-01-15", null, null, null, withReply(reply));
+
+        verify(activityCards).show(CHAT, "calendar", GoogleCalendarService.card(agenda, ZoneOffset.UTC));
+        assertThat(reply.finished()).isTrue();
+    }
+
+    @Test
+    void aQuestionGetsTheCardAndAnAnswer() {
+        oneEvent();
+        LiveAnswer reply = openReply();
+
+        assertThat(calendarTools.list("2027-01-15", null, null, GoogleCalendarTools.Purpose.ANSWER, withReply(reply)))
+                .contains("Standup").endsWith(GoogleCalendarTools.SHOWN);
+        verify(activityCards).show(eq(CHAT), eq("calendar"), any());
+        assertThat(reply.finished()).isFalse();
+    }
+
+    /** "My unread email and today's calendar": the email still has to be reported. */
+    @Test
+    void theModelStillRepliesWhenAnotherToolCameFirst() {
+        oneEvent();
+        when(activityCards.followsAnotherTool(CHAT)).thenReturn(true);
+        LiveAnswer reply = openReply();
+
+        calendarTools.list("2027-01-15", null, null, null, withReply(reply));
+
+        assertThat(reply.finished()).isFalse();
+    }
+
+    @Test
+    void lookingAnEventUpShowsNothing() {
+        oneEvent();
+        LiveAnswer reply = openReply();
+
+        assertThat(calendarTools.list("2027-01-15", null, null, GoogleCalendarTools.Purpose.LOOK_UP, withReply(reply)))
+                .contains("Standup").doesNotContain("sees a card");
+        verifyNoInteractions(activityCards);
+        assertThat(reply.finished()).isFalse();
+    }
+
+    private Agenda oneEvent() {
         Agenda agenda = new Agenda(LocalDate.parse("2027-01-15"), LocalDate.parse("2027-01-15"), List.of(calendar.get(USER, "e1")));
         when(calendar.agenda(USER, ZoneOffset.UTC, "2027-01-15", null, null)).thenReturn(agenda);
 
-        assertThat(calendarTools.list("2027-01-15", null, null, false, CONTEXT)).contains("Standup").doesNotContain("sees a card");
-        verifyNoInteractions(activityCards);
+        return agenda;
+    }
 
-        assertThat(calendarTools.list("2027-01-15", null, null, null, CONTEXT)).contains("Standup").endsWith(GoogleCalendarTools.SHOWN);
-        verify(activityCards).show(CHAT, "calendar", GoogleCalendarService.card(agenda, ZoneOffset.UTC));
+    private static LiveAnswer openReply() {
+        LiveAnswer reply = new LiveAnswer();
+        reply.open();
+
+        return reply;
+    }
+
+    private static ToolContext withReply(LiveAnswer reply) {
+        return new ToolContext(Map.of(USER_ID, USER, CHAT_ID, CHAT, LiveAnswer.LIVE_ANSWER, reply));
     }
 
     @Test

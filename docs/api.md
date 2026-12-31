@@ -2809,7 +2809,8 @@ Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the u
 
 A tool can show its result as a card, sent as an AG-UI `ACTIVITY_SNAPSHOT` while the turn runs and kept on the turn's assistant message:
 `activities` on a `ChatMessage`, in history and on the `RUN_FINISHED` frame, is `[{ messageId, activityType, content }]`, or null. The
-content comes from the tool, never from the model. A client ignores an `activityType` it doesn't know.
+content comes from the tool, never from the model. A client ignores an `activityType` it doesn't know. A card can be the
+whole reply: the message is then empty.
 
 `activityType: "calendar"`, from `list_calendar_events`:
 

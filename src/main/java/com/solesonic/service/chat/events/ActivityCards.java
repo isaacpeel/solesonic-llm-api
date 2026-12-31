@@ -33,6 +33,11 @@ public class ActivityCards {
         this.jsonMapper = jsonMapper;
     }
 
+    /** Whether the chat's running turn has already finished another tool call. */
+    public boolean followsAnotherTool(UUID chatId) {
+        return turnToolCalls.hasFinished(chatId);
+    }
+
     /** A card that can't be sent now is still on the finished message. */
     public void show(UUID chatId, String activityType, Object content) {
         ActivitySnapshot activity = new ActivitySnapshot(UUID.randomUUID().toString(), activityType,

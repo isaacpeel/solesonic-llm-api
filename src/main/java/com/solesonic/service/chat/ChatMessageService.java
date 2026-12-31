@@ -538,6 +538,8 @@ public class ChatMessageService {
                         // because the reply says so, and the model answers the next request the same way.
                         messages.addAll(mediaCallsByMessageId.getOrDefault(chatMessage.getId(), List.of()));
 
+                        messages.addAll(mediaToolCallReplay.activities(chatMessage.getActivities()));
+
                         //A reply that was only a card: its call and result above say what it was.
                         if (messageText.isBlank()) {
                             continue;

@@ -30,6 +30,14 @@ public class TurnToolCalls {
         });
     }
 
+    public boolean hasFinished(UUID chatId) {
+        return finished.containsKey(chatId);
+    }
+
+    public boolean hasActivities(UUID chatId) {
+        return activities.containsKey(chatId);
+    }
+
     public List<ToolCallSummary> take(UUID chatId) {
         List<ToolCallSummary> toolCalls = finished.remove(chatId);
 
