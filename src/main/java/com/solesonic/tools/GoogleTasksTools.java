@@ -45,7 +45,7 @@ public class GoogleTasksTools implements LocalTool {
     }
 
     @Tool(name = CREATE, description = "Adds a task to the user's Google Tasks. It shows them a card to approve, so don't ask first. A task has a day "
-            + "but no time, and sends no alert from this app: for 'remind me', use schedule_action instead.")
+            + "but no time, and sends no alert: for a task at a time, also set a REMINDER with schedule_action. For 'remind me', use only schedule_action.")
     public String create(@ToolParam(description = "What to do.") String title,
                          @ToolParam(required = false, description = "More detail.") String notes,
                          @ToolParam(required = false, description = "The day it is due, as 2027-01-15.") String due,
