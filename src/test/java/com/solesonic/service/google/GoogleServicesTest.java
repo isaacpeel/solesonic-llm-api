@@ -107,6 +107,22 @@ class GoogleServicesTest {
     }
 
     @Test
+    void listsEveryDayOfASpan() {
+        answers.add(new Answer(200, "{\"items\":[]}"));
+
+        assertThat(calendar.describe(USER_ID, NEW_YORK, "2027-01-15", "2027-01-17", null))
+                .isEqualTo("There are no events from Friday, January 15, 2027 to Sunday, January 17, 2027.");
+        assertThat(sent.getFirst().uri()).contains("timeMin=2027-01-15T05%3A00%3A00Z", "timeMax=2027-01-18T05%3A00%3A00Z");
+    }
+
+    @Test
+    void withoutAFirstDayNothingIsReadAndTheModelIsToldToday() {
+        assertThat(GoogleUserApi.explained("list", () -> calendar.describe(USER_ID, NEW_YORK, null, null, null)))
+                .contains("the first day is needed", "Today is 2026-12-31");
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
     void theCardHasLocalTimesAndTheLastDayOfAWholeDayEvent() {
         answers.add(new Answer(200, """
                 {"items":[

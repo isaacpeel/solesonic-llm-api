@@ -65,10 +65,10 @@ public class GoogleCalendarTools implements LocalTool {
         this.userPreferencesService = userPreferencesService;
     }
 
-    @Tool(name = LIST, description = "Lists events on the user's Google calendar with their ids, times, places and guests. Without dates it covers the "
-            + "next 7 days.")
-    public String list(@ToolParam(required = false, description = "The first day, as 2027-01-15.") String from,
-                       @ToolParam(required = false, description = "The last day, included. Leave it out for the first day alone.") String to,
+    @Tool(name = LIST, description = "Lists events on the user's Google calendar with their ids, times, places and guests. It covers only the "
+            + "days you give, so give exactly the days the user asked for.")
+    public String list(@ToolParam(description = GoogleCalendarService.FROM) String from,
+                       @ToolParam(required = false, description = GoogleCalendarService.TO) String to,
                        @ToolParam(required = false, description = "Words to look for in the events.") String query,
                        @ToolParam(required = false, description = "SHOW, the default, when the user wants to see their events and nothing more: they get a "
                                + "card, which is the whole reply. ANSWER when they asked a question about them, such as whether they are free at 3, or "

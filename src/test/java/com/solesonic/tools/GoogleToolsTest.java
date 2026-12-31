@@ -21,6 +21,7 @@ import org.springframework.ai.tool.ToolCallback;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -128,11 +129,29 @@ class GoogleToolsTest {
 
     @Test
     void anEmptyDayHasNoCard() {
-        when(calendar.agenda(USER, ZoneOffset.UTC, null, null, null))
-                .thenReturn(new Agenda(LocalDate.parse("2027-01-15"), LocalDate.parse("2027-01-22"), List.of()));
+        when(calendar.agenda(USER, ZoneOffset.UTC, "2027-01-15", null, null))
+                .thenReturn(new Agenda(LocalDate.parse("2027-01-15"), LocalDate.parse("2027-01-15"), List.of()));
 
-        assertThat(calendarTools.list(null, null, null, null, CONTEXT)).startsWith("There are no events");
+        assertThat(calendarTools.list("2027-01-15", null, null, null, CONTEXT)).startsWith("There are no events");
         verifyNoInteractions(activityCards);
+    }
+
+    @Test
+    void aListingWithoutDaysShowsNoCardAndLeavesTheReplyOpenToTryAgain() {
+        when(calendar.agenda(USER, ZoneOffset.UTC, null, null, null)).thenThrow(new IllegalArgumentException("the first day is needed."));
+        LiveAnswer reply = openReply();
+
+        assertThat(calendarTools.list(null, null, null, null, withReply(reply))).contains("the first day is needed");
+        verifyNoInteractions(activityCards);
+        assertThat(reply.finished()).isFalse();
+    }
+
+    @Test
+    void theModelMustGiveTheFirstDay() {
+        String schema = Arrays.stream(ToolCallbacks.from(calendarTools)).filter(tool -> name(tool).equals(GoogleCalendarTools.LIST))
+                .findFirst().orElseThrow().getToolDefinition().inputSchema();
+
+        assertThat(schema).containsPattern("\"required\"\\s*:\\s*\\[\\s*\"from\"\\s*]");
     }
 
     @Test

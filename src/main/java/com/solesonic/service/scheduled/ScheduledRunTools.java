@@ -136,10 +136,10 @@ class ScheduledRunTools {
     }
 
     class Calendar {
-        @Tool(name = "list_calendar_events", description = "Lists events on the user's Google calendar with their times, places and guests. Without dates "
-                + "it covers the next 7 days.")
-        public String listCalendarEvents(@ToolParam(required = false, description = "The first day, as 2027-01-15.") String from,
-                                         @ToolParam(required = false, description = "The last day, included. Leave it out for the first day alone.") String to) {
+        @Tool(name = "list_calendar_events", description = "Lists events on the user's Google calendar with their times, places and guests. It covers "
+                + "only the days you give, so give exactly the days the request asks for.")
+        public String listCalendarEvents(@ToolParam(description = GoogleCalendarService.FROM) String from,
+                                         @ToolParam(required = false, description = GoogleCalendarService.TO) String to) {
             return run("list_calendar_events", () -> GoogleUserApi.explained("list_calendar_events",
                     () -> calendarService.describe(userId, zone, from, to, null)));
         }

@@ -32,7 +32,12 @@ import java.util.stream.Collectors;
 public class GoogleCalendarService {
     private static final String EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
     private static final int MAX_EVENTS = 50;
-    private static final int DEFAULT_DAYS = 7;
+
+    /** Which days a listing covers, told to the model the same way by every tool that lists events. */
+    public static final String FROM = "The first day, as 2027-01-15. For today, give today's date.";
+    public static final String TO = "The last day, included, as 2027-01-15. Leave it out when the user asked for one day, such as today or tomorrow. For "
+            + "a week or another span, give its last day. When they named no time at all, give the day a week after the first.";
+
     private static final int MAX_GUESTS_LISTED = 10;
     private static final int MAX_DESCRIPTION_CHARACTERS = 1000;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US);
@@ -100,11 +105,19 @@ public class GoogleCalendarService {
     }
 
     /**
-     * Events from one day to another, both included; a week from today when neither is given.
+     * Events from one day to another, both included; the first day alone when no last one is given.
+     *
+     * @throws IllegalArgumentException with a sentence for the model, when there is no first day: guessing one would show the user days
+     * they didn't ask for
      */
-    public Agenda agenda(UUID userId, ZoneId zone, @Nullable String from, @Nullable String to, @Nullable String query) {
-        LocalDate first = StringUtils.isBlank(from) ? LocalDate.now(clock.withZone(zone)) : day(from);
-        LocalDate last = StringUtils.isBlank(to) ? first.plusDays(StringUtils.isBlank(from) ? DEFAULT_DAYS : 0) : day(to);
+    public Agenda agenda(UUID userId, ZoneId zone, String from, @Nullable String to, @Nullable String query) {
+        if (StringUtils.isBlank(from)) {
+            throw new IllegalArgumentException("the first day is needed. Today is " + LocalDate.now(clock.withZone(zone))
+                    + ". Call this again with the days the user asked for.");
+        }
+
+        LocalDate first = day(from);
+        LocalDate last = StringUtils.isBlank(to) ? first : day(to);
 
         UriComponentsBuilder uri = UriComponentsBuilder.fromUriString(EVENTS)
                 .queryParam("singleEvents", true)
@@ -137,7 +150,7 @@ public class GoogleCalendarService {
                 + agenda.events().stream().map(event -> line(event, zone)).collect(Collectors.joining("\n"));
     }
 
-    public String describe(UUID userId, ZoneId zone, @Nullable String from, @Nullable String to, @Nullable String query) {
+    public String describe(UUID userId, ZoneId zone, String from, @Nullable String to, @Nullable String query) {
         return text(agenda(userId, zone, from, to, query), zone);
     }
 
