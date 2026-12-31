@@ -26,15 +26,19 @@ public class PipelineRunService {
         this.pipelineRunRepository = pipelineRunRepository;
     }
 
-    /** Stores a run's latest state. A run that the chat already shows keeps its one row, and so its one card. */
+    /**
+     * Stores a run's latest state. A run that the chat already shows keeps its one row, and so its one card.
+     *
+     * @param chatMessageId the message a new row belongs to, or null while that isn't written
+     */
     @Transactional
-    public PipelineRunSummary record(UUID userId, UUID chatId, PipelineRunProgress latest) {
+    public PipelineRunSummary record(UUID userId, UUID chatId, UUID chatMessageId, PipelineRunProgress latest) {
         PipelineRun pipelineRun = pipelineRunRepository
                 .findByChatIdAndRepositoryIdAndRunNumber(chatId, latest.id(), latest.run())
                 .orElse(null);
 
         if (pipelineRun == null) {
-            pipelineRun = new PipelineRun(userId, chatId, latest);
+            pipelineRun = new PipelineRun(userId, chatId, chatMessageId, latest);
         } else {
             pipelineRun.update(latest);
         }

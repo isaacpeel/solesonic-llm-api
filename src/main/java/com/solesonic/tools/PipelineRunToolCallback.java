@@ -19,9 +19,7 @@ public class PipelineRunToolCallback implements ToolCallback {
 
     static final String NOTE = System.lineSeparator() + System.lineSeparator()
             + "The user sees a card in this chat with the live progress of this run, its number, id, branch, commit and times, and "
-            + "each agent's state. Reply in a sentence, and repeat none of that. Don't wait for the run or check it again in this reply: the card does. If the "
-            + "user asked for more deploys after this one, say which is next and that they can ask for it when the card says this one "
-            + "is finished.";
+            + "each agent's state. Reply in a sentence, and repeat none of that. Don't wait for the run or check it again in this reply: the card does.";
 
     private final ToolCallback delegate;
     private final PipelineRunProgressService pipelineRunProgressService;

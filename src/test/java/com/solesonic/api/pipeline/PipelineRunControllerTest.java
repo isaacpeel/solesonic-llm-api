@@ -32,7 +32,7 @@ class PipelineRunControllerTest {
         userRequestContext.setUserId(user);
         PipelineRunProgressService progress = mock(PipelineRunProgressService.class);
         when(progress.latest(card, user, "user-token")).thenReturn(new PipelineRunSummary(card, null, null, 1, "solesonic-agents",
-                80, "running", 40, "Testing", List.of(), List.of(), "main", "abc", "url", null, null));
+                80, "running", 40, "Testing", List.of(), List.of(), "main", "abc", "url", null, null, null));
         Jwt jwt = Jwt.withTokenValue("user-token").header("alg", "none").subject(user.toString()).build();
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new PipelineRunController(progress, userRequestContext)).build();
 

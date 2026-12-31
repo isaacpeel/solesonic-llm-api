@@ -375,7 +375,7 @@ are empty in new rows.
 ### Deploy runs — `pipeline_run` (V3_64)
 
 One row per Woodpecker run and chat, for the progress card. Nothing polls in the background: a row holds the state as last
-read, and an unfinished one is read again when its card is on screen. `chat_message_id` is null until the assistant message
+read, and an unfinished one is read again when its card is on screen. `next` (V3_69) is the deploy approved to follow the run. `chat_message_id` is null until the assistant message
 is written, as in `generated_image`.
 
 ### Shared sessions — three tables (V3_42)

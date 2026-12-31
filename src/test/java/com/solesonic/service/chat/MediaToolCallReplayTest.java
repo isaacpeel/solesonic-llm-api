@@ -71,7 +71,7 @@ class MediaToolCallReplayTest {
     @Test
     void aDeployIsReplayedAsAStatusCall_soTheModelKnowsOfItWithoutAnyText() {
         when(pipelineRunService.forChat(chatId)).thenReturn(List.of(new com.solesonic.model.pipeline.PipelineRunSummary(UUID.randomUUID(),
-                chatId, messageId, 5, "solesonic-llm-ui", 26, "success", 100, null, null, null, "2.1.0", "abc", "url", null, null)));
+                chatId, messageId, 5, "solesonic-llm-ui", 26, "success", 100, null, null, null, "2.1.0", "abc", "url", null, null, null)));
 
         List<Message> messages = mediaToolCallReplay.byMessageId(chatId).get(messageId);
 

@@ -2498,17 +2498,21 @@ it is dropped, and only the new deploy is shown. Every `ChatMessage` has a `pipe
 entry per run, on the turn that first named it. There is no endpoint that starts a deploy.
 
 - **`GET /pipeline-runs/{pipelineRunId}/metadata`** — the reference with its latest state, for polling. Never cached. While the
-  run goes on it is read anew from the MCP server (`woodpecker_get_run`) as the caller, who needs `mcp-deploy-admin`; when
+  run goes on, or the deploy after it isn't started yet, it is read anew from the MCP server (`woodpecker_get_run`) as the caller, who needs `mcp-deploy-admin`; when
   that fails, the answer is the state last read. `404` for another user's run.
 
 The turn that starts a deploy ends with its card: its message has no text, and the model isn't called after the tool.
 
 A `PipelineRunSummary` is `{ pipelineRunId, chatId, chatMessageId, repositoryId, name, run, state, progress, activity, agents[] { name, state },
-stages[] { name, state, done, total, startedAt, finishedAt }, branch, commit, url, started, finished }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
+stages[] { name, state, done, total, startedAt, finishedAt }, branch, commit, url, started, finished, next { id, name, run, message, pipelineRunId } }`. `state` is Woodpecker's: `created`, `pending`, `running` or `blocked` while the run
 goes on, then `success`, `failure`, `killed`, `canceled`, `skipped`, `error` or `declined`. `progress` is the share of the
 run's steps that are done, and `activity` what it is doing, such as `Testing nba-agent`. A stage
 is one step (`git`, `checkout`, `build`, `test`, `deploy`) of every agent in the run, `done` of `total` of them ended; `stages` is
 null for older runs and until Woodpecker has created the steps.
+
+`next` is the deploy that was approved to follow the run; the MCP server starts it once the run has succeeded. Until then its `run` is
+null, and the client goes on polling the run after its end. A started one has its own entry on the same message, `pipelineRunId`. When it
+wasn't started, `message` says why.
 
 ---
 

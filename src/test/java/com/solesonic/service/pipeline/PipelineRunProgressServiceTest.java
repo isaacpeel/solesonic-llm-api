@@ -2,6 +2,7 @@ package com.solesonic.service.pipeline;
 
 import com.solesonic.mcp.client.IdentityToolCallback;
 import com.solesonic.model.pipeline.PipelineAgentState;
+import com.solesonic.model.pipeline.PipelineNext;
 import com.solesonic.model.pipeline.PipelineRun;
 import com.solesonic.model.pipeline.PipelineRunProgress;
 import com.solesonic.model.pipeline.PipelineRunSummary;
@@ -49,6 +50,8 @@ class PipelineRunProgressServiceTest {
     private static final UUID USER = UUID.randomUUID();
     private static final UUID CHAT = UUID.randomUUID();
     private static final UUID CARD = UUID.randomUUID();
+    private static final UUID NEXT_CARD = UUID.randomUUID();
+    private static final UUID MESSAGE = UUID.randomUUID();
     private static final Map<String, Object> CONTEXT = Map.of("userId", USER, "chatId", CHAT, "userToken", "user-token");
 
     private final PipelineRunRepository repository = mock(PipelineRunRepository.class);
@@ -82,8 +85,8 @@ class PipelineRunProgressServiceTest {
     }
 
     private static PipelineRun stored(String state) {
-        return new PipelineRun(USER, CHAT, new PipelineRunProgress(1, "solesonic-agents", 80, state, 20, "Building",
-                ZonedDateTime.now(), null, "main", "abc", "url", List.of(), null));
+        return new PipelineRun(USER, CHAT, null, new PipelineRunProgress(1, "solesonic-agents", 80, state, 20, "Building",
+                ZonedDateTime.now(), null, "main", "abc", "url", List.of(), null, null));
     }
 
     @ParameterizedTest
@@ -197,6 +200,61 @@ class PipelineRunProgressServiceTest {
         service.latest(CARD, USER, "user-token");
 
         verify(repository).save(bound);
+    }
+
+    /** Run 80 has succeeded and is followed by run 35 of pipeline 5. {@code next} is what the MCP server says of that. */
+    private PipelineRun followedRun(String next, boolean nextReadable) {
+        PipelineRun first = stored("running");
+        ReflectionTestUtils.setField(first, "chatMessageId", MESSAGE);
+        when(repository.findByIdAndUserId(CARD, USER)).thenReturn(Optional.of(first));
+        when(repository.save(any())).thenAnswer(call -> {
+            PipelineRun saved = call.getArgument(0);
+            if (saved != null && saved != first) {
+                ReflectionTestUtils.setField(saved, "id", NEXT_CARD);
+            }
+            return saved;
+        });
+        when(mcpSyncClient.callTool(any(CallToolRequest.class))).thenAnswer(call -> {
+            CallToolRequest request = call.getArgument(0);
+            boolean isFirst = request != null && Long.valueOf(80).equals(request.arguments().get("run"));
+            String json = isFirst
+                    ? "{\"id\":1,\"name\":\"solesonic-agents\",\"run\":80,\"state\":\"success\",\"progress\":100,\"next\":" + next + "}"
+                    : "{\"id\":5,\"name\":\"solesonic-llm-ui\",\"run\":35,\"state\":\"running\",\"progress\":10}";
+            return CallToolResult.builder().isError(!isFirst && !nextReadable)
+                    .content(List.of(TextContent.builder(json).build())).build();
+        });
+        return first;
+    }
+
+    @Test
+    void anEndedRunIsReadUntilTheDeployAfterItIsStarted_whichGetsItsOwnCardOnTheSameMessage() {
+        PipelineRun first = followedRun("{\"id\":5,\"name\":\"solesonic-llm-ui\"}", true);
+
+        assertThat(service.latest(CARD, USER, "user-token").next().isWaiting()).isTrue();
+        assertThat(first.isActive()).isFalse();
+        assertThat(first.isFollowed()).isTrue();
+
+        followedRun("{\"id\":5,\"name\":\"solesonic-llm-ui\",\"run\":35}", true);
+        PipelineRunSummary latest = service.latest(CARD, USER, "user-token");
+
+        assertThat(latest.next()).isEqualTo(new PipelineNext(5, "solesonic-llm-ui", 35L, null, NEXT_CARD));
+        verify(repository).save(argThat(saved -> saved.getRunNumber() == 35 && MESSAGE.equals(saved.getChatMessageId())));
+    }
+
+    @Test
+    void whileTheStartedDeployCantBeReadTheCardKeepsAsking() {
+        PipelineRun first = followedRun("{\"id\":5,\"name\":\"solesonic-llm-ui\",\"run\":35}", false);
+
+        assertThat(service.latest(CARD, USER, "user-token").next().isWaiting()).isTrue();
+        assertThat(first.isFollowed()).isTrue();
+    }
+
+    @Test
+    void aDeployThatWasGivenUpSaysWhy_andEndsTheReading() {
+        PipelineRun first = followedRun("{\"id\":5,\"name\":\"solesonic-llm-ui\",\"message\":\"It wasn't started.\"}", true);
+
+        assertThat(service.latest(CARD, USER, "user-token").next().message()).isEqualTo("It wasn't started.");
+        assertThat(first.isFollowed()).isFalse();
     }
 
     @Test

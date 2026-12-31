@@ -51,6 +51,10 @@ public class PipelineRun {
     @JdbcTypeCode(SqlTypes.JSON)
     private List<PipelineStage> stages;
 
+    @Column(columnDefinition = "jsonb")
+    @JdbcTypeCode(SqlTypes.JSON)
+    private PipelineNext next;
+
     private String branch;
 
     private String commitSha;
@@ -66,9 +70,10 @@ public class PipelineRun {
     protected PipelineRun() {
     }
 
-    public PipelineRun(UUID userId, UUID chatId, PipelineRunProgress latest) {
+    public PipelineRun(UUID userId, UUID chatId, UUID chatMessageId, PipelineRunProgress latest) {
         this.userId = userId;
         this.chatId = chatId;
+        this.chatMessageId = chatMessageId;
         this.repositoryId = latest.id();
         this.runNumber = latest.run();
         this.created = ZonedDateTime.now();
@@ -82,6 +87,7 @@ public class PipelineRun {
         activity = latest.activity();
         agents = latest.agents();
         stages = latest.stages();
+        next = latest.next();
         branch = latest.branch();
         commitSha = latest.commit();
         url = latest.url();
@@ -93,8 +99,21 @@ public class PipelineRun {
         return ACTIVE.contains(state);
     }
 
+    /** Whether it still has to be read: it goes on, or the deploy after it isn't started yet. */
+    public boolean isFollowed() {
+        return isActive() || next != null && next.isWaiting();
+    }
+
     public UUID getId() {
         return id;
+    }
+
+    public UUID getChatId() {
+        return chatId;
+    }
+
+    public UUID getChatMessageId() {
+        return chatMessageId;
     }
 
     public long getRepositoryId() {
@@ -107,6 +126,6 @@ public class PipelineRun {
 
     public PipelineRunSummary summary() {
         return new PipelineRunSummary(id, chatId, chatMessageId, repositoryId, name, runNumber, state, progress, activity, agents, stages, branch,
-                commitSha, url, started, finished);
+                commitSha, url, started, finished, next);
     }
 }

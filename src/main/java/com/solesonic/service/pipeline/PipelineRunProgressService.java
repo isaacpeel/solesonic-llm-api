@@ -2,6 +2,7 @@ package com.solesonic.service.pipeline;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.solesonic.mcp.client.IdentityToolCallback;
+import com.solesonic.model.pipeline.PipelineNext;
 import com.solesonic.model.pipeline.PipelineRun;
 import com.solesonic.model.pipeline.PipelineRunProgress;
 import com.solesonic.model.pipeline.PipelineRunSummary;
@@ -95,14 +96,15 @@ public class PipelineRunProgressService {
                 DeployAnswer answer = jsonMapper.readValue(toolText.text(), DeployAnswer.class);
 
                 for (long number : answer.numbers()) {
-                    Optional<PipelineRunProgress> latest = read(answer.id(), number, userToken);
+                    Optional<PipelineRunProgress> latest = read(answer.id(), number, userToken)
+                            .map(read -> withNextCard(userId, chatId, null, read, userToken));
 
                     if (latest.isPresent()) {
                         if (answer.started()) {
                             pipelineRunService.dropChecked(chatId);
                         }
 
-                        PipelineRunSummary card = pipelineRunService.record(userId, chatId, latest.get());
+                        PipelineRunSummary card = pipelineRunService.record(userId, chatId, null, latest.get());
 
                         if (answer.started() || card.chatMessageId() != null) {
                             notificationService.emitPipelineRun(chatId, card);
@@ -120,19 +122,39 @@ public class PipelineRunProgressService {
     }
 
     /**
-     * The status the card polls: read anew while the run goes on, and as last read when that fails, as it does while the MCP
-     * server is itself being deployed.
+     * The status the card polls: read anew until the run has ended and the deploy after it is started, and as last read when
+     * that fails, as it does while the MCP server is itself being deployed.
      */
     public PipelineRunSummary latest(UUID pipelineRunId, UUID userId, String userToken) {
         PipelineRun pipelineRun = pipelineRunService.get(pipelineRunId, userId);
 
-        if (!pipelineRun.isActive()) {
+        if (!pipelineRun.isFollowed()) {
             return pipelineRun.summary();
         }
 
         return read(pipelineRun.getRepositoryId(), pipelineRun.getRunNumber(), userToken)
+                .map(latest -> withNextCard(userId, pipelineRun.getChatId(), pipelineRun.getChatMessageId(), latest, userToken))
                 .map(latest -> pipelineRunService.update(pipelineRunId, userId, latest))
                 .orElseGet(pipelineRun::summary);
+    }
+
+    /**
+     * Gives the deploy that was started after this run its own card, on the same message. While that can't be read, the run
+     * says that it is still waiting, so that the card asks again.
+     */
+    private PipelineRunProgress withNextCard(UUID userId, UUID chatId, UUID chatMessageId, PipelineRunProgress latest, String userToken) {
+        PipelineNext next = latest.next();
+
+        if (next == null || next.run() == null) {
+            return latest;
+        }
+
+        UUID card = read(next.id(), next.run(), userToken)
+                .map(started -> withNextCard(userId, chatId, chatMessageId, started, userToken))
+                .map(started -> pipelineRunService.record(userId, chatId, chatMessageId, started).pipelineRunId())
+                .orElse(null);
+
+        return latest.withNext(new PipelineNext(next.id(), next.name(), card == null ? null : next.run(), null, card));
     }
 
     private Optional<PipelineRunProgress> read(long repositoryId, long number, String userToken) {

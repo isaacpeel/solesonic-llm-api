@@ -370,6 +370,8 @@ fails; it is never repeated, because it may already have done its work.
   (`MCP_CLIENT_ID`), which needs the role `mcp-tool-catalog` to see them. That role can't run them.
 - **Progress card:** `PipelineRunToolCallback` shows each run a deploy tool answers with as a card in the chat. The card is kept
   up to date with a third tool, `woodpecker_get_run`, which the model is never offered. See [api.md](api.md#deploy-runs).
+- **Several deploys:** the model makes one start call with the others in `next`. The MCP server starts each once the one before it
+  has succeeded, so nothing depends on this API, which a deploy restarts.
 - **Approval:** the start tool asks for it itself, by MCP elicitation, and the UI shows the approval card.
 
 ## Image Tools and Reference Images

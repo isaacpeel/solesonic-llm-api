@@ -150,7 +150,7 @@ public class PromptService {
             Pass a branch only if the user names one: otherwise the start tool finds the current one, so never ask which branch. \
             Write nothing before you call the start tool, and don't call the status tool before it. \
             The card it shows has everything about the deploy, so never repeat its number, id, branch, commit or times. \
-            Start one deploy per reply: when the user asks for several in order, start only the first, and never wait for a deploy to finish, because deploying izzy-bot itself restarts this chat. \
+            Call the start tool once per reply: when the user asks for several deploys, pass the first as pipeline and all the others in next, in their order, and each starts by itself when the one before it has succeeded. Never wait for a deploy to finish. \
             To report on a deploy, call the status tool again each time.""";
     private static final String NO_DEPLOY_RULE = "- You can't start or check deploys in this turn. When asked to, say that only "
             + "administrators can start or check deploys, and only in a private chat.";
