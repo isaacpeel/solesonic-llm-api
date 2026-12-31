@@ -33,6 +33,17 @@ class SideChannelEventTranslatorTest {
     }
 
     @Test
+    void aToolsCardIsAnActivitySnapshot() {
+        com.agui.community.core.event.ActivitySnapshotEvent card = (com.agui.community.core.event.ActivitySnapshotEvent) translator.translate(
+                forwarded("activity", "{\"messageId\":\"a1\",\"activityType\":\"calendar\",\"content\":{\"from\":\"2027-01-15\"}}")).getFirst();
+
+        assertThat(card.type()).isEqualTo(EventType.ACTIVITY_SNAPSHOT);
+        assertThat(card.messageId()).isEqualTo("a1");
+        assertThat(card.activityType()).isEqualTo("calendar");
+        assertThat(card.content()).isEqualTo(java.util.Map.of("from", "2027-01-15"));
+    }
+
+    @Test
     void elicitationBecomesACompleteToolCall() {
         List<Event> events = translator.translate(forwarded("elicitation", ELICITATION_JSON));
 

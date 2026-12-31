@@ -2,7 +2,10 @@ package com.solesonic.tools;
 
 import com.solesonic.service.approval.ApprovalCards;
 import com.solesonic.service.approval.ApprovalCards.Card;
+import com.solesonic.service.chat.events.ActivityCards;
 import com.solesonic.service.google.GoogleCalendarService;
+import com.solesonic.service.google.GoogleCalendarService.Agenda;
+import com.solesonic.service.google.GoogleCalendarService.CalendarCard;
 import com.solesonic.service.google.GoogleCalendarService.Event;
 import com.solesonic.service.google.GoogleCalendarService.EventTime;
 import com.solesonic.service.google.GoogleCalendarService.EventWrite;
@@ -33,15 +36,21 @@ public class GoogleCalendarTools implements LocalTool {
 
     static final String NOT_APPROVED = "The user didn't approve it, so nothing was changed. Say so briefly, and don't try again unless they ask.";
 
+    static final String SHOWN = "\n\nThe user sees a card in this chat with these events: their days, times, places and guests. Don't list them again. "
+            + "Reply in one short sentence that answers what was asked, or points out what matters, such as two events that overlap.";
+
     private static final String TIME_FORMAT = "in the user's local time, as 2027-01-15T14:00, or 2027-01-15 for a whole day";
 
     private final GoogleCalendarService calendar;
     private final ApprovalCards approvalCards;
+    private final ActivityCards activityCards;
     private final UserPreferencesService userPreferencesService;
 
-    public GoogleCalendarTools(GoogleCalendarService calendar, ApprovalCards approvalCards, UserPreferencesService userPreferencesService) {
+    public GoogleCalendarTools(GoogleCalendarService calendar, ApprovalCards approvalCards, ActivityCards activityCards,
+                               UserPreferencesService userPreferencesService) {
         this.calendar = calendar;
         this.approvalCards = approvalCards;
+        this.activityCards = activityCards;
         this.userPreferencesService = userPreferencesService;
     }
 
@@ -50,10 +59,25 @@ public class GoogleCalendarTools implements LocalTool {
     public String list(@ToolParam(required = false, description = "The first day, as 2027-01-15.") String from,
                        @ToolParam(required = false, description = "The last day, included. Leave it out for the first day alone.") String to,
                        @ToolParam(required = false, description = "Words to look for in the events.") String query,
+                       @ToolParam(required = false, description = "false only when you are looking an event up to change or delete it, or to answer "
+                               + "about something else. Otherwise leave it out, and the user sees the events as a card.") Boolean show,
                        ToolContext toolContext) {
         ToolTurn turn = ToolTurn.of(toolContext);
 
-        return GoogleUserApi.explained(LIST, () -> calendar.describe(turn.userId(), userPreferencesService.getZone(turn.userId()), from, to, query));
+        ZoneId zone = userPreferencesService.getZone(turn.userId());
+
+        return GoogleUserApi.explained(LIST, () -> {
+            Agenda agenda = calendar.agenda(turn.userId(), zone, from, to, query);
+            String text = GoogleCalendarService.text(agenda, zone);
+
+            if (agenda.events().isEmpty() || Boolean.FALSE.equals(show)) {
+                return text;
+            }
+
+            activityCards.show(turn.chatId(), CalendarCard.TYPE, GoogleCalendarService.card(agenda, zone));
+
+            return text + SHOWN;
+        });
     }
 
     @Tool(name = CREATE, description = "Adds an event to the user's Google calendar. It shows them a card to approve, so don't ask first. It can't "

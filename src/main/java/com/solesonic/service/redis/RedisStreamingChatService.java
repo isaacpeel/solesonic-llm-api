@@ -65,6 +65,7 @@ import com.solesonic.service.prompt.PromptService;
 import com.solesonic.service.push.PushNotificationService;
 import com.solesonic.util.ResponseSanitizer;
 import com.solesonic.service.chat.TurnToolCalls;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.ToolCallSummary;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -663,6 +664,7 @@ public class RedisStreamingChatService {
                             chatMessageService.responseMetadata(chatId, turn.started()),
                             chatMessageService.responseMetadataCalls(chatId, turn.started()),
                             saveToolCalls(turn),
+                            saveActivities(turn),
                             chatMessageService.assistantMessageId(chatId, turn.started()));
                 })
                 .subscribeOn(Schedulers.boundedElastic())
@@ -689,6 +691,7 @@ public class RedisStreamingChatService {
                     responseMessage.setResponseMetadata(completedTurn.responseMetadata());
                     responseMessage.setResponseMetadataCalls(completedTurn.responseMetadataCalls());
                     responseMessage.setToolCalls(completedTurn.toolCalls());
+                    responseMessage.setActivities(completedTurn.activities());
                     responseMessage.setTraceId(turn.traceId());
 
                     log.debug("Publishing run finished event to Redis for chat id {}", chatId);
@@ -736,6 +739,7 @@ public class RedisStreamingChatService {
                                  ResponseMetadata responseMetadata,
                                  List<ModelCallMetadata> responseMetadataCalls,
                                  @Nullable List<ToolCallSummary> toolCalls,
+                                 @Nullable List<ActivitySnapshot> activities,
                                  @Nullable UUID messageId) {
     }
 
@@ -757,6 +761,23 @@ public class RedisStreamingChatService {
         }
 
         return toolCalls;
+    }
+
+    /** As {@link #saveToolCalls}: a failed save loses the cards after a reload, not the turn. */
+    private @Nullable List<ActivitySnapshot> saveActivities(Turn turn) {
+        List<ActivitySnapshot> activities = turnToolCalls.takeActivities(turn.chatId());
+
+        if (activities.isEmpty()) {
+            return null;
+        }
+
+        try {
+            chatMessageService.updateActivities(turn.chatId(), turn.started(), activities);
+        } catch (RuntimeException exception) {
+            log.warn("Could not save the cards of chat {}: {}", turn.chatId(), exception.getMessage());
+        }
+
+        return activities;
     }
 
     /**

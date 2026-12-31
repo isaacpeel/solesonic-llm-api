@@ -2,7 +2,9 @@ package com.solesonic.tools;
 
 import com.solesonic.service.approval.ApprovalCards;
 import com.solesonic.service.approval.ApprovalCards.Card;
+import com.solesonic.service.chat.events.ActivityCards;
 import com.solesonic.service.google.GoogleCalendarService;
+import com.solesonic.service.google.GoogleCalendarService.Agenda;
 import com.solesonic.service.google.GoogleCalendarService.Event;
 import com.solesonic.service.google.GoogleCalendarService.EventTime;
 import com.solesonic.service.google.GoogleCalendarService.Guest;
@@ -17,6 +19,7 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -41,15 +44,16 @@ class GoogleToolsTest {
     private final GoogleCalendarService calendar = mock();
     private final GoogleTasksService tasks = mock();
     private final ApprovalCards cards = mock();
+    private final ActivityCards activityCards = mock();
     private final UserPreferencesService preferences = mock();
-    private final GoogleCalendarTools calendarTools = new GoogleCalendarTools(calendar, cards, preferences);
+    private final GoogleCalendarTools calendarTools = new GoogleCalendarTools(calendar, cards, activityCards, preferences);
     private final GoogleTasksTools taskTools = new GoogleTasksTools(tasks, cards);
 
     @BeforeEach
     void setUp() {
         when(preferences.getZone(USER)).thenReturn(ZoneOffset.UTC);
         when(calendar.get(USER, "e1")).thenReturn(new Event("e1", "Standup", null, null, new EventTime(null, "2027-01-15T09:00:00Z", null),
-                new EventTime(null, "2027-01-15T09:30:00Z", null), List.of(new Guest("dana@example.com", null, null))));
+                new EventTime(null, "2027-01-15T09:30:00Z", null), List.of(new Guest("dana@example.com", null, null)), null));
         when(tasks.get(USER, "l1/t1")).thenReturn(new Task("t1", "Rent", null, "2027-01-31T00:00:00.000Z", "needsAction"));
     }
 
@@ -57,6 +61,27 @@ class GoogleToolsTest {
     void theNamesOfferedAreTheToolsThereAre() {
         assertThat(ToolCallbacks.from(calendarTools)).extracting(GoogleToolsTest::name).containsExactlyInAnyOrderElementsOf(GoogleCalendarTools.NAMES);
         assertThat(ToolCallbacks.from(taskTools)).extracting(GoogleToolsTest::name).containsExactlyInAnyOrderElementsOf(GoogleTasksTools.NAMES);
+    }
+
+    @Test
+    void listedEventsAreShownAsACardUnlessTheyAreOnlyLookedUp() {
+        Agenda agenda = new Agenda(LocalDate.parse("2027-01-15"), LocalDate.parse("2027-01-15"), List.of(calendar.get(USER, "e1")));
+        when(calendar.agenda(USER, ZoneOffset.UTC, "2027-01-15", null, null)).thenReturn(agenda);
+
+        assertThat(calendarTools.list("2027-01-15", null, null, false, CONTEXT)).contains("Standup").doesNotContain("sees a card");
+        verifyNoInteractions(activityCards);
+
+        assertThat(calendarTools.list("2027-01-15", null, null, null, CONTEXT)).contains("Standup").endsWith(GoogleCalendarTools.SHOWN);
+        verify(activityCards).show(CHAT, "calendar", GoogleCalendarService.card(agenda, ZoneOffset.UTC));
+    }
+
+    @Test
+    void anEmptyDayHasNoCard() {
+        when(calendar.agenda(USER, ZoneOffset.UTC, null, null, null))
+                .thenReturn(new Agenda(LocalDate.parse("2027-01-15"), LocalDate.parse("2027-01-22"), List.of()));
+
+        assertThat(calendarTools.list(null, null, null, null, CONTEXT)).startsWith("There are no events");
+        verifyNoInteractions(activityCards);
     }
 
     @Test

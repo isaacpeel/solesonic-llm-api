@@ -553,6 +553,19 @@ class RedisStreamingChatServiceTest {
     }
 
     @Test
+    void completedTurnSavesItsCardsAndCarriesThemOnTheFinishedFrame() {
+        List<com.solesonic.model.chat.ActivitySnapshot> activities =
+                List.of(new com.solesonic.model.chat.ActivitySnapshot("a1", "calendar", java.util.Map.of("from", "2027-01-15")));
+        doReturn(activities).when(turnToolCalls).takeActivities(CHAT_ID);
+        modelStreams("Hello");
+
+        runTurn();
+
+        verify(chatMessageService).updateActivities(eq(CHAT_ID), any(), eq(activities));
+        assertThat(finishedMessage().getActivities()).isEqualTo(activities);
+    }
+
+    @Test
     void aTurnWithoutToolCallsSavesNoToolLog() {
         modelStreams("Hello");
 

@@ -36,6 +36,7 @@ public class GoogleCalendarService {
     private static final int MAX_GUESTS_LISTED = 10;
     private static final int MAX_DESCRIPTION_CHARACTERS = 1000;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US);
+    private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a zzz", Locale.US);
 
     private final GoogleUserApi googleUserApi;
@@ -47,7 +48,8 @@ public class GoogleCalendarService {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Event(String id, String summary, String description, String location, EventTime start, EventTime end, List<Guest> attendees) {
+    public record Event(String id, String summary, String description, String location, EventTime start, EventTime end, List<Guest> attendees,
+                        String htmlLink) {
         public String title() {
             return StringUtils.defaultIfBlank(summary, "(no title)");
         }
@@ -77,11 +79,30 @@ public class GoogleCalendarService {
     record EventList(List<Event> items) {
     }
 
+    /** The days asked for, both included, and the events in them, soonest first. */
+    public record Agenda(LocalDate from, LocalDate to, List<Event> events) {
+        boolean cutShort() {
+            return events.size() == MAX_EVENTS;
+        }
+    }
+
     /**
-     * Events from one day to another, both included, soonest first; a week from today when neither is given. One line each, quoted, because
-     * anyone can send the user an invitation.
+     * An agenda as the chat's card shows it: what the UI needs and nothing it has to work out. Times are local to the user, with their
+     * offset, and an all-day event's end is its last day.
      */
-    public String describe(UUID userId, ZoneId zone, @Nullable String from, @Nullable String to, @Nullable String query) {
+    public record CalendarCard(String from, String to, boolean cutShort, List<CardEvent> events) {
+        /** Names this content to the UI. */
+        public static final String TYPE = "calendar";
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CardEvent(String id, String title, boolean allDay, String start, String end, String location, List<String> guests, String link) {
+    }
+
+    /**
+     * Events from one day to another, both included; a week from today when neither is given.
+     */
+    public Agenda agenda(UUID userId, ZoneId zone, @Nullable String from, @Nullable String to, @Nullable String query) {
         LocalDate first = StringUtils.isBlank(from) ? LocalDate.now(clock.withZone(zone)) : day(from);
         LocalDate last = StringUtils.isBlank(to) ? first.plusDays(StringUtils.isBlank(from) ? DEFAULT_DAYS : 0) : day(to);
 
@@ -101,14 +122,46 @@ public class GoogleCalendarService {
                 "to", last.plusDays(1).atStartOfDay(zone).toInstant().toString(),
                 "query", StringUtils.defaultString(query))).toUri(), null, EventList.class);
 
-        String range = "from " + DAY.format(first) + " to " + DAY.format(last);
+        return new Agenda(first, last, found == null || found.items() == null ? List.of() : found.items());
+    }
 
-        if (found == null || found.items() == null || found.items().isEmpty()) {
+    /** The agenda for a model, one line an event, quoted, because anyone can send the user an invitation. */
+    public static String text(Agenda agenda, ZoneId zone) {
+        String range = "from " + DAY.format(agenda.from()) + " to " + DAY.format(agenda.to());
+
+        if (agenda.events().isEmpty()) {
             return "There are no events " + range + ".";
         }
 
-        return "Events " + range + (found.items().size() == MAX_EVENTS ? " (only the first " + MAX_EVENTS + ")" : "") + ":\n"
-                + found.items().stream().map(event -> line(event, zone)).collect(Collectors.joining("\n"));
+        return "Events " + range + (agenda.cutShort() ? " (only the first " + MAX_EVENTS + ")" : "") + ":\n"
+                + agenda.events().stream().map(event -> line(event, zone)).collect(Collectors.joining("\n"));
+    }
+
+    public String describe(UUID userId, ZoneId zone, @Nullable String from, @Nullable String to, @Nullable String query) {
+        return text(agenda(userId, zone, from, to, query), zone);
+    }
+
+    public static CalendarCard card(Agenda agenda, ZoneId zone) {
+        return new CalendarCard(agenda.from().toString(), agenda.to().toString(), agenda.cutShort(),
+                agenda.events().stream().filter(event -> event.start() != null).map(event -> cardEvent(event, zone)).toList());
+    }
+
+    private static CardEvent cardEvent(Event event, ZoneId zone) {
+        boolean allDay = event.start().date() != null;
+        String start = allDay ? event.start().date() : ISO.format(zoned(event.start(), zone));
+        String end = start;
+
+        if (allDay && event.end() != null && event.end().date() != null) {
+            LocalDate last = LocalDate.parse(event.end().date()).minusDays(1);
+            end = last.isAfter(LocalDate.parse(start)) ? last.toString() : start;
+        } else if (!allDay && event.end() != null && event.end().dateTime() != null) {
+            end = ISO.format(zoned(event.end(), zone));
+        }
+
+        return new CardEvent(event.id(), event.title(), allDay, start, end, StringUtils.trimToNull(event.location()),
+                event.guests().stream().map(guest -> ObjectUtils.getIfNull(StringUtils.trimToNull(guest.displayName()), guest.email()))
+                        .filter(StringUtils::isNotBlank).toList(),
+                event.htmlLink());
     }
 
     public Event get(UUID userId, String eventId) {

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.ToolCallSummary;
 
 @SuppressWarnings("unused")
@@ -102,6 +103,15 @@ public class ChatMessage {
     @JdbcTypeCode(SqlTypes.JSON)
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private List<ToolCallSummary> toolCalls;
+
+    /**
+     * The cards this assistant message's turn showed, such as the calendar. Read-only for the same reason as
+     * {@link #responseMetadataCalls}.
+     */
+    @Column(columnDefinition = "jsonb")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private List<ActivitySnapshot> activities;
 
     /**
      * The trace of the request that produced this {@code ASSISTANT} message, so it can be opened in HyperDX.
@@ -229,6 +239,14 @@ public class ChatMessage {
 
     public void setResponseMetadata(ResponseMetadata responseMetadata) {
         this.responseMetadata = responseMetadata;
+    }
+
+    public List<ActivitySnapshot> getActivities() {
+        return activities;
+    }
+
+    public void setActivities(List<ActivitySnapshot> activities) {
+        this.activities = activities;
     }
 
     public List<ToolCallSummary> getToolCalls() {

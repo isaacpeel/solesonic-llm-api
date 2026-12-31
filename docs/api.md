@@ -157,6 +157,7 @@ A turn is one AG-UI run, with `threadId` = the chat id.
 | `CUSTOM` `name: "attachment"` | Terminal outcome for one attached image or document — see below |
 | `CUSTOM` `name: "image"` | An image generated during this turn, by reference — see below |
 | `CUSTOM` `name: "model3d"` | A 3D model was started, or has ended, by reference — see [3D Models](#3d-models) |
+| `ACTIVITY_SNAPSHOT` | A tool's result as a card: `messageId` (the card's own id), `activityType` and `content` — see [Activity Cards](#activity-cards) |
 | `CUSTOM` `name: "pipeline"` | A deploy run was started or reported on, by reference — see [Deploy Runs](#deploy-runs) |
 | `CUSTOM` `name: "failure"` | A failure notification — the same `message`/`code` `RUN_ERROR` carries, plus `occurredAt` and, when the turn was traced, `traceId` — see [Trace ID](#trace-id) |
 | `CUSTOM` `name: "cancel"` | The turn was cancelled; `RUN_FINISHED` follows |
@@ -2803,6 +2804,21 @@ have it pushed, the way a news interest does. It is never called with a user's t
 Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the update's content.
 
 ---
+
+## Activity Cards
+
+A tool can show its result as a card, sent as an AG-UI `ACTIVITY_SNAPSHOT` while the turn runs and kept on the turn's assistant message:
+`activities` on a `ChatMessage`, in history and on the `RUN_FINISHED` frame, is `[{ messageId, activityType, content }]`, or null. The
+content comes from the tool, never from the model. A client ignores an `activityType` it doesn't know.
+
+`activityType: "calendar"`, from `list_calendar_events`:
+
+```
+{ from, to, cutShort, events: [{ id, title, allDay, start, end, location?, guests: [], link? }] }
+```
+
+`from` and `to` are the days asked for, both included. `start` and `end` are the user's local time with its offset
+(`2027-01-15T09:00:00-05:00`), or, for an all-day event, its first and last day (`2027-01-15`). `cutShort` means there were more than 50.
 
 ## Scheduled Actions
 

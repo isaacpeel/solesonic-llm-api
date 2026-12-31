@@ -21,6 +21,7 @@ import com.solesonic.service.memory.UserMemoryService;
 import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.util.SharedMessageText;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.ToolCallSummary;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -235,6 +236,19 @@ public class ChatMessageService {
                 .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(chatId, MessageType.ASSISTANT, since)
                 .ifPresent(chatMessage -> {
                     chatMessage.setToolCalls(toolCalls);
+                    chatMessageRepository.save(chatMessage);
+                });
+    }
+
+    /**
+     * Keeps the cards the turn showed on its assistant message, found the same way {@link #updateResponseMetadata} finds it.
+     */
+    @Transactional
+    public void updateActivities(UUID chatId, ZonedDateTime since, List<ActivitySnapshot> activities) {
+        chatMessageRepository
+                .findFirstByChatIdAndMessageTypeAndTimestampGreaterThanEqualOrderByTimestampDesc(chatId, MessageType.ASSISTANT, since)
+                .ifPresent(chatMessage -> {
+                    chatMessage.setActivities(activities);
                     chatMessageRepository.save(chatMessage);
                 });
     }

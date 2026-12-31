@@ -1,5 +1,6 @@
 package com.solesonic.service.chat;
 
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.ToolCallSummary;
 import org.springframework.stereotype.Component;
 
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The tool calls a chat's running turn has finished, kept until the turn completes and saves them on
@@ -17,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class TurnToolCalls {
     private final Map<UUID, List<ToolCallSummary>> finished = new ConcurrentHashMap<>();
+    private final Map<UUID, List<ActivitySnapshot>> activities = new ConcurrentHashMap<>();
 
     public void record(UUID chatId, ToolCallSummary toolCall) {
         finished.compute(chatId, (_, toolCalls) -> {
@@ -33,7 +36,19 @@ public class TurnToolCalls {
         return toolCalls == null ? List.of() : List.copyOf(toolCalls);
     }
 
+    /** A card one of the turn's tools showed, kept for the same message. */
+    public void recordActivity(UUID chatId, ActivitySnapshot activity) {
+        activities.computeIfAbsent(chatId, _ -> new CopyOnWriteArrayList<>()).add(activity);
+    }
+
+    public List<ActivitySnapshot> takeActivities(UUID chatId) {
+        List<ActivitySnapshot> shown = activities.remove(chatId);
+
+        return shown == null ? List.of() : List.copyOf(shown);
+    }
+
     public void clear(UUID chatId) {
+        activities.remove(chatId);
         finished.remove(chatId);
     }
 }

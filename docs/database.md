@@ -326,6 +326,8 @@ user's zone, so it has no offset), `repeats`, `status`, `web_allowed`, `gmail_al
 `failures`. A running prompt holds a lease by having its `next_run_at` moved 30 minutes on; a result whose lease no longer matches is
 dropped. A one-time action's row is deleted with the delivery of its chat. `V3_67` also adds `push_preference.scheduled_actions`.
 
+`chat_message.activities` (`V3_68`, `jsonb`) keeps the cards a turn's tools showed, such as the calendar, beside `tool_calls`.
+
 ### Interest agents — five tables (V3_37)
 
 | Table | Holds |
