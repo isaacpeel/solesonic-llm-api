@@ -9,7 +9,7 @@ import com.solesonic.model.chat.model.AvailableModel;
 import com.solesonic.model.chat.model.ChatModelOptions;
 import com.solesonic.model.chat.model.ChatModelState;
 import com.solesonic.model.llm.LlmApiKey;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.LiteLlmModelInfoClient.ModelDisplaySettings;
 import com.solesonic.service.llm.UserLlmKeyService;
 import org.apache.commons.lang3.StringUtils;
@@ -27,7 +27,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static com.solesonic.config.openai.OpenAiClientConfig.OPENAI_CLIENT;
 import static com.solesonic.model.chat.model.ChatModelErrorCode.MODEL_LIST_UNAVAILABLE;
@@ -46,20 +45,20 @@ public class ChatModelService {
 
     private final OpenAIClient openAiClient;
     private final ChatModelSelection chatModelSelection;
-    private final A2AStickyAgentService a2aStickyAgentService;
+    private final OpenTasks openTasks;
     private final UserLlmKeyService userLlmKeyService;
     private final LiteLlmModelInfoClient liteLlmModelInfoClient;
     private final String defaultModel;
 
     public ChatModelService(@Qualifier(OPENAI_CLIENT) OpenAIClient openAiClient,
                             ChatModelSelection chatModelSelection,
-                            A2AStickyAgentService a2aStickyAgentService,
+                            OpenTasks openTasks,
                             UserLlmKeyService userLlmKeyService,
                             LiteLlmModelInfoClient liteLlmModelInfoClient,
                             @Value("${spring.ai.openai.model}") String defaultModel) {
         this.openAiClient = openAiClient;
         this.chatModelSelection = chatModelSelection;
-        this.a2aStickyAgentService = a2aStickyAgentService;
+        this.openTasks = openTasks;
         this.userLlmKeyService = userLlmKeyService;
         this.liteLlmModelInfoClient = liteLlmModelInfoClient;
         this.defaultModel = defaultModel;
@@ -163,14 +162,14 @@ public class ChatModelService {
                 .blockOptional()
                 .orElse(null);
 
-        String activeAgent = a2aStickyAgentService.getActiveAgent(chatId)
+        String activeAgent = openTasks.of(chatId)
                 .onErrorResume(exception -> {
-                    log.warn("Could not read the sticky agent for chat {}: {}", chatId, exception.getMessage());
+                    log.warn("Could not read the open task of chat {}: {}", chatId, exception.getMessage());
 
                     return Mono.empty();
                 })
                 .blockOptional()
-                .flatMap(Function.identity())
+                .flatMap(openTask -> openTask.map(OpenTasks.OpenTask::agentName))
                 .orElse(null);
 
         return new ChatModelState(defaultModel, selectedModel, activeAgent);

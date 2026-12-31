@@ -1,35 +1,33 @@
-package com.solesonic.service.prompt;
+package com.solesonic.service.routing;
 
-import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
-import com.solesonic.service.decision.DecisionModel;
 import com.solesonic.service.model3d.Generated3dModelService;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 import org.springaicommunity.typesafe.question.Noul;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.stream.Stream;
+import org.springframework.stereotype.Component;
 
 /**
- * Whether a plain chat message asks to make something with a 3D printer, or to change a 3D model of the chat. Such a message goes to the 3D printing expert,
- * which works out with the user what to make, a question at a time, and orders the model once they approve it
- * (A2AHandoffService). A request that is already complete goes there too, and gets the approval card at once: the decision
- * model can't tell the two apart.
+ * The 3D printing expert works out with the user what to make, a question at a time, and orders the model once they approve it
+ * ({@link ExpertDelegation}). It also changes a 3D model of the chat. A request that is already complete goes there too, and gets the
+ * approval card at once: the decision model can't tell the two apart.
  * <p>
  * On 55 labelled messages (2026-12-27) kev rated the 23 such requests 0.50 to 0.93 and 30 of the 32 others 0.46 or less;
  * the two above were how to export an STL from a CAD program, and a change to something made earlier.
- * <p>
- * Blocking; call it inside the turn's credential scope, which carries the user's key. No answer is no route, and
- * while the agent isn't registered the decision model isn't asked.
  */
-@Service
-public class Model3dRoute {
+@Component
+public class Model3dExpert implements ExpertRoute {
+    static final String AGENT_NAME = "model3d";
+
+    /** Message metadata: the chat's 3D models that the expert can have changed. */
+    static final String MODELS_KEY = "solesonic/models";
+
+    static final double THRESHOLD = 0.5;
 
     static final Noul MODEL_3D_REQUEST = Noul.builder()
             .instructions("Is the user asking for help to make something with a 3D printer: a 3D model, an STL, or an object "
@@ -59,59 +57,66 @@ public class Model3dRoute {
 
     private static final int MAX_MODELS = 10;
 
-    private final DecisionModel decisionModel;
-    private final A2AAgentRegistry agentRegistry;
     private final Generated3dModelService generated3dModelService;
     private final ChatAttachmentService chatAttachmentService;
-    private final double threshold;
-    private final String agentName;
+    private final ChatContext chatContext;
 
-    public Model3dRoute(DecisionModel decisionModel,
-                        A2AAgentRegistry agentRegistry,
-                        Generated3dModelService generated3dModelService,
-                        ChatAttachmentService chatAttachmentService,
-                        @Value("${solesonic.decision.model3d-route-threshold}") double threshold,
-                        @Value("${solesonic.model3d-agent.name}") String agentName) {
-        this.decisionModel = decisionModel;
-        this.agentRegistry = agentRegistry;
+    public Model3dExpert(Generated3dModelService generated3dModelService, ChatAttachmentService chatAttachmentService, ChatContext chatContext) {
         this.generated3dModelService = generated3dModelService;
         this.chatAttachmentService = chatAttachmentService;
-        this.threshold = threshold;
-        this.agentName = agentName;
+        this.chatContext = chatContext;
     }
 
-    /**
-     * The registered name of the agent such a message goes to.
-     */
+    @Override
     public String agentName() {
-        return agentName;
+        return AGENT_NAME;
+    }
+
+    @Override
+    public List<Intent> intents(RoutingTurn turn) {
+        List<String> models = models(turn).stream().map(Model::description).toList();
+
+        return List.of(models.isEmpty()
+                ? Intent.match("3d model", MODEL_3D_REQUEST, THRESHOLD)
+                : Intent.match("3d model or change", MODEL_3D_REQUEST_OR_CHANGE, THRESHOLD, Map.of("models", models)));
     }
 
     /**
-     * @param attachmentIds the message's own files: a 3D model among them always goes to the expert, whatever the message says
+     * A 3D model among the message's own files is the expert's, whatever the message says.
      */
-    public boolean applies(UUID chatId, UUID userId, String message, Set<UUID> attachmentIds) {
-        if (agentRegistry.agent(agentName).isEmpty()) {
-            return false;
+    @Override
+    public boolean claims(RoutingTurn turn) {
+        return !turn.attachmentIds().isEmpty()
+                && models(turn).stream().anyMatch(model -> model.uploaded() && turn.attachmentIds().contains(model.id()));
+    }
+
+    @Override
+    public Map<String, Object> context(RoutingTurn turn) {
+        Map<String, Object> context = new LinkedHashMap<>(chatContext.of(turn));
+        List<Map<String, Object>> models = models(turn).stream().map(Model3dExpert::metadata).toList();
+
+        if (!models.isEmpty()) {
+            context.put(MODELS_KEY, models);
         }
 
-        List<Model> models = models(chatId, userId);
+        return context;
+    }
 
-        if (attachmentIds != null && models.stream().anyMatch(model -> model.uploaded() && attachmentIds.contains(model.id()))) {
-            return true;
+    private static Map<String, Object> metadata(Model model) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("id", model.id().toString());
+        metadata.put("uploaded", model.uploaded());
+        metadata.put("description", model.description());
+
+        if (model.kind() != null) {
+            metadata.put("kind", model.kind());
         }
 
-        if (StringUtils.isBlank(message)) {
-            return false;
+        if (model.dimensionsMm() != null) {
+            metadata.put("dimensionsMm", model.dimensionsMm());
         }
 
-        if (models.isEmpty()) {
-            return decisionModel.probability("3d model route", Map.of("message", message), MODEL_3D_REQUEST).orElse(0.0) >= threshold;
-        }
-
-        Map<String, ?> state = Map.of("message", message, "models", models.stream().map(Model::description).toList());
-
-        return decisionModel.probability("3d model or change route", state, MODEL_3D_REQUEST_OR_CHANGE).orElse(0.0) >= threshold;
+        return metadata;
     }
 
     /**
@@ -122,16 +127,16 @@ public class Model3dRoute {
      * @param description  what was asked for, or the file's name
      * @param dimensionsMm width, depth and height; null for an uploaded file
      */
-    public record Model(UUID id, boolean uploaded, String description, @Nullable String kind, @Nullable List<Double> dimensionsMm) {
+    record Model(UUID id, boolean uploaded, String description, @Nullable String kind, @Nullable List<Double> dimensionsMm) {
     }
 
     /**
      * The user's finished models of the chat, then the model files they uploaded to it, each newest first.
      */
-    public List<Model> models(UUID chatId, UUID userId) {
-        Stream<Model> made = generated3dModelService.completedForChat(chatId, userId).stream()
+    private List<Model> models(RoutingTurn turn) {
+        Stream<Model> made = generated3dModelService.completedForChat(turn.chatId(), turn.userId()).stream()
                 .map(model -> new Model(model.modelId(), false, shortened(model.prompt()), model.kind(), model.dimensionsMm()));
-        Stream<Model> uploaded = chatAttachmentService.forChat(chatId).reversed().stream()
+        Stream<Model> uploaded = chatAttachmentService.forChat(turn.chatId()).reversed().stream()
                 .filter(attachment -> ChatAttachmentService.isModel3d(attachment.contentType()))
                 .map(attachment -> new Model(attachment.id(), true,
                         shortened(StringUtils.defaultIfBlank(attachment.fileName(), "3D model")), null, null));

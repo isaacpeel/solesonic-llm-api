@@ -1,27 +1,24 @@
 package com.solesonic.model.a2a;
 
+import org.jspecify.annotations.Nullable;
+
 /**
- * A handoff an agent asked for ({@link A2AHandoffExtension}): a transfer names the agent and the message it should
- * be given; a release ends the agent's hold on the chat; a 3D model order ends it by having the model made.
+ * What an agent asked for as it ended its turn ({@link A2AHandoffExtension}): a release hands the message back, and a 3D model
+ * order has the model made.
  */
-public record A2AHandoff(String action, String agent, String message, String summary, A2AModel3dOrder model3dOrder) {
-    public static final String TRANSFER = "transfer";
+public record A2AHandoff(String action, @Nullable String summary, @Nullable A2AModel3dOrder model3dOrder) {
     public static final String RELEASE = "release";
     public static final String GENERATE_3D_MODEL = "generate_3d_model";
 
-    public A2AHandoff(String action, String agent, String message, String summary) {
-        this(action, agent, message, summary, null);
+    public static A2AHandoff release(@Nullable String summary) {
+        return new A2AHandoff(RELEASE, summary, null);
     }
 
-    public boolean isTransfer() {
-        return TRANSFER.equals(action);
+    public static A2AHandoff order(A2AModel3dOrder model3dOrder) {
+        return new A2AHandoff(GENERATE_3D_MODEL, null, model3dOrder);
     }
 
     public boolean isRelease() {
         return RELEASE.equals(action);
-    }
-
-    public boolean isModel3dOrder() {
-        return GENERATE_3D_MODEL.equals(action);
     }
 }

@@ -60,6 +60,7 @@ import static org.mockito.Mockito.when;
 class A2AAgentServiceSharedSessionTest {
 
     private static final UUID CHAT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private static final String AGENT = "feud";
     private static final List<String> PARTICIPANTS = List.of("Alex", "Sam");
 
     @Mock
@@ -69,7 +70,7 @@ class A2AAgentServiceSharedSessionTest {
     private NotificationService notificationService;
 
     @Mock
-    private A2AStickyAgentService stickyAgentService;
+    private OpenTasks openTasks;
 
     @Mock
     private ChatMessageService chatMessageService;
@@ -105,7 +106,7 @@ class A2AAgentServiceSharedSessionTest {
                 new A2AClientProperties.Litellm("http://litellm:4000", "sk-izzybot"),
                 new A2AClientProperties.Sound(DataSize.ofKilobytes(1), Duration.ofDays(7)));
 
-        agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService,
+        agentService = new A2AAgentService(agentRegistry, notificationService, openTasks, chatMessageService, elicitationService,
                 new JacksonConfig().jsonMapper(), properties, soundService, new PendingMessageMetadata(),
                 org.mockito.Mockito.mock(com.solesonic.repository.chat.ChatRepository.class),
                 org.mockito.Mockito.mock(com.solesonic.service.user.UserPreferencesService.class),
@@ -116,7 +117,7 @@ class A2AAgentServiceSharedSessionTest {
 
     private Flux<String> sharedTurnOf(Consumer<A2AAgentService.DelegatedTurn> script) {
         return Flux.create(sink -> {
-            A2AAgentService.DelegatedTurn turn = agentService.turn(CHAT_ID, sink, new A2AAgentService.SharedMode(PARTICIPANTS, listener));
+            A2AAgentService.DelegatedTurn turn = agentService.turn(CHAT_ID, AGENT, sink, new A2AAgentService.SharedMode(PARTICIPANTS, listener));
             sink.onDispose(turn::dispose);
             script.accept(turn);
         });
@@ -184,7 +185,7 @@ class A2AAgentServiceSharedSessionTest {
 
     @Test
     void theTurnEachReplyReportsIsHandedOn() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(sharedTurnOf(turn -> {
                     agentService.handleEvent(turn, artifactUpdate("task-1",
@@ -198,12 +199,12 @@ class A2AAgentServiceSharedSessionTest {
     }
 
     /**
-     * The participant the question is for may not answer for hours: the turn ends, the task stays sticky
+     * The participant the question is for may not answer for hours: the turn ends, the task stays open
      * for the answer, and nothing waits on an elicitation.
      */
     @Test
     void aQuestionIsHandedOnAndTheTurnEnds() {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-2")).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-2")).thenReturn(Mono.empty());
 
         StepVerifier.create(sharedTurnOf(turn -> {
                     agentService.handleEvent(turn, artifactUpdate("task-2",
@@ -217,7 +218,7 @@ class A2AAgentServiceSharedSessionTest {
         assertThat(promptTasks).containsExactly("task-2");
         assertThat(prompts).singleElement().satisfies(prompt -> assertThat(prompt.message()).isEqualTo("Your call"));
         assertThat(turns).containsExactly(new A2ATurnState(List.of("Alex"), "choice", false, List.of()));
-        verify(stickyAgentService).activateTask(CHAT_ID, "task-2");
+        verify(openTasks).open(CHAT_ID, AGENT, "task-2");
         verifyNoInteractions(elicitationService);
 
         ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
@@ -227,7 +228,7 @@ class A2AAgentServiceSharedSessionTest {
 
     @Test
     void aTurnThatDoesNotHoldUpIsNotReported() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(sharedTurnOf(turn -> {
                     agentService.handleEvent(turn, artifactUpdate("task-1",
@@ -240,18 +241,12 @@ class A2AAgentServiceSharedSessionTest {
         assertThat(turns).isEmpty();
     }
 
-    /**
-     * The session names its agent; there is no sticky agent to release when it is gone.
-     */
     @Test
-    void anUnknownSessionAgentFailsWithoutReleasingAnything() {
+    void anUnknownSessionAgentFails() {
         when(agentRegistry.agent("feud")).thenReturn(Optional.empty());
 
         StepVerifier.create(agentService.delegateShared(CHAT_ID, "feud", A2AParticipantMessage.typed("towel", "Alex", PARTICIPANTS), listener))
                 .expectError(A2AAgentUnavailableException.class)
                 .verify();
-
-        verify(stickyAgentService, never()).deactivate(any());
-        verify(stickyAgentService, never()).deactivateTask(any());
     }
 }

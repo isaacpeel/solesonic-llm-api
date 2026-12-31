@@ -11,6 +11,9 @@ import com.solesonic.model.prompt.LocalToolSlashCommand;
 import com.solesonic.tools.LocalToolRegistry;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
+import com.solesonic.service.routing.ExpertRoute;
+import com.solesonic.service.routing.Intent;
+import com.solesonic.service.routing.RoutingTurn;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -78,12 +81,29 @@ class SlashCommandServiceTest {
     private static final Set<String> OFFERED = Set.of("model", "ask", "basic-prompt", "generate_image", "github", "nba", "network",
             "search", "weather", "web_search", "github_merge_pull_request", "woodpecker_start_pipeline");
 
+    private static final List<ExpertRoute> EXPERTS = List.of(new ExpertRoute() {
+        @Override
+        public String agentName() {
+            return "github";
+        }
+
+        @Override
+        public List<Intent> intents(RoutingTurn turn) {
+            return List.of();
+        }
+
+        @Override
+        public boolean offeredAsCommand() {
+            return false;
+        }
+    });
+
     private SlashCommandService slashCommandService;
 
     private SlashCommandService offering(Set<String> names) {
         return new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper, chatMemory, taskChatModel,
                 Optional.empty(), localToolRegistry, jwtDecoder, jwtAuthenticationConverter, toolActivityReporter,
-                "github", names, 3600L, false);
+                EXPERTS, names, 3600L, false);
     }
 
     @Test
@@ -120,7 +140,7 @@ class SlashCommandServiceTest {
                 jwtDecoder,
                 jwtAuthenticationConverter,
                 toolActivityReporter,
-                "github",
+                EXPERTS,
                 OFFERED,
                 3600L,
                 false);
@@ -309,7 +329,7 @@ class SlashCommandServiceTest {
         A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
         SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
                 chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
-                jwtAuthenticationConverter, toolActivityReporter, "github", OFFERED, 3600L, false);
+                jwtAuthenticationConverter, toolActivityReporter, EXPERTS, OFFERED, 3600L, false);
 
         stubCachedCatalog(List.of(promptCommand("ask")));
         when(a2aAgentRegistry.asSlashCommands())
@@ -329,7 +349,7 @@ class SlashCommandServiceTest {
         A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
         SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
                 chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
-                jwtAuthenticationConverter, toolActivityReporter, "github", OFFERED, 3600L, false);
+                jwtAuthenticationConverter, toolActivityReporter, EXPERTS, OFFERED, 3600L, false);
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(mcpSyncClient.listPrompts()).thenReturn(new McpSchema.ListPromptsResult(List.of(), null, null));
@@ -369,7 +389,7 @@ class SlashCommandServiceTest {
         A2AAgentRegistry a2aAgentRegistry = mock(A2AAgentRegistry.class);
         SlashCommandService service = new SlashCommandService(List.of(mcpSyncClient), redisTemplate, jsonMapper,
                 chatMemory, taskChatModel, Optional.of(a2aAgentRegistry), localToolRegistry, jwtDecoder,
-                jwtAuthenticationConverter, toolActivityReporter, "github", OFFERED, 3600L, false);
+                jwtAuthenticationConverter, toolActivityReporter, EXPERTS, OFFERED, 3600L, false);
 
         stubCachedCatalog(List.of(promptCommand("ask")));
         when(a2aAgentRegistry.asSlashCommands()).thenReturn(List.of(

@@ -6,7 +6,7 @@ import com.solesonic.redis.service.RedisStreamService;
 import com.solesonic.repository.chat.ChatMessageRepository;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.scope.UserRequestContext;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
@@ -74,7 +74,7 @@ class ChatServiceTest {
     private PipelineRunService pipelineRunService;
 
     @Mock
-    private A2AStickyAgentService a2aStickyAgentService;
+    private OpenTasks openTasks;
 
     @Mock
     private RedisStreamService redisStreamService;
@@ -110,7 +110,7 @@ class ChatServiceTest {
                 generatedVideoService,
                 generated3dModelService,
                 pipelineRunService,
-                a2aStickyAgentService,
+                openTasks,
                 redisStreamService,
                 chatModelSelection,
                 userMemoryService,
@@ -131,8 +131,7 @@ class ChatServiceTest {
         chat.setUserId(USER_ID);
 
         when(chatRepository.lockByIdAndUserId(CHAT_ID, USER_ID)).thenReturn(Optional.of(chat));
-        when(a2aStickyAgentService.deactivate(CHAT_ID)).thenReturn(Mono.empty());
-        when(a2aStickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.forget(CHAT_ID)).thenReturn(Mono.empty());
         when(redisStreamService.deleteStream(CHAT_ID, USER_ID)).thenReturn(Mono.just(true));
         when(chatModelSelection.clear(CHAT_ID)).thenReturn(Mono.empty());
 
@@ -163,8 +162,7 @@ class ChatServiceTest {
         chat.setUserId(USER_ID);
 
         when(chatRepository.lockByIdAndUserId(CHAT_ID, USER_ID)).thenReturn(Optional.of(chat));
-        when(a2aStickyAgentService.deactivate(CHAT_ID)).thenReturn(Mono.empty());
-        when(a2aStickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.forget(CHAT_ID)).thenReturn(Mono.empty());
         when(redisStreamService.deleteStream(CHAT_ID, USER_ID)).thenReturn(Mono.just(true));
         when(chatModelSelection.clear(CHAT_ID)).thenReturn(Mono.empty());
 
@@ -307,8 +305,7 @@ class ChatServiceTest {
     }
 
     private void stubTransientState() {
-        lenient().when(a2aStickyAgentService.deactivate(CHAT_ID)).thenReturn(Mono.empty());
-        lenient().when(a2aStickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        lenient().when(openTasks.forget(CHAT_ID)).thenReturn(Mono.empty());
         lenient().when(redisStreamService.deleteStream(CHAT_ID, USER_ID)).thenReturn(Mono.just(true));
         lenient().when(chatModelSelection.clear(CHAT_ID)).thenReturn(Mono.empty());
     }

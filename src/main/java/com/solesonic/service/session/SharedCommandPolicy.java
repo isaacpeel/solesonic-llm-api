@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>MCP prompt commands: only when listed, which by default none are. A prompt can call personal
  *       tools, so each one is added by hand after checking it;</li>
  *   <li>the model command: allowed, as it only changes the chat's model;</li>
- *   <li>A2A agent commands: never, because they run with the sender's identity and stay pinned.</li>
+ *   <li>A2A agent commands: never, because they run with the sender's identity.</li>
  * </ul>
  * A name that more than one catalogue entry carries must pass for every one of them, so a prompt or an
  * agent cannot borrow an allowed tool's name.

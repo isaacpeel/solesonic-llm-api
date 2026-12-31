@@ -12,12 +12,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The A2A extension through which an agent moves the conversation: the experts orchestrator hands a chat to another
- * agent ({@code transfer}, to the jira agent), and that agent hands it back ({@code release}) when the conversation
- * leaves its domain. The 3D printing expert ends its conversation by ordering the pieces that the user approved
+ * The A2A extension through which an agent hands a message back ({@code release}) that isn't about its domain. The 3D printing
+ * expert ends its conversation with it too, by ordering the pieces that the user approved
  * ({@code generate_3d_model}). It arrives as an artifact whose one data part is {@code {"handoff": {...}}}:
  * <pre>
- * {"handoff": {"action": "transfer", "agent": "jira", "reason": "intent", "carry": {"message": "..."}}}
  * {"handoff": {"action": "release", "summary": "..."}}
  * {"handoff": {"action": "generate_3d_model", "model3d": {"kind": "sculpt", "pieces": [{"name": "...", "prompt": "..."}],
  *                                                         "sizeMm": 80, "attachmentIds": ["..."]}}}
@@ -25,13 +23,12 @@ import java.util.UUID;
  * </pre>
  * The last one changes a model that exists; {@code sourceAttachmentId} in place of {@code sourceModelId} names a file the user uploaded.
  * Only the files are read here; the rest is between the expert and solesonic-3d-generation, which checks it.
- * What llm-api does with one is {@code A2AHandoffService}'s decision.
+ * What llm-api does with one is {@code ExpertDelegation}'s decision.
  */
 public final class A2AHandoffExtension {
 
     public static final String URI = "urn:solesonic:a2a:extension:handoff:v1";
     static final String HANDOFF = "handoff";
-    static final int MAX_CARRIED_CHARACTERS = 8000;
 
     private A2AHandoffExtension() {
     }
@@ -55,26 +52,13 @@ public final class A2AHandoffExtension {
     private static Optional<A2AHandoff> read(Map<?, ?> handoff) {
         String action = handoff.get("action") instanceof String value ? value : null;
 
-        if (A2AHandoff.TRANSFER.equals(action)) {
-            String agent = handoff.get("agent") instanceof String value ? StringUtils.strip(value) : null;
-            String message = handoff.get("carry") instanceof Map<?, ?> carry && carry.get("message") instanceof String value
-                    ? StringUtils.abbreviate(value, MAX_CARRIED_CHARACTERS) : null;
-
-            if (StringUtils.isAnyBlank(agent, message)) {
-                return Optional.empty();
-            }
-
-            return Optional.of(new A2AHandoff(A2AHandoff.TRANSFER, agent, message, null));
-        }
-
         if (A2AHandoff.RELEASE.equals(action)) {
             String summary = handoff.get("summary") instanceof String value ? StringUtils.abbreviate(value, 500) : null;
-            return Optional.of(new A2AHandoff(A2AHandoff.RELEASE, null, null, summary));
+            return Optional.of(A2AHandoff.release(summary));
         }
 
         if (A2AHandoff.GENERATE_3D_MODEL.equals(action) && handoff.get("model3d") instanceof Map<?, ?> model3d) {
-            return model3dOrder(model3d)
-                    .map(order -> new A2AHandoff(A2AHandoff.GENERATE_3D_MODEL, null, null, null, order));
+            return model3dOrder(model3d).map(A2AHandoff::order);
         }
 
         return Optional.empty();

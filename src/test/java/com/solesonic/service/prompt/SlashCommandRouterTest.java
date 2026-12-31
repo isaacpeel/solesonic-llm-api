@@ -12,7 +12,6 @@ import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
 import com.solesonic.service.a2a.A2AAgentService;
-import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
@@ -77,15 +76,9 @@ class SlashCommandRouterTest {
     @Mock
     private ToolCallService toolCallService;
     @Mock
-    private A2AAgentService a2aAgentService;
-    @Mock
-    private A2AStickyAgentService a2aStickyAgentService;
-    @Mock
     private VectorStoreService vectorStoreService;
     @Mock
     private ChatMessageService chatMessageService;
-    @Mock
-    private JiraRoute jiraRoute;
     @Mock
     private ChatClient.ChatClientRequestSpec requestSpec;
     @Mock
@@ -114,12 +107,9 @@ class SlashCommandRouterTest {
                 mcpClient,
                 mcpIdentityProvider,
                 toolCallService,
-                a2aAgentService,
-                a2aStickyAgentService,
                 vectorStoreService,
                 chatMessageService,
                 new LiteLlmHeaderRegistry(Clock.systemUTC()),
-                jiraRoute,
                 "Izzy",
                 Duration.ofMinutes(30));
 
@@ -129,14 +119,14 @@ class SlashCommandRouterTest {
 
     /**
      * {@code /model} is a setting command: the streaming endpoints refuse it and routing never resolves
-     * it, so reaching this arm is a bug, and it must not release a sticky agent on its way out.
+     * it, so reaching this arm is a bug.
      */
     @Test
     void route_model_isNeverRouted() {
         assertThatThrownBy(() -> route(new ModelSlashCommand(), "openai/gpt-4o", NO_ATTACHMENTS).blockLast())
                 .isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(a2aStickyAgentService, chatClient, mcpClient, toolCallService, a2aAgentService);
+        verifyNoInteractions(chatClient, mcpClient, toolCallService);
     }
 
     @Test
@@ -149,7 +139,6 @@ class SlashCommandRouterTest {
                 new McpSchema.GetPromptResult(null, List.of(userMessage), null);
 
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class))).thenReturn(getPromptResult);
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         stubPromptChain(Flux.just("answer"));
 
         StepVerifier.create(slashCommandRouter.route(promptCommand, chatId, userId, "tell me something",
@@ -229,14 +218,12 @@ class SlashCommandRouterTest {
                 new McpSchema.GetPromptResult(null, List.of(userMessage), null);
 
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class))).thenReturn(getPromptResult);
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         stubPromptChain(Flux.just("answer"));
 
         StepVerifier.create(route(promptCommand, "tell me something", NO_ATTACHMENTS))
                 .expectNext("answer")
                 .verifyComplete();
 
-        verify(a2aStickyAgentService).deactivate(chatId);
     }
 
     /**
@@ -253,7 +240,6 @@ class SlashCommandRouterTest {
                 new McpSchema.GetPromptResult(null, List.of(userMessage), null);
 
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class))).thenReturn(getPromptResult);
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         AdvisorCaptureFeed advisorCaptureFeed = new AdvisorCaptureFeed();
         stubPromptResponses(advisorCaptureFeed.feeding(reportedTurn("answer")));
         advisorCaptureFeed.readAdvisorParamsOf(requestSpec);
@@ -272,25 +258,6 @@ class SlashCommandRouterTest {
     }
 
     /**
-     * The A2A route never reaches a chat model, so it has nothing to record — and the tool routes
-     * record their own turn inside {@link ToolCallService}, which uses a different model entirely.
-     */
-    @Test
-    void route_agentSlashCommand_recordsNoResponseMetadata() {
-        AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
-
-        when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
-                .thenReturn(Flux.just("a2a-result"));
-
-        StepVerifier.create(route(agentCommand, "what is the weather?", NO_ATTACHMENTS))
-                .expectNext("a2a-result")
-                .verifyComplete();
-
-        verifyNoInteractions(chatMessageService);
-    }
-
-    /**
      * The attachment block reaches this route as its own message inside the built prompt, never
      * folded into the user's words: the retrieval advisor rewrites only the last user message, and
      * anything inside that rewrite competes with the passages it is meant to introduce.
@@ -305,7 +272,6 @@ class SlashCommandRouterTest {
                 new McpSchema.GetPromptResult(null, List.of(userMessage), null);
 
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class))).thenReturn(getPromptResult);
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         stubPromptChain(Flux.just("a login screen"));
 
         StepVerifier.create(route(promptCommand, "what is this?", withImage("screenshot.png", "a login screen")))
@@ -324,10 +290,9 @@ class SlashCommandRouterTest {
     }
 
     @Test
-    void route_toolSlashCommand_releasesTheStickyAgentAndDelegates() {
+    void route_toolSlashCommand_runs() {
         ToolSlashCommand toolCommand = toolSlashCommand();
 
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("tool-result"));
 
@@ -335,16 +300,14 @@ class SlashCommandRouterTest {
                 .expectNext("tool-result")
                 .verifyComplete();
 
-        verify(a2aStickyAgentService).deactivate(chatId);
         verify(toolCallService).stream(chatId, "search for cats", toolCommand, CONTEXT_MAP, LLM_API_KEY, DEFAULT_RULE);
     }
 
     @Test
-    void route_localToolSlashCommand_releasesTheStickyAgentAndDelegatesLocally() {
+    void route_localToolSlashCommand_runsLocally() {
         LocalToolSlashCommand localToolCommand =
                 new LocalToolSlashCommand("create_invoice", "create_invoice", "Create an invoice");
 
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         when(toolCallService.streamLocal(eq(chatId), anyString(), eq(localToolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("local-tool-result"));
 
@@ -352,67 +315,8 @@ class SlashCommandRouterTest {
                 .expectNext("local-tool-result")
                 .verifyComplete();
 
-        verify(a2aStickyAgentService).deactivate(chatId);
         verify(toolCallService).streamLocal(chatId, "invoice Acme for 200", localToolCommand, CONTEXT_MAP, LLM_API_KEY, DEFAULT_RULE);
         verifyNoInteractions(mcpClient);
-    }
-
-    @Test
-    void route_agentSlashCommand_activatesTheStickyAgentAndDelegates() {
-        AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
-
-        when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
-                .thenReturn(Flux.just("a2a-result"));
-
-        StepVerifier.create(route(agentCommand, "what is the weather?", NO_ATTACHMENTS))
-                .expectNext("a2a-result")
-                .verifyComplete();
-
-        verify(a2aStickyAgentService).activate(chatId, "weather-agent");
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), eq("what is the weather?"), any(), eq(Map.of()), any());
-    }
-
-    @Test
-    void route_theJiraCommand_sendsTheChatsLatestFiles() {
-        UUID fileId = UUID.randomUUID();
-        when(jiraRoute.agentName()).thenReturn("jira");
-        when(chatMessageService.latestAttachments(chatId, userId)).thenReturn(List.of(new ChatAttachmentSummary(fileId,
-                UUID.randomUUID(), "shot.png", null, "image/png", 2048, true, null, false, null)));
-        when(a2aStickyAgentService.activate(chatId, "jira")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("jira"), anyString(), any(), any(), any())).thenReturn(Flux.just("Attach?"));
-
-        StepVerifier.create(route(new AgentSlashCommand("jira", "jira", "Jira"), "attach this to IB-42", NO_ATTACHMENTS))
-                .expectNext("Attach?")
-                .verifyComplete();
-
-        verify(a2aAgentService).delegate(eq(chatId), eq("jira"), eq("attach this to IB-42"), any(),
-                eq(Map.of("solesonic/attachments", List.of(Map.of("id", fileId.toString(), "fileName", "shot.png",
-                        "contentType", "image/png", "sizeBytes", 2048L)))), any());
-    }
-
-    /**
-     * A remote agent takes a single string, so this is the one route where the described-images
-     * block is inlined ahead of the user's words rather than carried separately.
-     */
-    @Test
-    void route_agentSlashCommand_inlinesTheImageBlockAheadOfTheUsersWords() {
-        AgentSlashCommand agentCommand = new AgentSlashCommand("weather-agent", "weather-agent", "Weather");
-
-        when(a2aStickyAgentService.activate(chatId, "weather-agent")).thenReturn(Mono.empty());
-        when(a2aAgentService.delegate(eq(chatId), eq("weather-agent"), anyString(), any(), any(), any()))
-                .thenReturn(Flux.just("a2a-result"));
-
-        StepVerifier.create(route(agentCommand, "what is this?", withImage("sky.png", "an overcast sky")))
-                .expectNext("a2a-result")
-                .verifyComplete();
-
-        ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
-        verify(a2aAgentService).delegate(eq(chatId), eq("weather-agent"), messageCaptor.capture(), any(), any(), any());
-
-        assertThat(messageCaptor.getValue())
-                .contains("sky.png")
-                .endsWith("what is this?");
     }
 
     /**
@@ -423,7 +327,6 @@ class SlashCommandRouterTest {
     void route_toolSlashCommand_withAttachments_sendsOnlyTheUsersOwnWords() {
         ToolSlashCommand toolCommand = toolSlashCommand();
 
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("tool-result"));
 
@@ -454,7 +357,6 @@ class SlashCommandRouterTest {
     @Test
     void routeShared_aToolCommandRunsLikeAPrivateOneWhenItsToolIsAllowlisted() {
         ToolSlashCommand toolCommand = toolSlashCommand();
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         when(toolCallService.stream(chatId, "tell me something", toolCommand, CONTEXT_MAP, LLM_API_KEY,
                 UserTimeZoneRule.forSharedChat(UserPreferencesService.DEFAULT_TIME_ZONE, java.time.Instant.now()))).thenReturn(Flux.just("found"));
 
@@ -469,7 +371,7 @@ class SlashCommandRouterTest {
 
         assertThatThrownBy(() -> routeShared(new ToolSlashCommand(mcpTool)).blockLast()).isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(toolCallService, a2aStickyAgentService);
+        verifyNoInteractions(toolCallService);
     }
 
     @Test
@@ -477,22 +379,22 @@ class SlashCommandRouterTest {
         assertThatThrownBy(() -> routeShared(new LocalToolSlashCommand("generate_image", "generate_image", "Draw")).blockLast())
                 .isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(toolCallService, a2aStickyAgentService);
+        verifyNoInteractions(toolCallService);
     }
 
     @Test
-    void routeShared_anAgentCommandIsNeverRunOrPinned() {
+    void routeShared_anAgentCommandIsNeverRun() {
         assertThatThrownBy(() -> routeShared(new AgentSlashCommand("feud", "feud", "Family feud")).blockLast())
                 .isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(a2aAgentService, a2aStickyAgentService);
+        verifyNoInteractions(chatClient, toolCallService);
     }
 
     @Test
     void routeShared_theModelCommandIsNeverRouted() {
         assertThatThrownBy(() -> routeShared(new ModelSlashCommand()).blockLast()).isInstanceOf(IllegalStateException.class);
 
-        verifyNoInteractions(a2aStickyAgentService, chatClient, toolCallService);
+        verifyNoInteractions(chatClient, toolCallService);
     }
 
     /**
@@ -506,7 +408,6 @@ class SlashCommandRouterTest {
                 new McpSchema.TextContent(null, "tell me something", null));
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class)))
                 .thenReturn(new McpSchema.GetPromptResult(null, List.of(userMessage), null));
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         ToolCallback allowed = mock(ToolCallback.class);
         when(mcpIdentityProvider.getToolCallbacks(SHARED_TOOLS)).thenReturn(List.of(allowed));
         when(vectorStoreService.sharedRetrievalAugmentationAdvisor(chatId, LLM_API_KEY)).thenReturn(mock(Advisor.class));
@@ -535,7 +436,6 @@ class SlashCommandRouterTest {
                 new McpSchema.TextContent(null, "tell me something", null));
         when(mcpClient.getPrompt(any(McpSchema.GetPromptRequest.class)))
                 .thenReturn(new McpSchema.GetPromptResult(null, List.of(userMessage), null));
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         stubPromptChain(Flux.just("answer"));
 
         StepVerifier.create(slashCommandRouter.route(new PromptSlashCommand("/ask", "ask", "Ask a question"), chatId, userId,
@@ -566,7 +466,6 @@ class SlashCommandRouterTest {
     @Test
     void route_toolCommands_areGivenTheRuleForTheirKindOfChat() {
         ToolSlashCommand toolCommand = toolSlashCommand();
-        when(a2aStickyAgentService.deactivate(chatId)).thenReturn(Mono.empty());
         when(toolCallService.stream(eq(chatId), anyString(), eq(toolCommand), any(), eq(LLM_API_KEY), anyString()))
                 .thenReturn(Flux.just("done"));
 

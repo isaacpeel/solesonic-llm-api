@@ -11,7 +11,7 @@ import com.solesonic.model.push.PushEvent;
 import com.solesonic.model.user.UserProfile;
 import com.solesonic.repository.agentupdate.AgentUpdateRepository;
 import com.solesonic.repository.chat.ChatGroupRepository;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.interest.InterestChatWriter;
 import com.solesonic.service.push.PushNotificationService;
 import com.solesonic.service.user.UserProfileService;
@@ -64,7 +64,7 @@ class AgentUpdateServiceTest {
     @Mock
     private PushNotificationService pushNotificationService;
     @Mock
-    private A2AStickyAgentService stickyAgentService;
+    private OpenTasks openTasks;
 
     private AgentUpdateService service;
     private AgentUpdateWriter writer;
@@ -73,7 +73,7 @@ class AgentUpdateServiceTest {
     void setUp() {
         writer = org.mockito.Mockito.spy(new AgentUpdateWriter(agentUpdateRepository, chatGroupRepository, chatWriter));
         service = new AgentUpdateService(agentUpdateRepository, writer, userProfileService,
-                pushNotificationService, stickyAgentService, Clock.fixed(NOW, ZoneOffset.UTC), Set.of("jobs"), 10);
+                pushNotificationService, openTasks, Clock.fixed(NOW, ZoneOffset.UTC), Set.of("jobs"), 10);
         when(agentUpdateRepository.findByAgentAndIdempotencyKey("jobs", KEY)).thenReturn(Optional.empty());
         when(userProfileService.profile(USER_ID)).thenReturn(Optional.of(new UserProfile(USER_ID, "alex", null, null)));
         when(chatGroupRepository.findByUserId(USER_ID)).thenReturn(List.of());
@@ -88,7 +88,7 @@ class AgentUpdateServiceTest {
             return chat;
         });
         when(agentUpdateRepository.saveAndFlush(any(AgentUpdate.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(stickyAgentService.activate(any(), anyString())).thenReturn(Mono.empty());
+        when(openTasks.answeredBy(any(), anyString())).thenReturn(Mono.empty());
     }
 
     private static AgentUpdateRequest request(Boolean pinAgent) {
@@ -110,7 +110,7 @@ class AgentUpdateServiceTest {
 
         verify(chatWriter).write(eq(USER_ID), eq("3 new jobs"), eq(GROUP_ID),
                 eq("## Startups\n- [Data Engineer](https://acme.example/jobs/1)"), any(ZonedDateTime.class));
-        verify(stickyAgentService).activate(CHAT_ID, "jobs");
+        verify(openTasks).answeredBy(CHAT_ID, "jobs");
         verify(pushNotificationService).push(eq(USER_ID), eq(new PushEvent.AgentUpdated(CHAT_ID, "jobs", response.updateId())));
     }
 
@@ -125,7 +125,7 @@ class AgentUpdateServiceTest {
 
         verify(chatGroupRepository, never()).save(any());
         verify(chatWriter).write(eq(USER_ID), anyString(), eq(GROUP_ID), anyString(), any());
-        verify(stickyAgentService, never()).activate(any(), anyString());
+        verify(openTasks, never()).answeredBy(any(), anyString());
     }
 
     @Test

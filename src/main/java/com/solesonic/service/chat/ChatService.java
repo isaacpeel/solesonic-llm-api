@@ -19,7 +19,7 @@ import com.solesonic.redis.model.TerminalEvents;
 import com.solesonic.redis.service.RedisStreamService;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.scope.UserRequestContext;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
 import com.solesonic.service.image.GeneratedImageService;
 import com.solesonic.service.model3d.Generated3dModelService;
@@ -71,7 +71,7 @@ public class ChatService {
     private final GeneratedVideoService generatedVideoService;
     private final Generated3dModelService generated3dModelService;
     private final PipelineRunService pipelineRunService;
-    private final A2AStickyAgentService a2aStickyAgentService;
+    private final OpenTasks openTasks;
     private final RedisStreamService redisStreamService;
     private final ChatModelSelection chatModelSelection;
     private final UserMemoryService userMemoryService;
@@ -100,7 +100,7 @@ public class ChatService {
             GeneratedVideoService generatedVideoService,
             Generated3dModelService generated3dModelService,
             PipelineRunService pipelineRunService,
-            A2AStickyAgentService a2aStickyAgentService,
+            OpenTasks openTasks,
             RedisStreamService redisStreamService,
             ChatModelSelection chatModelSelection,
             UserMemoryService userMemoryService,
@@ -117,7 +117,7 @@ public class ChatService {
         this.generatedVideoService = generatedVideoService;
         this.generated3dModelService = generated3dModelService;
         this.pipelineRunService = pipelineRunService;
-        this.a2aStickyAgentService = a2aStickyAgentService;
+        this.openTasks = openTasks;
         this.redisStreamService = redisStreamService;
         this.chatModelSelection = chatModelSelection;
         this.userMemoryService = userMemoryService;
@@ -479,7 +479,7 @@ public class ChatService {
     }
 
     /**
-     * Drops the Redis state a deleted conversation leaves behind: any sticky A2A agent and task
+     * Drops the Redis state a deleted conversation leaves behind: the agent task it waits on
      * bound to it, its stream buffer, and the model it was switched to.
      * <p>
      * Best effort, and deliberately not allowed to fail the delete. None of these keys means anything
@@ -488,8 +488,7 @@ public class ChatService {
      * that can never be used again.
      */
     private void discardTransientState(UUID chatId, UUID userId) {
-        a2aStickyAgentService.deactivate(chatId)
-                .then(a2aStickyAgentService.deactivateTask(chatId))
+        openTasks.forget(chatId)
                 .then(redisStreamService.deleteStream(chatId, userId).then())
                 .then(chatModelSelection.clear(chatId))
                 .doOnError(error -> log.warn("Could not discard Redis state for deleted chat {}: {}",

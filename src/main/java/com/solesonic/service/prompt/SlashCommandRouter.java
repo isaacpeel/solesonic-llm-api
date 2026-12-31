@@ -1,6 +1,5 @@
 package com.solesonic.service.prompt;
 
-import com.solesonic.mcp.client.IdentityToolCallback;
 import com.solesonic.mcp.client.McpIdentityProvider;
 import com.solesonic.model.chat.ResponseMetadataCapture;
 import com.solesonic.model.llm.LlmApiKey;
@@ -11,16 +10,13 @@ import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
 import com.solesonic.service.a2a.A2AAgentService;
-import com.solesonic.service.a2a.A2AStickyAgentService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.litellm.LiteLlmHeaderRegistry;
 import com.solesonic.service.prompt.AttachmentContextResolver.AttachmentResolution;
 import com.solesonic.service.rag.VectorStoreService;
-import com.solesonic.util.AttachmentContextFormatter;
 import com.solesonic.service.user.UserPreferencesService;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -51,16 +47,11 @@ import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlu
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
 import static com.solesonic.service.prompt.PromptService.AGENT_NAME;
 import static com.solesonic.service.prompt.PromptService.USER_MESSAGE;
-import static com.solesonic.service.prompt.PromptService.jiraContext;
 import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVERSATION_ID;
 
 /**
- * Dispatches a resolved slash command to the one of four routes that handles it.
- * <p>
- * The sticky-agent bookkeeping is the reason this is a single decision rather than unrelated ones:
- * every routed command either activates a sticky A2A agent or clears one, so that a conversation
- * previously pinned to a remote agent is released the moment the user asks for anything else.
- * {@code /model} is a setting command applied through REST, so it never arrives here.
+ * Runs a tool or prompt command. An agent command goes to its agent ({@code TurnRouter}), and {@code /model} is a setting
+ * command applied through REST, so neither arrives here.
  */
 @Service
 public class SlashCommandRouter {
@@ -70,12 +61,9 @@ public class SlashCommandRouter {
     private final McpSyncClient mcpClient;
     private final McpIdentityProvider mcpIdentityProvider;
     private final ToolCallService toolCallService;
-    private final A2AAgentService a2aAgentService;
-    private final A2AStickyAgentService a2aStickyAgentService;
     private final VectorStoreService vectorStoreService;
     private final ChatMessageService chatMessageService;
     private final LiteLlmHeaderRegistry liteLlmHeaderRegistry;
-    private final JiraRoute jiraRoute;
     private final String agentName;
     private final Duration chatTimeout;
 
@@ -83,24 +71,18 @@ public class SlashCommandRouter {
                               McpSyncClient mcpClient,
                               McpIdentityProvider mcpIdentityProvider,
                               ToolCallService toolCallService,
-                              A2AAgentService a2aAgentService,
-                              A2AStickyAgentService a2aStickyAgentService,
                               VectorStoreService vectorStoreService,
                               ChatMessageService chatMessageService,
                               LiteLlmHeaderRegistry liteLlmHeaderRegistry,
-                              JiraRoute jiraRoute,
                               @Value("${solesonic.llm.bot.name}") String agentName,
                               @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
         this.chatClient = chatClient;
         this.mcpClient = mcpClient;
         this.mcpIdentityProvider = mcpIdentityProvider;
         this.toolCallService = toolCallService;
-        this.a2aAgentService = a2aAgentService;
-        this.a2aStickyAgentService = a2aStickyAgentService;
         this.vectorStoreService = vectorStoreService;
         this.chatMessageService = chatMessageService;
         this.liteLlmHeaderRegistry = liteLlmHeaderRegistry;
-        this.jiraRoute = jiraRoute;
         this.agentName = agentName;
         this.chatTimeout = chatTimeout;
     }
@@ -109,8 +91,7 @@ public class SlashCommandRouter {
      * @param message     the user's own words. The tool routes are given nothing else — image prose
      *                    in a tool's arguments is a search for the wrong thing
      * @param attachments what this send's attachments amount to: a rendered block for the routes
-     *                    with a message structure, the descriptions themselves for the A2A route,
-     *                    which takes a single string
+     *                    with a message structure
      * @param contextMap  tool context forwarded to any MCP tool called mid-turn
      * @param model       the chat model this turn uses — the chat's selection or the default,
      *                    resolved once by {@code PromptService}
@@ -135,7 +116,7 @@ public class SlashCommandRouter {
      *   <li>a tool command runs only if its tool is in {@code allowedTools};</li>
      *   <li>an MCP prompt retrieves from the conversation and the global corpus (not the sender's library)
      *       and may call only {@code allowedTools};</li>
-     *   <li>an agent command is never run, because it would run as the sender and pin the chat.</li>
+     *   <li>an agent command is never run, because it would run as the sender.</li>
      * </ul>
      * Reaching a refusal here means a command got past {@code SharedCommandPolicy}, which is a bug.
      *
@@ -170,31 +151,22 @@ public class SlashCommandRouter {
         String timeZoneRule = timeZoneRule(contextMap, sharedTools != null);
 
         return switch (slashCommand) {
-            case PromptSlashCommand promptCommand -> releasingStickyAgent(chatId,
-                    streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools, timeZoneRule));
+            case PromptSlashCommand promptCommand -> streamMcpPrompt(promptCommand, chatId, userId, message, attachments, contextMap, model, llmApiKey, sharedTools, timeZoneRule);
 
             case ToolSlashCommand toolCommand -> {
                 requireSharedTool(sharedTools, toolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey, timeZoneRule));
+                yield toolCallService.stream(chatId, message, toolCommand, contextMap, llmApiKey, timeZoneRule);
             }
 
             case LocalToolSlashCommand localToolCommand -> {
                 requireSharedTool(sharedTools, localToolCommand.name());
 
-                yield releasingStickyAgent(chatId, toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey, timeZoneRule));
+                yield toolCallService.streamLocal(chatId, message, localToolCommand, contextMap, llmApiKey, timeZoneRule);
             }
 
-            case AgentSlashCommand agentCommand -> {
-                if (sharedTools != null) {
-                    throw new IllegalStateException("A shared conversation never runs an agent command: " + agentCommand.command());
-                }
-
-                log.info("A2A agent invoke: {}", agentCommand.command());
-
-                yield a2aStickyAgentService.activate(chatId, agentCommand.command())
-                        .thenMany(delegate(chatId, userId, agentCommand.command(), message, attachments, userToken(contextMap)));
-            }
+            case AgentSlashCommand agentCommand -> throw new IllegalStateException(
+                    "An agent command goes to the agent (TurnRouter), and never runs in a shared conversation: " + agentCommand.command());
 
             case ModelSlashCommand _ -> throw new IllegalStateException(
                     "/model is a setting command and is never routed as a chat turn");
@@ -283,39 +255,5 @@ public class SlashCommandRouter {
         if (sharedTools != null && !sharedTools.contains(tool)) {
             throw new IllegalStateException("A shared conversation does not allow the tool " + tool);
         }
-    }
-
-    /**
-     * A remote agent takes a single string, so the described-images block is inlined ahead of the
-     * user's words rather than carried as a message of its own.
-     */
-    private Flux<String> delegate(UUID chatId,
-                                  UUID userId,
-                                  String agentCommand,
-                                  String message,
-                                  AttachmentResolution attachments,
-                                  @Nullable String userToken) {
-
-        return a2aAgentService.delegate(chatId, agentCommand,
-                AttachmentContextFormatter.prepend(message, attachments.imageDescriptions()), userToken,
-                jiraContext(chatMessageService, jiraRoute, chatId, userId, agentCommand), _ -> {
-                });
-    }
-
-    /**
-     * The signed-in user's token from the turn's tool context, for carrying their identity to an agent.
-     */
-    private static @Nullable String userToken(Map<String, Object> contextMap) {
-        return contextMap.get(IdentityToolCallback.USER_TOKEN) instanceof String token ? token : null;
-    }
-
-    /**
-     * Clears any sticky A2A agent before the route's own output flows.
-     * <p>
-     * {@code stream} is evaluated by the caller, before the deactivation is subscribed to — which is
-     * what the MCP-prompt route depends on, and what the tool routes have always done.
-     */
-    private Flux<String> releasingStickyAgent(UUID chatId, Flux<String> stream) {
-        return a2aStickyAgentService.deactivate(chatId).thenMany(stream);
     }
 }

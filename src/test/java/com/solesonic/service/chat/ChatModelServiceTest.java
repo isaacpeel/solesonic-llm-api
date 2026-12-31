@@ -13,7 +13,7 @@ import com.solesonic.model.chat.model.ChatModelErrorCode;
 import com.solesonic.model.chat.model.ChatModelOptions;
 import com.solesonic.model.chat.model.ChatModelState;
 import com.solesonic.model.llm.LlmApiKey;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.LiteLlmModelInfoClient.ModelDisplaySettings;
 import com.solesonic.service.llm.UserLlmKeyService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,7 +56,7 @@ class ChatModelServiceTest {
     @Mock
     private ChatModelSelection chatModelSelection;
     @Mock
-    private A2AStickyAgentService a2aStickyAgentService;
+    private OpenTasks openTasks;
     @Mock
     private UserLlmKeyService userLlmKeyService;
     @Mock
@@ -70,12 +70,12 @@ class ChatModelServiceTest {
     void setUp() {
         chatId = UUID.randomUUID();
 
-        chatModelService = new ChatModelService(openAiClient, chatModelSelection, a2aStickyAgentService, userLlmKeyService,
+        chatModelService = new ChatModelService(openAiClient, chatModelSelection, openTasks, userLlmKeyService,
                 liteLlmModelInfoClient, DEFAULT_MODEL);
 
         lenient().when(userLlmKeyService.requireKey(USER_ID)).thenReturn(LLM_API_KEY);
 
-        lenient().when(a2aStickyAgentService.getActiveAgent(any())).thenReturn(Mono.just(Optional.empty()));
+        lenient().when(openTasks.of(any())).thenReturn(Mono.just(Optional.empty()));
         lenient().when(chatModelSelection.get(any())).thenReturn(Mono.empty());
         lenient().when(chatModelSelection.set(any(), anyString())).thenReturn(Mono.empty());
         lenient().when(chatModelSelection.clear(any())).thenReturn(Mono.empty());
@@ -145,7 +145,7 @@ class ChatModelServiceTest {
     void optionsForAChatReportItsSelectionAndAgent() {
         stubAvailableModels("openai/gpt-4o");
         when(chatModelSelection.get(chatId)).thenReturn(Mono.just("openai/gpt-4o"));
-        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        when(openTasks.of(chatId)).thenReturn(Mono.just(Optional.of(new OpenTasks.OpenTask("jira", "task-1"))));
 
         ChatModelOptions options = chatModelService.options(USER_ID, chatId);
 
@@ -226,7 +226,7 @@ class ChatModelServiceTest {
     @Test
     void stateReportsNoSelectionWhenRedisCannotBeRead() {
         when(chatModelSelection.get(chatId)).thenReturn(Mono.error(new IllegalStateException("redis down")));
-        when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        when(openTasks.of(chatId)).thenReturn(Mono.error(new IllegalStateException("redis down")));
 
         ChatModelState state = chatModelService.state(chatId);
 

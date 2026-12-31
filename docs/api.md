@@ -902,8 +902,8 @@ A chat that does not exist, or is not the caller's, is `404` on all three operat
 - `defaultModel`: what a chat with no selection uses.
 - `selectedModel`: the chat's selection, or `null` when it follows the default, when no `chatId` was
   given, or when the selection cannot be read. Mark `selectedModel ?? defaultModel` as current.
-- `activeAgent`: the sticky A2A agent holding the chat, or `null`. While one does, turns bypass the
-  chat model, so a selection takes effect only once the agent is released.
+- `activeAgent`: the A2A agent whose task waits for the user in the chat, or `null`. While one does, messages go to it, so a
+  selection takes effect only once its task is done.
 
 ### Select a Model
 
@@ -1892,17 +1892,16 @@ no turn, no message row, no SSE frames and no assistant response.
 Every A2A agent the API discovered at startup is an `agent` command named after its card. Agents come
 from LiteLLM's agent gateway (`A2A_LITELLM_BASE_URI`), which is where `/network` lives.
 
-- Sending an agent command makes that agent the chat's **sticky agent**: every later message in the chat
-  goes to it with no command, using the chat id as the A2A `contextId`, until the user sends any other
-  routed slash command. `/model` is a setting command that is never routed, so it does not release the
-  agent.
+- An agent command chooses the agent for that message, with the chat id as the A2A `contextId`. While the agent's task is
+  `input-required`, because it asked something or a game is on, the chat's next messages go to it with no command, for up to a day.
+  Once the task is done, a message is routed by what it says; a follow-up such as "and yesterday?" goes back to the agent.
 - While the agent works, its status lines (`Running query_sql…`) arrive as `progress` `CUSTOM` events,
   not as answer text. The answer arrives as ordinary `TEXT_MESSAGE_CONTENT`.
 - A failed agent task ends the turn with `RUN_ERROR`.
-- If the chat's sticky agent was not discovered (LiteLLM was unreachable when the API started, for
+- If the agent whose task is open was not discovered (LiteLLM was unreachable when the API started, for
   example), the turn ends with `RUN_ERROR` code `UPSTREAM_UNAVAILABLE` and the message
   `The <agent> agent is not available right now. Send your message again to continue without it.`
-  The agent is released first, so the next message reaches the default route.
+  Its task is closed first, so the next message is routed as usual.
 - An agent registered in LiteLLM after the API started appears only after an API restart.
 - **Streaming through LiteLLM is unverified.** The SDK streams when the card says
   `capabilities.streaming: true`. If the Java JSON-RPC transport cannot parse LiteLLM's `message/stream`
@@ -2795,7 +2794,7 @@ have it pushed, the way a news interest does. It is never called with a user's t
 | `markdown` | Required, at most 16 KB. Kept: plain markdown and inline `[text](https://...)` links. Removed: images, HTML, reference links, bare URLs, non-https links (only their label stays), email addresses |
 | `idempotencyKey` | Required, 8 to 128 of `A-Z a-z 0-9 : . _ -`. Unique per agent |
 | `groupName` | Optional. The user's chat group to file it in, created the first time; default `Jobs` for `jobs` |
-| `pinAgent` | Optional. `true` attaches the new chat to the agent (the 24 h sticky key), so the user's reply goes to the agent with `contextId` = the chat id |
+| `pinAgent` | Optional. `true` notes the agent as the last to speak in the new chat (for 24 h), so a reply about the update goes to the agent with `contextId` = the chat id |
 
 - **`201`** `{"chatId": "<uuid>", "updateId": "<uuid>", "duplicate": false}`: one chat holding one
   `ASSISTANT` message was written, and an `AGENT_UPDATE` push sent (if the user's `jobUpdates` is on).

@@ -393,6 +393,17 @@ public class ChatMessageService {
     }
 
     /**
+     * The text of a chat's latest reply, whoever wrote it.
+     */
+    @Transactional(readOnly = true)
+    public Optional<String> lastReply(UUID chatId) {
+        return chatMessageRepository.findByChatIdAndMessageTypeOrderByTimestampDesc(chatId, MessageType.ASSISTANT, Limit.of(1)).stream()
+                .map(ChatMessage::getMessage)
+                .filter(Objects::nonNull)
+                .findFirst();
+    }
+
+    /**
      * A private chat before the message being answered, for an agent that takes part in it: what was typed and
      * answered, what its images show, and every card the user was asked to approve, with their answer. Progress and
      * other notices are left out. Oldest first; of a chat longer than {@link #MAX_CONVERSATION_CHARACTERS}, the

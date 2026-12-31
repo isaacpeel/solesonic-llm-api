@@ -1,4 +1,4 @@
-package com.solesonic.service.prompt;
+package com.solesonic.service.routing;
 
 import org.apache.commons.lang3.StringUtils;
 

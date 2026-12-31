@@ -49,4 +49,14 @@ class DecisionModelTest {
 
         verifyNoInteractions(decisionClient);
     }
+
+    @Test
+    void severalQuestionsAreAskedInOneCall() {
+        Map<String, Noul> questions = Map.of("jira", QUESTION, "github", QUESTION);
+        when(decisionClient.systemOne(eq(STATE), eq(questions))).thenReturn(new SystemOneResponse("kev-serv",
+                Map.of("jira", new NoulAnswer(0.83), "github", new NoulAnswer(0.1)), null));
+
+        assertThat(new DecisionModel(decisionClient, "kev-serv").probabilities("routing", STATE, questions))
+                .containsExactlyInAnyOrderEntriesOf(Map.of("jira", 0.83, "github", 0.1));
+    }
 }

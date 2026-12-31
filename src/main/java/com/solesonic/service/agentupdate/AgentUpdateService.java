@@ -6,7 +6,7 @@ import com.solesonic.model.agentupdate.AgentUpdateRequest;
 import com.solesonic.model.agentupdate.AgentUpdateResponse;
 import com.solesonic.model.push.PushEvent;
 import com.solesonic.repository.agentupdate.AgentUpdateRepository;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.push.PushNotificationService;
 import com.solesonic.service.user.UserProfileService;
 import org.slf4j.Logger;
@@ -54,7 +54,7 @@ public class AgentUpdateService {
     private final AgentUpdateWriter writer;
     private final UserProfileService userProfileService;
     private final PushNotificationService pushNotificationService;
-    private final A2AStickyAgentService stickyAgentService;
+    private final OpenTasks openTasks;
     private final Clock clock;
     private final Set<String> allowedAgents;
     private final int maxPerDay;
@@ -63,7 +63,7 @@ public class AgentUpdateService {
                               AgentUpdateWriter writer,
                               UserProfileService userProfileService,
                               PushNotificationService pushNotificationService,
-                              A2AStickyAgentService stickyAgentService,
+                              OpenTasks openTasks,
                               Clock clock,
                               @Value("${solesonic.agent-updates.agents:jobs}") Set<String> allowedAgents,
                               @Value("${solesonic.agent-updates.max-per-day:10}") int maxPerDay) {
@@ -71,7 +71,7 @@ public class AgentUpdateService {
         this.writer = writer;
         this.userProfileService = userProfileService;
         this.pushNotificationService = pushNotificationService;
-        this.stickyAgentService = stickyAgentService;
+        this.openTasks = openTasks;
         this.clock = clock;
         this.allowedAgents = Set.copyOf(allowedAgents);
         this.maxPerDay = maxPerDay;
@@ -112,7 +112,7 @@ public class AgentUpdateService {
         log.info("Agent update {} from {} delivered as chat {}", written.getId(), valid.agent(), written.getChatId());
 
         if (valid.pinAgent()) {
-            stickyAgentService.activate(written.getChatId(), valid.agent())
+            openTasks.answeredBy(written.getChatId(), valid.agent())
                     .doOnError(error -> log.warn("Could not attach agent {} to chat {} ({})", valid.agent(),
                             written.getChatId(), error.getClass().getSimpleName()))
                     .onErrorComplete()

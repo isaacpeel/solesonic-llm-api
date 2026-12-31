@@ -94,7 +94,7 @@ public class A2AAgentService {
     private final ChatRepository chatRepository;
     private final UserPreferencesService userPreferencesService;
     private final NotificationService notificationService;
-    private final A2AStickyAgentService a2aStickyAgentService;
+    private final OpenTasks openTasks;
     private final ChatMessageService chatMessageService;
     private final ElicitationService elicitationService;
     private final JsonMapper jsonMapper;
@@ -109,7 +109,7 @@ public class A2AAgentService {
 
     public A2AAgentService(A2AAgentRegistry agentRegistry,
                            NotificationService notificationService,
-                           A2AStickyAgentService a2aStickyAgentService,
+                           OpenTasks openTasks,
                            ChatMessageService chatMessageService,
                            ElicitationService elicitationService,
                            JsonMapper jsonMapper,
@@ -128,7 +128,7 @@ public class A2AAgentService {
         this.chatRepository = chatRepository;
         this.userPreferencesService = userPreferencesService;
         this.notificationService = notificationService;
-        this.a2aStickyAgentService = a2aStickyAgentService;
+        this.openTasks = openTasks;
         this.chatMessageService = chatMessageService;
         this.elicitationService = elicitationService;
         this.jsonMapper = jsonMapper;
@@ -158,9 +158,8 @@ public class A2AAgentService {
 
     /**
      * As {@link #delegate(UUID, String, String, String)}, with {@code extraMetadata} added to the message's metadata
-     * (the delegated route's {@code solesonic/handoff} and {@code solesonic/intent}) and every handoff the agent asks
-     * for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. An expert also gets the chat owner's memories
-     * ({@link ExpertMemories}). Acting on it is {@code A2AHandoffService}'s.
+     * and every handoff the agent asks for ({@link A2AHandoffExtension}) reported to {@code onHandoff}. An expert also gets
+     * the chat owner's memories ({@link ExpertMemories}). Acting on it is {@code ExpertDelegation}'s.
      */
     public Flux<String> delegate(UUID chatId, String agentName, String message, @Nullable String userToken,
                                  Map<String, Object> extraMetadata, Consumer<A2AHandoff> onHandoff) {
@@ -191,7 +190,7 @@ public class A2AAgentService {
      * the message names its sender and the participants, every reply's turn is reported to
      * {@code listener}, and a question the agent ends on is handed to it rather than parked: the
      * participant it is for may not answer for hours. The session names its agent, so nothing here is
-     * sticky but the A2A task.
+     * kept but the A2A task.
      */
     public Flux<String> delegateShared(UUID chatId,
                                        String agentName,
@@ -233,9 +232,12 @@ public class A2AAgentService {
                                   Map<String, Object> callerMetadata,
                                   Supplier<@Nullable ClientCallContext> identity,
                                   Consumer<A2AHandoff> onHandoff) {
-        return a2aStickyAgentService.getActiveTaskId(chatId)
+        String agentName = registeredAgent.agentCard().name();
+
+        return openTasks.of(chatId)
+                .map(openTask -> openTask.filter(task -> task.agentName().equals(agentName)).map(OpenTasks.OpenTask::taskId))
                 .flatMapMany(activeTaskId -> Flux.create(sink -> {
-                    DelegatedTurn turn = turn(chatId, sink, sharedMode);
+                    DelegatedTurn turn = turn(chatId, agentName, sink, sharedMode);
                     turn.callerMetadata(callerMetadata);
                     turn.onHandoff(onHandoff);
                     BiConsumer<ClientEvent, AgentCard> consumer = (event, _) -> handleEvent(turn, event);
@@ -359,12 +361,12 @@ public class A2AAgentService {
                 .build();
     }
 
-    DelegatedTurn turn(UUID chatId, FluxSink<String> sink) {
-        return turn(chatId, sink, null);
+    DelegatedTurn turn(UUID chatId, String agentName, FluxSink<String> sink) {
+        return turn(chatId, agentName, sink, null);
     }
 
-    DelegatedTurn turn(UUID chatId, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
-        return new DelegatedTurn(chatId, sink, sharedMode);
+    DelegatedTurn turn(UUID chatId, String agentName, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
+        return new DelegatedTurn(chatId, agentName, sink, sharedMode);
     }
 
     /**
@@ -375,26 +377,18 @@ public class A2AAgentService {
     }
 
     /**
-     * The sticky key outlives the registry, so a chat can still be attached to an agent that was not
-     * discovered after a restart. It is released, so the next message reaches the default route, and the
-     * turn fails with a message saying so even when the release itself fails.
+     * An open task outlives the registry, so a chat can still wait on an agent that was not discovered after a restart. The task
+     * is closed, so the next message is routed, and the turn fails with a message saying so even when closing it fails.
      */
     private Flux<String> releaseUnavailableAgent(UUID chatId, String agentName) {
-        log.warn("A2A agent '{}' is not registered; releasing it from chat {}", agentName, chatId);
+        log.warn("A2A agent '{}' is not registered; closing its open task in chat {}", agentName, chatId);
 
-        Mono<Void> releaseAgent = a2aStickyAgentService.deactivate(chatId)
-                .onErrorResume(exception -> releaseFailed(chatId, exception));
-
-        Mono<Void> releaseTask = a2aStickyAgentService.deactivateTask(chatId)
-                .onErrorResume(exception -> releaseFailed(chatId, exception));
-
-        return Mono.when(releaseAgent, releaseTask)
+        return openTasks.close(chatId, agentName)
+                .onErrorResume(exception -> {
+                    log.warn("Could not close the task of agent '{}' in chat {} ({})", agentName, chatId, exception.getClass().getSimpleName());
+                    return Mono.empty();
+                })
                 .thenMany(Flux.error(new A2AAgentUnavailableException(agentName)));
-    }
-
-    private static Mono<Void> releaseFailed(UUID chatId, Throwable exception) {
-        log.warn("Could not release the A2A agent from chat {} ({})", chatId, exception.getClass().getSimpleName());
-        return Mono.empty();
     }
 
     void handleEvent(DelegatedTurn turn, ClientEvent clientEvent) {
@@ -409,10 +403,8 @@ public class A2AAgentService {
                 if (state == TaskState.TASK_STATE_INPUT_REQUIRED) {
                     log.debug("A2A agent event handler waiting for input on task '{}' for chat {}", task.id(), turn.chatId);
 
-                    a2aStickyAgentService.activateTask(turn.chatId, task.id())
-                            .subscribe();
-
                     emitArtifactsIfAny(turn, task.artifacts());
+                    turn.opened(task.id());
 
                     Optional<A2APrompt> prompt = prompt(task.status().message());
 
@@ -421,9 +413,14 @@ public class A2AAgentService {
                         return;
                     }
 
+                    if (task.status().message() != null) {
+                        emitParts(turn, task.status().message().parts());
+                    }
+
+                    turn.modelCalls(A2AResponseMetadataExtension.calls(task.metadata(), jsonMapper));
                     turn.finish();
                 } else if (state.isFinal()) {
-                    a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
+                    turn.closed(state);
                     emitArtifactsIfAny(turn, task.artifacts());
                     turn.modelCalls(A2AResponseMetadataExtension.calls(task.metadata(), jsonMapper));
                     complete(turn, state);
@@ -449,8 +446,7 @@ public class A2AAgentService {
                 if (state == TaskState.TASK_STATE_INPUT_REQUIRED) {
                     log.debug("A2A agent waiting for input on task '{}' for chat {}", statusEvent.taskId(), turn.chatId);
 
-                    a2aStickyAgentService.activateTask(turn.chatId, statusEvent.taskId())
-                            .subscribe();
+                    turn.opened(statusEvent.taskId());
 
                     Optional<A2APrompt> prompt = prompt(statusMessage);
 
@@ -463,6 +459,7 @@ public class A2AAgentService {
                         emitParts(turn, statusMessage.parts());
                     }
 
+                    turn.modelCalls(A2AResponseMetadataExtension.calls(statusEvent.metadata(), jsonMapper));
                     turn.finish();
                 } else {
                     if (statusMessage != null) {
@@ -470,7 +467,7 @@ public class A2AAgentService {
                     }
 
                     if (statusEvent.isFinal() || state.isFinal()) {
-                        a2aStickyAgentService.deactivateTask(turn.chatId).subscribe();
+                        turn.closed(state);
                         turn.modelCalls(A2AResponseMetadataExtension.calls(statusEvent.metadata(), jsonMapper));
                         complete(turn, state);
                     }
@@ -624,6 +621,7 @@ public class A2AAgentService {
      */
     final class DelegatedTurn {
         private final UUID chatId;
+        private final String agentName;
         private final FluxSink<String> sink;
         private final StringBuilder segment = new StringBuilder();
         private final Disposable.Composite disposables = Disposables.composite();
@@ -639,11 +637,13 @@ public class A2AAgentService {
         private volatile Map<String, Object> callerMetadata = Map.of();
         private volatile Consumer<A2AHandoff> onHandoff = _ -> {
         };
+        private volatile boolean handedBack;
         /* Reported on the task's final status, so only the reply's last segment carries them. */
         private volatile List<ModelCallMetadata> modelCalls = List.of();
 
-        private DelegatedTurn(UUID chatId, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
+        private DelegatedTurn(UUID chatId, String agentName, FluxSink<String> sink, @Nullable SharedMode sharedMode) {
             this.chatId = chatId;
+            this.agentName = agentName;
             this.sink = sink;
             this.sharedMode = sharedMode;
             this.watchdog = new ExchangeWatchdog(timeout, this::fail);
@@ -666,9 +666,29 @@ public class A2AAgentService {
         }
 
         void handoff(A2AHandoff handoff) {
-            log.info("A2A agent asked to {} the conversation in chat {}{}", handoff.action(), chatId,
-                    handoff.isTransfer() ? " to '" + handoff.agent() + "'" : "");
+            log.info("A2A agent '{}' ended its turn in chat {} with a handoff: {}", agentName, chatId, handoff.action());
+            handedBack = handoff.isRelease();
             onHandoff.accept(handoff);
+        }
+
+        /**
+         * The agent's task waits for the user. When it handed this message back, the task was open before, and its time to live
+         * runs on: a chat that has moved on for a day is no longer waited for.
+         */
+        void opened(String taskId) {
+            if (!handedBack) {
+                openTasks.open(chatId, agentName, taskId).subscribe();
+            }
+        }
+
+        /**
+         * The agent's task is over. One that failed isn't closed: the agent still has the conversation, so an answer to its last
+         * question goes back to it, as a new task.
+         */
+        void closed(TaskState state) {
+            if (state != TaskState.TASK_STATE_FAILED) {
+                openTasks.close(chatId, agentName).subscribe();
+            }
         }
 
         /**
@@ -762,7 +782,7 @@ public class A2AAgentService {
         /**
          * Parks the turn on the user's answer. Accepting sends the narrowed answer on the same task, and
          * the agent's reply streams into this same turn; anything else ends the turn and leaves the task
-         * sticky, so the user's next typed message continues it. An agent may report the same waiting
+         * open, so the user's next typed message continues it. An agent may report the same waiting
          * state twice, as a task snapshot and as a status update, so a question already waiting is
          * asked once.
          */
@@ -772,7 +792,7 @@ public class A2AAgentService {
             }
 
             //A shared session hands the question on and ends the run: its answer is the next message,
-            //sent by whichever participant it is for, whenever they get to it. The task stays sticky.
+            //sent by whichever participant it is for, whenever they get to it. The task stays open.
             if (sharedMode != null) {
                 sharedMode.listener().prompt(taskId, prompt);
                 finish();

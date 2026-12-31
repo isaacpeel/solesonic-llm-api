@@ -80,7 +80,7 @@ reaches it as the same tool call and is answered with the same `ToolMessage`.
   `{"elicitationResponse": {"action": "accept", "content": {...}}}`. The agent's reply streams into
   the same turn, and the text after the answer is saved as its own row when the turn finishes.
 - **Decline, timeout, cancel or a closed chat send nothing to the agent.** The turn ends and the task
-  stays `INPUT_REQUIRED` and sticky, so the user's next typed message continues it.
+  stays `INPUT_REQUIRED`, so the user's next typed message continues it.
 - **`solesonic.a2a.timeout-seconds` is per exchange, and it is paused while a question waits**
   (`ExchangeWatchdog`): it covers the agent going quiet, never a person deciding. The question
   itself is bounded by `solesonic.elicitation.timeout-seconds`.

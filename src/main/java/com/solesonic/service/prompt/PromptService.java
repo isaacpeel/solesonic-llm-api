@@ -17,9 +17,16 @@ import com.solesonic.model.prompt.ModelSlashCommand;
 import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
+import com.solesonic.service.routing.ExpertDelegation;
+import com.solesonic.service.routing.ExpertsHint;
+import com.solesonic.service.routing.RouteDecision;
+import com.solesonic.service.routing.RouteDecision.ChatModel;
+import com.solesonic.service.routing.RouteDecision.Command;
+import com.solesonic.service.routing.RouteDecision.Expert;
+import com.solesonic.service.routing.RoutingTurn;
+import com.solesonic.service.routing.TurnRouter;
 import com.solesonic.service.a2a.A2AAgentService;
-import com.solesonic.service.a2a.A2AHandoffService;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.address.AddressService;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.etl.ChatDocumentHealer;
@@ -68,7 +75,6 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -94,11 +100,10 @@ import static org.springframework.ai.chat.client.advisor.api.MemoryAdvisor.CONVE
 /**
  * Where every incoming chat message is routed.
  * <p>
- * Only two decisions are made here — whether the send named a slash command, and, when it did not,
- * whether the conversation is pinned to a remote agent. Everything each branch then does belongs to
- * a collaborator: {@link AttachmentContextResolver} for what the attachments amount to,
- * {@link SlashCommandRouter} for the five command routes. What is left in this class is the
- * no-command default LLM path, which is its actual reason for existing.
+ * {@link TurnRouter} decides who answers, and everything each branch then does belongs to a collaborator:
+ * {@link AttachmentContextResolver} for what the attachments amount to, {@link SlashCommandRouter} for the tool and prompt
+ * commands, {@link ExpertDelegation} for the expert agents. What is left in this class is the chat model's own path, which is
+ * its actual reason for existing.
  */
 @Service
 public class PromptService {
@@ -217,7 +222,6 @@ public class PromptService {
     private final SlashCommandRouter slashCommandRouter;
     private final AttachmentContextResolver attachmentContextResolver;
     private final A2AAgentService a2aAgentService;
-    private final A2AStickyAgentService a2aStickyAgentService;
     private final ChatModelSelection chatModelSelection;
     private final VectorStoreService vectorStoreService;
     private final UserPreferencesService userPreferencesService;
@@ -230,32 +234,11 @@ public class PromptService {
     private final LocalToolRegistry localToolRegistry;
     private final ChatDocumentHealer chatDocumentHealer;
     private final SharedSessionSettings sharedSessionSettings;
-    private final ExpertsHint expertsHint;
     private final MediaClaimCheck mediaClaimCheck;
-    private final NbaAgentRoute nbaAgentRoute;
-    private final JiraRoute jiraRoute;
-    private final A2AHandoffService a2aHandoffService;
-    private final Model3dRoute model3dRoute;
-    private final GithubRoute githubRoute;
+    private final TurnRouter turnRouter;
+    private final ExpertDelegation expertDelegation;
+    private final OpenTasks openTasks;
     private final GoogleAccess googleAccess;
-
-    /** Tells the orchestrator it may hand the conversation over (only this route sends it, never ask_experts). */
-    static final String HANDOFF_ALLOWED_KEY = "solesonic/handoff";
-
-    /**
-     * Message metadata for the jira agent, the GitHub agent and the 3D printing expert: the chat's latest files, by id, so they can be put on
-     * an issue or a model made from them. Never their content, which the MCP server fetches as the user.
-     */
-    static final String ATTACHMENTS_KEY = "solesonic/attachments";
-    static final String INTENT_KEY = "solesonic/intent";
-
-    /** Message metadata for the jira agent, the GitHub agent and the 3D printing expert: the whole conversation before the message, oldest first. */
-    static final String CONVERSATION_KEY = "solesonic/conversation";
-
-    /**
-     * The chat's 3D models that the 3D printing expert can have changed.
-     */
-    static final String MODELS_KEY = "solesonic/models";
 
     @Value("${solesonic.llm.bot.name}")
     private String agentName;
@@ -275,7 +258,6 @@ public class PromptService {
             SlashCommandRouter slashCommandRouter,
             AttachmentContextResolver attachmentContextResolver,
             A2AAgentService a2aAgentService,
-            A2AStickyAgentService a2aStickyAgentService,
             ChatModelSelection chatModelSelection,
             VectorStoreService vectorStoreService,
             UserPreferencesService userPreferencesService,
@@ -288,13 +270,10 @@ public class PromptService {
             LocalToolRegistry localToolRegistry,
             ChatDocumentHealer chatDocumentHealer,
             SharedSessionSettings sharedSessionSettings,
-            ExpertsHint expertsHint,
             MediaClaimCheck mediaClaimCheck,
-            NbaAgentRoute nbaAgentRoute,
-            JiraRoute jiraRoute,
-            A2AHandoffService a2aHandoffService,
-            Model3dRoute model3dRoute,
-            GithubRoute githubRoute,
+            TurnRouter turnRouter,
+            ExpertDelegation expertDelegation,
+            OpenTasks openTasks,
             GoogleAccess googleAccess,
             @Value("${spring.ai.openai.model}") String defaultChatModel,
             @Value("${spring.ai.openai.chat.timeout}") Duration chatTimeout) {
@@ -303,7 +282,6 @@ public class PromptService {
         this.slashCommandRouter = slashCommandRouter;
         this.attachmentContextResolver = attachmentContextResolver;
         this.a2aAgentService = a2aAgentService;
-        this.a2aStickyAgentService = a2aStickyAgentService;
         this.chatModelSelection = chatModelSelection;
         this.vectorStoreService = vectorStoreService;
         this.userPreferencesService = userPreferencesService;
@@ -316,13 +294,10 @@ public class PromptService {
         this.localToolRegistry = localToolRegistry;
         this.chatDocumentHealer = chatDocumentHealer;
         this.sharedSessionSettings = sharedSessionSettings;
-        this.expertsHint = expertsHint;
         this.mediaClaimCheck = mediaClaimCheck;
-        this.nbaAgentRoute = nbaAgentRoute;
-        this.jiraRoute = jiraRoute;
-        this.a2aHandoffService = a2aHandoffService;
-        this.model3dRoute = model3dRoute;
-        this.githubRoute = githubRoute;
+        this.turnRouter = turnRouter;
+        this.expertDelegation = expertDelegation;
+        this.openTasks = openTasks;
         this.googleAccess = googleAccess;
         this.defaultChatModel = defaultChatModel;
         this.chatTimeout = chatTimeout;
@@ -334,7 +309,7 @@ public class PromptService {
      * calls this for every message.
      * <p>
      * It is the same turn as {@link #stream} with the private parts taken out ({@link SharedPromptOptions}):
-     * no memory, no address, no sticky agent, times in the chat owner's zone (never the sender's), retrieval from the conversation's own documents
+     * no memory, no address, no expert agent, times in the chat owner's zone (never the sender's), retrieval from the conversation's own documents
      * and the global corpus (never the sender's library), and only the tools the session's allowlist
      * names. The message may carry the sender's attachments, which are described and indexed exactly as in
      * a private chat, and any slash command {@code SharedCommandPolicy} let through, which the router runs
@@ -391,40 +366,9 @@ public class PromptService {
             throw new IllegalStateException("A shared conversation never runs an agent command: " + slashCommand.command());
         }
 
-        //A shared conversation has no sticky agent: agents are refused there.
-        Optional<String> stickyAgent = slashCommand == null && shared == null && !ReminderRequest.remindMe(chatMessage.chatMessage()) ? stickyAgent(chatId) : Optional.empty();
-
-        //A reminder or a repeated request is the chat model's, whatever it is about (ReminderRequest), and so is the user's own calendar
-        //or task list (GoogleRequest).
-        boolean ownTools = slashCommand == null && shared == null
-                && (ReminderRequest.applies(chatMessage.chatMessage()) || GoogleRequest.applies(chatMessage.chatMessage()));
-
-        //A plain private message with nothing attached that asks for current NBA standings, scores or games goes to
-        //the NBA agent, which reads live data, rather than to the chat model, which searches the web (NbaAgentRoute).
-        //A plain private message that asks to read or change something in Jira goes to the experts orchestrator with the
-        //Jira intent, which hands the conversation to the jira agent (JiraRoute, A2AHandoffService).
-        boolean jira = slashCommand == null && shared == null && stickyAgent.isEmpty() && !ownTools
-                && LlmCredentialScope.asUser(llmApiKey, () -> jiraRoute.applies(chatMessage.chatMessage()));
-
-        //A plain private message that asks to read or change something on GitHub pins the chat to the GitHub agent (GithubRoute).
-        boolean github = slashCommand == null && shared == null && stickyAgent.isEmpty() && !ownTools && !jira
-                && LlmCredentialScope.asUser(llmApiKey, () -> githubRoute.applies(chatMessage.chatMessage()));
-
-        //A private message that asks to make something with a 3D printer or to change a 3D model, or the expert's own command, pins the chat to the
-        //3D printing expert (Model3dRoute). The command goes this way too, so its orders and releases are acted on.
-        boolean model3d = shared == null && !jira && !github
-                && (slashCommand instanceof AgentSlashCommand agentCommand
-                ? agentCommand.command().equals(model3dRoute.agentName())
-                : slashCommand == null && stickyAgent.isEmpty() && !ownTools
-                && LlmCredentialScope.asUser(llmApiKey, () -> model3dRoute.applies(chatId, userId, chatMessage.chatMessage(), chatMessage.attachmentIds())));
-
-        Optional<String> nbaAgent = slashCommand == null && shared == null && stickyAgent.isEmpty() && !ownTools && !jira && !github && !model3d
-                && CollectionUtils.isEmpty(chatMessage.attachmentIds())
-                && LlmCredentialScope.asUser(llmApiKey, () -> nbaAgentRoute.applies(chatMessage.chatMessage()))
-                ? Optional.of(nbaAgentRoute.agentName()) : Optional.empty();
-
-        boolean agentRoute = stickyAgent.isPresent() || nbaAgent.isPresent() || jira || github || model3d;
-        ImageHandling imageHandling = imageHandling(slashCommand, agentRoute);
+        RoutingTurn routingTurn = new RoutingTurn(chatId, userId, chatMessage.chatMessage(), chatMessage.attachmentIds(), slashCommand, shared != null);
+        RouteDecision route = LlmCredentialScope.asUser(llmApiKey, () -> turnRouter.route(routingTurn));
+        ImageHandling imageHandling = imageHandling(route);
 
         //The image decision, vision and document indexing are blocking calls made on this thread, which
         //is what lets the scope carry the key to them. A shared message with nothing attached has none.
@@ -434,15 +378,14 @@ public class PromptService {
                         () -> attachmentContextResolver.resolve(chatId, userId, chatMessage.chatMessage(),
                                 chatMessage.attachmentIds(), imageHandling));
 
-        log.info("Chat {} routed to {} with image handling {}: {} image(s), {} described, attachment context {} characters",
-                chatId, jira ? "Jira route" : github ? "GitHub agent" : model3d ? "3D printing expert" : nbaAgent.isPresent() ? "NBA agent" : route(slashCommand, stickyAgent.isPresent()), imageHandling, attachments.imageIds().size(),
-                attachments.imageDescriptions().size(),
+        log.info("Chat {} has {} image(s) with image handling {}: {} described, attachment context {} characters",
+                chatId, attachments.imageIds().size(), imageHandling, attachments.imageDescriptions().size(),
                 attachments.attachmentContext() == null ? 0 : attachments.attachmentContext().length());
 
         //After the send path has indexed this turn's documents, so the background run never contends
         //with it for their lease. Only the routes that retrieve: the others would not use the result.
         //In a shared chat it heals the sender's own uploads, under their key.
-        if (retrieves(slashCommand, agentRoute)) {
+        if (retrieves(route)) {
             chatDocumentHealer.schedule(chatId, userId, chatMessage.attachmentIds());
         }
 
@@ -460,145 +403,42 @@ public class PromptService {
                 //Reaches the MCP tools as request metadata, so no model has to pass it on.
                 A2AAgentService.TIME_ZONE_METADATA_KEY, zone.getId());
 
-        if (model3d || github) {
-            String expert = github ? githubRoute.agentName() : model3dRoute.agentName();
+        return switch (route) {
+            case Expert expert -> expertDelegation.delegate(chatId, userId, expert.agentName(),
+                    //A remote agent takes a single string, so the images' descriptions are inlined, and it refuses an empty one, which
+                    //a file without a word would be.
+                    AttachmentContextFormatter.prepend(routingTurn.attachmentIds().isEmpty()
+                            ? chatMessage.chatMessage()
+                            : SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()),
+                    authToken, turnRouter.context(expert.agentName(), routingTurn),
+                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(), attachments.attachmentContext(), contextMap,
+                            model, llmApiKey, authentication, null, zone,
+                            LlmCredentialScope.asUser(llmApiKey, () -> turnRouter.handedBack(routingTurn)).expertsLikely()));
 
-            //A model file can come without a word, and an agent refuses an empty message.
-            return a2aStickyAgentService.activate(chatId, expert)
-                    .thenMany(a2aHandoffService.delegate(chatId, userId, expert,
-                            AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
-                            agentContext(chatId, userId, expert),
-                            () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
-                                    attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone)));
-        }
-
-        if (slashCommand != null) {
-            return shared == null
-                    ? slashCommandRouter.route(slashCommand, chatId, userId, chatMessage.chatMessage(), attachments,
+            case Command command -> answeredHere(chatId, shared == null
+                    ? slashCommandRouter.route(command.command(), chatId, userId, chatMessage.chatMessage(), attachments,
                             contextMap, model, llmApiKey)
-                    : slashCommandRouter.routeShared(slashCommand, chatId, userId, SharedMessageText.orNoText(chatMessage.chatMessage()), attachments,
-                            contextMap, model, llmApiKey, sharedSessionSettings.conversation().tools());
-        }
+                    : slashCommandRouter.routeShared(command.command(), chatId, userId, SharedMessageText.orNoText(chatMessage.chatMessage()),
+                            attachments, contextMap, model, llmApiKey, sharedSessionSettings.conversation().tools()));
 
-        if (stickyAgent.isPresent()) {
-            log.info("Routing to sticky A2A agent '{}' for chat {}", stickyAgent.get(), chatId);
-
-            //A remote agent takes a single string, so the block is inlined here rather than carried as a
-            //message of its own. When the agent releases the chat, the message is answered on the default route.
-            return a2aHandoffService.delegate(chatId, userId, stickyAgent.get(),
-                    AttachmentContextFormatter.prepend(SharedMessageText.orNoText(chatMessage.chatMessage()), attachments.imageDescriptions()), authToken,
-                    agentContext(chatId, userId, stickyAgent.get()),
-                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
-                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
-        }
-
-        if (jira) {
-            log.info("Routing chat {} to '{}' with the Jira intent: the message asks to read or change something in Jira",
-                    chatId, jiraRoute.orchestratorName());
-
-            return a2aHandoffService.delegate(chatId, userId, jiraRoute.orchestratorName(),
-                    AttachmentContextFormatter.prepend(chatMessage.chatMessage(), attachments.imageDescriptions()), authToken,
-                    Map.of(HANDOFF_ALLOWED_KEY, true, INTENT_KEY, jiraRoute.agentName()),
-                    target -> jiraContext(chatMessageService, jiraRoute, chatId, userId, target),
-                    () -> streamDefaultSystemPrompt(chatId, userId, chatMessage.chatMessage(),
-                            attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, null, zone));
-        }
-
-        if (nbaAgent.isPresent()) {
-            log.info("Routing to A2A agent '{}' for chat {}: the message asks for current NBA standings, scores or games",
-                    nbaAgent.get(), chatId);
-
-            //Not pinned: the next message takes its own route.
-            return a2aAgentService.delegate(chatId, nbaAgent.get(), chatMessage.chatMessage(), authToken);
-        }
-
-        log.info("No command or sticky agent, using default system prompt.");
-
-        String message = shared == null
-                ? chatMessage.chatMessage()
-                : SharedMessageText.forModel(shared.senderName(), chatMessage.chatMessage());
-
-        //Tools act as the sender in a shared chat, so generated images and tool progress belong to the
-        //sender and the shared chat.
-        return streamDefaultSystemPrompt(chatId, userId, message,
-                attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared, zone);
+            //Tools act as the sender in a shared chat, so generated images and tool progress belong to the
+            //sender and the shared chat.
+            case ChatModel chatModel -> answeredHere(chatId, streamDefaultSystemPrompt(chatId, userId,
+                    shared == null ? chatMessage.chatMessage() : SharedMessageText.forModel(shared.senderName(), chatMessage.chatMessage()),
+                    attachments.attachmentContext(), contextMap, model, llmApiKey, authentication, shared, zone, chatModel.expertsLikely()));
+        };
     }
 
     /**
-     * What a pinned agent is told of the chat: the jira agent, the GitHub agent and the 3D printing expert, all of it; any other, nothing.
+     * A reply that no expert writes, so the chat's next message doesn't go on with one.
      */
-    private Map<String, Object> agentContext(UUID chatId, UUID userId, String agentName) {
-        if (agentName.equals(githubRoute.agentName())) {
-            return chatContext(chatMessageService, chatId, userId);
-        }
-
-        if (!agentName.equals(model3dRoute.agentName())) {
-            return jiraContext(chatMessageService, jiraRoute, chatId, userId, agentName);
-        }
-
-        Map<String, Object> context = chatContext(chatMessageService, chatId, userId);
-        List<Map<String, Object>> models = model3dRoute.models(chatId, userId).stream().map(PromptService::modelContext).toList();
-
-        if (!models.isEmpty()) {
-            context.put(MODELS_KEY, models);
-        }
-
-        return context;
-    }
-
-    private static Map<String, Object> modelContext(Model3dRoute.Model model) {
-        Map<String, Object> context = new LinkedHashMap<>();
-        context.put("id", model.id().toString());
-        context.put("uploaded", model.uploaded());
-        context.put("description", model.description());
-
-        if (model.kind() != null) {
-            context.put("kind", model.kind());
-        }
-
-        if (model.dimensionsMm() != null) {
-            context.put("dimensionsMm", model.dimensionsMm());
-        }
-
-        return context;
-    }
-
-    /**
-     * What the jira agent is told of the chat; empty for any other agent.
-     */
-    static Map<String, Object> jiraContext(ChatMessageService chatMessageService, JiraRoute jiraRoute,
-                                           UUID chatId, UUID userId, String agentName) {
-        if (!agentName.equals(jiraRoute.agentName())) {
-            return Map.of();
-        }
-
-        return chatContext(chatMessageService, chatId, userId);
-    }
-
-    /**
-     * Everything said before the message, and the chat's latest files; without the one that there is none of.
-     */
-    private static Map<String, Object> chatContext(ChatMessageService chatMessageService, UUID chatId, UUID userId) {
-        List<Map<String, Object>> files = chatMessageService.latestAttachments(chatId, userId).stream()
-                .map(attachment -> Map.<String, Object>of(
-                        "id", attachment.id().toString(),
-                        "fileName", StringUtils.defaultIfBlank(attachment.fileName(), "attachment"),
-                        "contentType", attachment.contentType(),
-                        "sizeBytes", attachment.fileSizeBytes()))
-                .toList();
-
-        List<Map<String, String>> conversation = chatMessageService.conversationSoFar(chatId);
-        Map<String, Object> context = new LinkedHashMap<>();
-
-        if (!files.isEmpty()) {
-            context.put(ATTACHMENTS_KEY, files);
-        }
-
-        if (!conversation.isEmpty()) {
-            context.put(CONVERSATION_KEY, conversation);
-        }
-
-        return context;
+    private Flux<String> answeredHere(UUID chatId, Flux<String> reply) {
+        return openTasks.answeredByChatModel(chatId)
+                .onErrorResume(error -> {
+                    log.warn("Could not note who answers chat {} ({})", chatId, error.getClass().getSimpleName());
+                    return Mono.empty();
+                })
+                .thenMany(reply);
     }
 
     private SlashCommand slashCommand(Set<String> commands) {
@@ -612,33 +452,15 @@ public class PromptService {
     }
 
     /**
-     * The routes that build the retrieval advisor: the default prompt and MCP prompt commands. Tool,
-     * agent and sticky-agent routes do not retrieve (see {@code VectorStoreService}).
+     * The routes that build the retrieval advisor: the chat model and MCP prompt commands. Tools and
+     * agents do not retrieve (see {@code VectorStoreService}).
      */
-    private static boolean retrieves(SlashCommand slashCommand, boolean stickyAgentActive) {
-        if (slashCommand == null) {
-            return !stickyAgentActive;
-        }
-
-        return slashCommand instanceof PromptSlashCommand;
-    }
-
-    private static String route(SlashCommand slashCommand, boolean stickyAgentActive) {
-        if (slashCommand != null) {
-            return slashCommand.getClass().getSimpleName() + " " + slashCommand.name();
-        }
-
-        return stickyAgentActive ? "sticky agent" : "default prompt";
-    }
-
-    /**
-     * Read before the attachment work, because a pinned conversation goes to a remote agent, which
-     * takes a single string and so needs every image described.
-     */
-    private Optional<String> stickyAgent(UUID chatId) {
-        return a2aStickyAgentService.getActiveAgent(chatId)
-                .blockOptional()
-                .flatMap(activeAgent -> activeAgent);
+    private static boolean retrieves(RouteDecision route) {
+        return switch (route) {
+            case ChatModel _ -> true;
+            case Command command -> command.command() instanceof PromptSlashCommand;
+            case Expert _ -> false;
+        };
     }
 
     /**
@@ -647,14 +469,14 @@ public class PromptService {
      * references only when they are inputs for creating or editing an image. Remote agents and MCP
      * prompts always get every image described.
      */
-    private static ImageHandling imageHandling(SlashCommand slashCommand, boolean stickyAgentActive) {
-        if (slashCommand == null) {
-            return stickyAgentActive ? ImageHandling.DESCRIBE : ImageHandling.DECIDE;
-        }
-
-        return switch (slashCommand) {
-            case ToolSlashCommand _, LocalToolSlashCommand _ -> ImageHandling.REFERENCE_ONLY;
-            case PromptSlashCommand _, AgentSlashCommand _, ModelSlashCommand _ -> ImageHandling.DESCRIBE;
+    private static ImageHandling imageHandling(RouteDecision route) {
+        return switch (route) {
+            case ChatModel _ -> ImageHandling.DECIDE;
+            case Expert _ -> ImageHandling.DESCRIBE;
+            case Command command -> switch (command.command()) {
+                case ToolSlashCommand _, LocalToolSlashCommand _ -> ImageHandling.REFERENCE_ONLY;
+                case PromptSlashCommand _, AgentSlashCommand _, ModelSlashCommand _ -> ImageHandling.DESCRIBE;
+            };
         };
     }
 
@@ -676,7 +498,7 @@ public class PromptService {
     }
 
     /**
-     * Streams the no-slash-command, no-sticky-agent chat path: the default system prompt — built
+     * Streams the chat model's own path: the default system prompt — built
      * once in the constructor from {@code basic-system-prompt.st} and the configured agent name,
      * not rebuilt on every call — plus the RAG retrieval advisor and the user's message.
      *
@@ -695,6 +517,8 @@ public class PromptService {
      * @param shared       null for a private chat; for a shared conversation, what is left out of the
      *                     prompt and who is in the room
      * @param zone         the zone times are shown in
+     * @param expertsLikely whether the model is pointed at {@code ask_experts} ({@link ExpertsHint}); the tool is never offered in a
+     *                     shared conversation
      */
     private Flux<String> streamDefaultSystemPrompt(UUID chatId,
                                                    UUID userId,
@@ -705,7 +529,8 @@ public class PromptService {
                                                    LlmApiKey llmApiKey,
                                                    Authentication authentication,
                                                    SharedPromptOptions shared,
-                                                   ZoneId zone) {
+                                                   ZoneId zone,
+                                                   boolean expertsLikely) {
 
         //Taken before the call, so the lookup that attaches the turn's accounting finds the row the
         //chat memory advisor is about to write rather than the previous turn's.
@@ -716,11 +541,6 @@ public class PromptService {
         UUID correlationId = UUID.randomUUID();
 
         ResponseMetadataCapture responseMetadataCapture = new ResponseMetadataCapture();
-
-        //The decision model's hint toward ask_experts (ExpertsHint), on the user's key. The tool is never offered in a
-        //shared conversation.
-        boolean expertsLikely = shared == null && !ReminderRequest.applies(message) && !GoogleRequest.applies(message)
-                && LlmCredentialScope.asUser(llmApiKey, () -> expertsHint.applies(message));
 
         //Never in a shared conversation: the tools would read the sender's mailbox into the room.
         boolean gmail = shared == null && gmailConnected(userId, authentication);

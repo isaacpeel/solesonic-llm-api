@@ -136,7 +136,7 @@ public class VectorStoreService {
      * exactly as before. Compression and the floor are also off unless configured.
      * <p>
      * Only the default route and MCP prompt commands build this advisor. Tool, local-tool, agent and
-     * sticky-agent routes do not retrieve at all; whether they should is an open product question.
+     * agent routes do not retrieve at all; whether they should is an open product question.
      */
     @SuppressWarnings("unused")
     public Advisor retrievalAugmentationAdvisor(UUID userId, UUID chatId, LlmApiKey llmApiKey) {

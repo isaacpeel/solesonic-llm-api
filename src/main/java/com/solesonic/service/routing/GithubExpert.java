@@ -1,27 +1,22 @@
-package com.solesonic.service.prompt;
+package com.solesonic.service.routing;
 
-import com.solesonic.config.a2a.A2AAgentRegistry;
-import com.solesonic.service.decision.DecisionModel;
-import org.apache.commons.lang3.StringUtils;
-import org.springaicommunity.typesafe.question.Noul;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-
+import java.util.List;
 import java.util.Map;
+import org.springaicommunity.typesafe.question.Noul;
+import org.springframework.stereotype.Component;
 
 /**
- * Whether a plain chat message asks to read or change something on GitHub, or asks about the user's own application
- * suite, which the GitHub agent is the expert on. Such a message pins the chat to that agent, which acts as the user
- * and shows a card before every change. It has no slash command (SlashCommandService).
+ * The GitHub agent reads and changes things on GitHub as the user, with a card before every change, and is the expert on the user's
+ * own application suite. It has no slash command.
  * <p>
  * The thresholds were set from labelled messages: GitHub requests score lowest at about 0.55 and others highest at about
- * 0.50, so measure again after changing the wording.
- * <p>
- * Blocking; call it inside the turn's credential scope, which carries the user's key. No answer is no route, and
- * while the agent isn't registered the decision model isn't asked.
+ * 0.50. A question about the suite is asked on its own, because one question covering both made the decision model less sure of
+ * plain GitHub requests (routing-calibration, 2026-12-30); a few questions about a service's logs pass too, and the agent hands
+ * those back. A deploy that names a branch or a version sounds like GitHub, but the chat model has the deploy tools: on 101
+ * messages kev rated the 16 deploy requests 0.58 or more and the others 0.39 or less.
  */
-@Service
-public class GithubRoute {
+@Component
+class GithubExpert implements ExpertRoute {
 
     static final Noul GITHUB_REQUEST = Noul.builder()
             .instructions("Is the user asking to look up, list, review, open or change something on GitHub: their "
@@ -38,11 +33,6 @@ public class GithubRoute {
                     + "opinion about GitHub")
             .build();
 
-    /**
-     * Asked on its own, and only when the first question says no: one question covering both made the decision model less
-     * sure of plain GitHub requests (routing-calibration, 2026-12-30). A few questions about the logs of a service pass
-     * too; the agent hands those back.
-     */
     static final Noul SUITE_QUESTION = Noul.builder()
             .instructions("Is the user asking a question about what is in their own application suite or its "
                     + "repositories, such as the solesonic projects, or how these work?")
@@ -57,10 +47,6 @@ public class GithubRoute {
                     + "phone, about the assistant itself or about the user's life")
             .build();
 
-    /**
-     * Asked only of a message that would go to the GitHub agent: a deploy that names a branch or a version sounds like GitHub, but the chat
-     * model has the deploy tools. On 101 messages (2026-12-30) kev rated the 16 deploy requests 0.58 or more and the others 0.39 or less.
-     */
     static final Noul DEPLOY_REQUEST = Noul.builder()
             .instructions("Is the user asking to deploy one of their applications or agents, to run its deploy pipeline, or how a deploy is going?")
             .whenTrue("a request to deploy, redeploy or ship an application, service or agent to production, to run or start its "
@@ -72,44 +58,30 @@ public class GithubRoute {
                     + "works, like 'how are my services deployed?'")
             .build();
 
-    private final DecisionModel decisionModel;
-    private final A2AAgentRegistry agentRegistry;
-    private final double threshold;
-    private final double suiteThreshold;
-    private final double deployThreshold;
-    private final String agentName;
+    private final ChatContext chatContext;
 
-    public GithubRoute(DecisionModel decisionModel,
-                       A2AAgentRegistry agentRegistry,
-                       @Value("${solesonic.decision.github-route-threshold}") double threshold,
-                       @Value("${solesonic.decision.suite-route-threshold}") double suiteThreshold,
-                       @Value("${solesonic.decision.deploy-threshold}") double deployThreshold,
-                       @Value("${solesonic.github-agent.name}") String agentName) {
-        this.decisionModel = decisionModel;
-        this.agentRegistry = agentRegistry;
-        this.threshold = threshold;
-        this.suiteThreshold = suiteThreshold;
-        this.deployThreshold = deployThreshold;
-        this.agentName = agentName;
+    GithubExpert(ChatContext chatContext) {
+        this.chatContext = chatContext;
     }
 
-    /**
-     * The registered name of the agent such a message goes to.
-     */
+    @Override
     public String agentName() {
-        return agentName;
+        return "github";
     }
 
-    public boolean applies(String message) {
-        if (StringUtils.isBlank(message) || agentRegistry.agent(agentName).isEmpty()) {
-            return false;
-        }
+    @Override
+    public List<Intent> intents(RoutingTurn turn) {
+        return List.of(Intent.match("github", GITHUB_REQUEST, 0.52), Intent.match("suite", SUITE_QUESTION, 0.55),
+                Intent.veto("deploy", DEPLOY_REQUEST, 0.5));
+    }
 
-        Map<String, String> state = Map.of("message", message);
+    @Override
+    public Map<String, Object> context(RoutingTurn turn) {
+        return chatContext.of(turn);
+    }
 
-        boolean github = decisionModel.probability("github route", state, GITHUB_REQUEST).orElse(0.0) >= threshold
-                || decisionModel.probability("suite route", state, SUITE_QUESTION).orElse(0.0) >= suiteThreshold;
-
-        return github && decisionModel.probability("deploy request", state, DEPLOY_REQUEST).orElse(0.0) < deployThreshold;
+    @Override
+    public boolean offeredAsCommand() {
+        return false;
     }
 }

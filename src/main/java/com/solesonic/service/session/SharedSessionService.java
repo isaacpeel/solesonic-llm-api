@@ -25,7 +25,7 @@ import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.session.SessionInviteRepository;
 import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatModelSelection;
 import com.solesonic.service.chat.ChatService;
@@ -75,7 +75,7 @@ public class SharedSessionService {
     private final ChatService chatService;
     private final ChatMessageService chatMessageService;
     private final UserProfileService userProfileService;
-    private final A2AStickyAgentService a2aStickyAgentService;
+    private final OpenTasks openTasks;
     private final RedisStreamService redisStreamService;
     private final SessionRunLock sessionRunLock;
     private final SharedSessionSettings sharedSessionSettings;
@@ -92,7 +92,7 @@ public class SharedSessionService {
                                 ChatService chatService,
                                 ChatMessageService chatMessageService,
                                 UserProfileService userProfileService,
-                                A2AStickyAgentService a2aStickyAgentService,
+                                OpenTasks openTasks,
                                 RedisStreamService redisStreamService,
                                 SessionRunLock sessionRunLock,
                                 SharedSessionSettings sharedSessionSettings,
@@ -107,7 +107,7 @@ public class SharedSessionService {
         this.chatService = chatService;
         this.chatMessageService = chatMessageService;
         this.userProfileService = userProfileService;
-        this.a2aStickyAgentService = a2aStickyAgentService;
+        this.openTasks = openTasks;
         this.redisStreamService = redisStreamService;
         this.sessionRunLock = sessionRunLock;
         this.sharedSessionSettings = sharedSessionSettings;
@@ -364,7 +364,7 @@ public class SharedSessionService {
             sharedSession.setUpdated(now);
             sharedSessionRepository.save(sharedSession);
 
-            a2aStickyAgentService.deactivateTask(chatId)
+            openTasks.forget(chatId)
                     .onErrorComplete()
                     .subscribe();
         } else if (leaving.getSeat() == STREAM_OWNER_SEAT) {

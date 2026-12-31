@@ -545,12 +545,12 @@ every message of a one-user conversation's task, including elicitation answers. 
 participants instead of the id (see `docs/api.md`), and the chat owner's time zone. The zone is US
 Eastern (`America/New_York`) when none, or an invalid one, is saved. It also goes to MCP tools, in the request's `_meta`.
 
-Messages about GitHub go to the GitHub agent, which the decision model chooses; it has no slash command. These are set
-in `application.properties`, not by environment variables: `solesonic.decision.github-route-threshold=0.52` (how sure the
-decision model must be that a plain private message asks to read or change something on GitHub),
-`solesonic.decision.suite-route-threshold=0.55` (the same for a question about the user's own application suite),
-`solesonic.decision.deploy-threshold=0.5` (at or above it the message is about a deploy, and stays with the chat model, which has the
-deploy tools) and `solesonic.github-agent.name=github` (the agent's registered name). While no such agent is registered, nothing is asked.
+A private message without a slash command is routed by intent (`com.solesonic.service.routing`). An agent whose task waits for the
+user gets it. Otherwise the decision model (`solesonic.decision.*`) is asked every expert's questions in one call, and whether
+the message goes on with what an expert said last, and the best match above its threshold wins. Without one the chat model
+answers. An expert is one class that implements `ExpertRoute`: its agent's registered name, its questions with the
+thresholds measured for them, and what the agent is told of the chat. They are code, not settings, because a threshold only
+holds for the wording it was measured with. An agent that isn't registered is never asked about.
 
 ### Agent Updates Configuration
 

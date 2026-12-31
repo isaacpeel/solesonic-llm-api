@@ -19,16 +19,6 @@ class A2AHandoffExtensionTest {
     }
 
     @Test
-    void aTransferNamesTheAgentAndTheMessage() {
-        A2AHandoff handoff = A2AHandoffExtension.handoff(artifact(Map.of("action", "transfer", "agent", "jira",
-                "carry", Map.of("message", "Make a story")))).orElseThrow();
-
-        assertThat(handoff.isTransfer()).isTrue();
-        assertThat(handoff.agent()).isEqualTo("jira");
-        assertThat(handoff.message()).isEqualTo("Make a story");
-    }
-
-    @Test
     void aReleaseCarriesItsSummary() {
         A2AHandoff handoff = A2AHandoffExtension.handoff(artifact(Map.of("action", "release", "summary", "Done"))).orElseThrow();
 

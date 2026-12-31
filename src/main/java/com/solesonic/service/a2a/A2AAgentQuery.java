@@ -53,7 +53,7 @@ import java.util.stream.Collectors;
 /**
  * Asks a registered A2A agent one question and returns its answer to the caller, for a tool that uses the answer
  * itself. Unlike {@link A2AAgentService#delegate}, nothing here reaches the chat but the agent's working statuses (shown
- * as progress): the text goes to the caller, as it arrives when it asks for that, and the chat isn't pinned to the agent.
+ * as progress): the text goes to the caller, as it arrives when it asks for that; the chat's next message isn't the agent's.
  * <p>
  * The caller's metadata is the same as on the delegated route (the chat owner's id and time zone), plus
  * {@code solesonic/deadlineSeconds}, so the agent finishes before this call gives up, and the signed-in user's memories

@@ -8,6 +8,7 @@ import com.solesonic.model.prompt.ModelSlashCommand;
 import com.solesonic.model.prompt.PromptSlashCommand;
 import com.solesonic.model.prompt.SlashCommand;
 import com.solesonic.model.prompt.ToolSlashCommand;
+import com.solesonic.service.routing.ExpertRoute;
 import com.solesonic.service.chat.events.ToolActivityReporter;
 import com.solesonic.tools.ActivityReportingToolCallback;
 import com.solesonic.tools.LocalToolRegistry;
@@ -38,6 +39,9 @@ import tools.jackson.databind.exc.InvalidTypeIdException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.*;
 
 import static com.solesonic.config.openai.ToolCallOpenAiConfig.TOOL_CALL_CHAT_MODEL;
@@ -78,7 +82,7 @@ public class SlashCommandService {
     private final JwtDecoder jwtDecoder;
     private final JwtAuthenticationConverter jwtAuthenticationConverter;
     private final ToolActivityReporter toolActivityReporter;
-    private final String githubAgentName;
+    private final Set<String> notOffered;
     private final Set<String> offeredNames;
 
     public SlashCommandService(List<McpSyncClient> mcpSyncClients,
@@ -91,7 +95,7 @@ public class SlashCommandService {
                                JwtDecoder jwtDecoder,
                                JwtAuthenticationConverter jwtAuthenticationConverter,
                                ToolActivityReporter toolActivityReporter,
-                               @Value("${solesonic.github-agent.name}") String githubAgentName,
+                               List<ExpertRoute> expertRoutes,
                                @Value("${solesonic.llm.slash-commands.names}") Set<String> offeredNames,
                                @Value("${solesonic.llm.slash-commands.cache.ttl-seconds:3600}") long cacheTtlSeconds,
                                @Value("${solesonic.llm.slash-commands.cache.warmup-on-startup:true}") boolean warmupOnStartup) {
@@ -105,7 +109,10 @@ public class SlashCommandService {
         this.jwtDecoder = jwtDecoder;
         this.jwtAuthenticationConverter = jwtAuthenticationConverter;
         this.toolActivityReporter = toolActivityReporter;
-        this.githubAgentName = githubAgentName;
+        this.notOffered = expertRoutes.stream()
+                .filter(expertRoute -> !expertRoute.offeredAsCommand())
+                .map(ExpertRoute::agentName)
+                .collect(Collectors.toUnmodifiableSet());
         this.offeredNames = Set.copyOf(offeredNames);
         this.taskChatModel = taskChatModel;
 
@@ -192,8 +199,8 @@ public class SlashCommandService {
      * <p>
      * Only the MCP prompts and tools are cached. The agents and local tools are already held in memory,
      * and the agents are read live so that one added to or removed from LiteLLM is offered or withdrawn
-     * as soon as the registry refreshes, not when the cached catalog expires. The GitHub agent is left out: only
-     * the decision model chooses it (GithubRoute).
+     * as soon as the registry refreshes, not when the cached catalog expires. An expert may be left
+     * out, because only the router chooses it ({@link ExpertRoute#offeredAsCommand}).
      * <p>
      * Of all these only the ones named in {@code solesonic.llm.slash-commands.names} exist, to be listed or run.
      */
@@ -202,7 +209,7 @@ public class SlashCommandService {
                 .map(A2AAgentRegistry::asSlashCommands)
                 .orElse(List.of())
                 .stream()
-                .filter(slashCommand -> !githubAgentName.equals(slashCommand.command()))
+                .filter(slashCommand -> !notOffered.contains(slashCommand.command()))
                 .toList();
 
         return ListUtils.union(

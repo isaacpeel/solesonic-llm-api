@@ -1,4 +1,4 @@
-package com.solesonic.service.prompt;
+package com.solesonic.service.routing;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;

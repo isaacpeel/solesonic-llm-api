@@ -21,7 +21,7 @@ import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.repository.session.SessionInviteRepository;
 import com.solesonic.repository.session.SessionParticipantRepository;
 import com.solesonic.repository.session.SharedSessionRepository;
-import com.solesonic.service.a2a.A2AStickyAgentService;
+import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.ChatService;
 import com.solesonic.service.redis.TurnOutcome;
@@ -92,7 +92,7 @@ class SharedSessionServiceTest {
     private UserProfileService userProfileService;
 
     @Mock
-    private A2AStickyAgentService a2aStickyAgentService;
+    private OpenTasks openTasks;
 
     @Mock
     private RedisStreamService redisStreamService;
@@ -113,7 +113,7 @@ class SharedSessionServiceTest {
     @BeforeEach
     void setUp() {
         sharedSessionService = new SharedSessionService(sharedSessionRepository, sessionParticipantRepository, sessionInviteRepository,
-                chatRepository, chatService, chatMessageService, userProfileService, a2aStickyAgentService, redisStreamService,
+                chatRepository, chatService, chatMessageService, userProfileService, openTasks, redisStreamService,
                 sessionRunLock, CONVERSATION_SETTINGS, chatModelSelection, userAvatarService, Clock.fixed(NOW.toInstant(), NOW.getZone()));
 
         sharedSession = session(SessionStatus.ACTIVE);
@@ -123,7 +123,7 @@ class SharedSessionServiceTest {
         when(sharedSessionRepository.save(any(SharedSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(sessionParticipantRepository.findBySessionIdOrderBySeatAsc(SESSION_ID)).thenReturn(participants);
         when(userProfileService.usernames(any())).thenReturn(Map.of());
-        when(a2aStickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.forget(CHAT_ID)).thenReturn(Mono.empty());
         when(redisStreamService.publish(any(), any(), anyString(), any())).thenReturn(Mono.just(RecordId.of("1-0")));
     }
 
@@ -289,7 +289,7 @@ class SharedSessionServiceTest {
         assertThat(participants.get(0).hasLeft()).isFalse();
         assertThat(sharedSession.getStatus()).isEqualTo(SessionStatus.ACTIVE);
         verify(sessionInviteRepository, never()).cancelPendingForSession(any(), any());
-        verify(a2aStickyAgentService, never()).deactivateTask(any());
+        verify(openTasks, never()).forget(any());
         verify(redisStreamService).publish(eq(CHAT_ID), eq(ALEX), eq("CUSTOM"), any());
         verify(chatService, never()).deleteSharedChat(any());
     }
@@ -303,7 +303,7 @@ class SharedSessionServiceTest {
         assertThat(participants.getFirst().hasLeft()).isTrue();
         assertThat(sharedSession.getStatus()).isEqualTo(SessionStatus.CLOSED);
         verify(sessionInviteRepository).cancelPendingForSession(SESSION_ID, NOW);
-        verify(a2aStickyAgentService, never()).deactivateTask(any());
+        verify(openTasks, never()).forget(any());
         verify(redisStreamService).publish(eq(CHAT_ID), eq(ALEX), eq("CUSTOM"), any());
         verify(chatService, never()).deleteSharedChat(any());
     }
@@ -328,10 +328,10 @@ class SharedSessionServiceTest {
     }
 
     @Test
-    void anAgentSessionStillEndsItsStickyTaskWhenLeft() {
+    void anAgentSessionStillEndsItsOpenTaskWhenLeft() {
         sharedSessionService.leave(SESSION_ID, SAM);
 
-        verify(a2aStickyAgentService).deactivateTask(CHAT_ID);
+        verify(openTasks).forget(CHAT_ID);
         verify(sessionInviteRepository, never()).cancelPendingForSession(any(), any());
     }
 

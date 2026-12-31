@@ -62,6 +62,7 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
@@ -75,6 +76,7 @@ import static org.mockito.Mockito.when;
 class A2AAgentServiceTest {
 
     private static final UUID CHAT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private static final String AGENT = "network";
     private static final UUID ELICITATION_ID = UUID.fromString("00000000-0000-0000-0000-000000000002");
     private static final Duration AGENT_TIMEOUT = Duration.ofSeconds(5);
     private static final DataSize MAX_SOUND = DataSize.ofKilobytes(1);
@@ -95,7 +97,7 @@ class A2AAgentServiceTest {
     private com.solesonic.service.user.UserPreferencesService userPreferencesService;
 
     @Mock
-    private A2AStickyAgentService stickyAgentService;
+    private OpenTasks openTasks;
 
     @Mock
     private ChatMessageService chatMessageService;
@@ -118,7 +120,7 @@ class A2AAgentServiceTest {
                 new A2AClientProperties.Litellm("http://litellm:4000", "sk-izzybot"),
                 new A2AClientProperties.Sound(MAX_SOUND, Duration.ofDays(7)));
 
-        agentService = new A2AAgentService(agentRegistry, notificationService, stickyAgentService, chatMessageService, elicitationService, jsonMapper, properties,
+        agentService = new A2AAgentService(agentRegistry, notificationService, openTasks, chatMessageService, elicitationService, jsonMapper, properties,
                 soundService, pendingMessageMetadata, chatRepository, userPreferencesService,
                 new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP),
                 new com.solesonic.identity.AgentIdentityService(null, "off"),
@@ -145,7 +147,7 @@ class A2AAgentServiceTest {
      */
     private Flux<String> turnOf(Consumer<A2AAgentService.DelegatedTurn> script) {
         return Flux.create(sink -> {
-            A2AAgentService.DelegatedTurn turn = agentService.turn(CHAT_ID, sink);
+            A2AAgentService.DelegatedTurn turn = agentService.turn(CHAT_ID, AGENT, sink);
             sink.onDispose(turn::dispose);
             script.accept(turn);
         });
@@ -226,20 +228,19 @@ class A2AAgentServiceTest {
     }
 
     private void promptIsRaised(Mono<McpSchema.ElicitResult> answer) {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-3")).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-3")).thenReturn(Mono.empty());
         when(elicitationService.prepareElicitation(CHAT_ID)).thenReturn(new ElicitationService.ElicitationHandle(ELICITATION_ID));
         when(elicitationService.awaitResultAsync(CHAT_ID, ELICITATION_ID)).thenReturn(answer);
     }
 
     /**
-     * The sticky key outlives the registry: a chat attached to an agent that is gone after a restart is
-     * released and told why, once, instead of failing every message.
+     * An open task outlives the registry: a chat that waits on an agent that is gone after a restart is told why, once, instead of
+     * failing every message.
      */
     @Test
-    void anUnknownStickyAgentIsReleasedAndTheTurnFailsWithAMessageForTheUser() {
+    void theTaskOfAnUnknownAgentIsClosedAndTheTurnFailsWithAMessageForTheUser() {
         when(agentRegistry.agent("network")).thenReturn(Optional.empty());
-        when(stickyAgentService.deactivate(CHAT_ID)).thenReturn(Mono.empty());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(agentService.delegate(CHAT_ID, "network", "and yesterday?"))
                 .expectErrorSatisfies(error -> assertThat(error)
@@ -247,23 +248,46 @@ class A2AAgentServiceTest {
                         .hasMessage("The network agent is not available right now. Send your message again to continue without it."))
                 .verify();
 
-        verify(stickyAgentService).deactivate(CHAT_ID);
-        verify(stickyAgentService).deactivateTask(CHAT_ID);
-        verify(stickyAgentService, never()).getActiveTaskId(any());
+        verify(openTasks).close(CHAT_ID, AGENT);
     }
 
     @Test
-    void anUnknownAgentStillFailsWithTheUsersMessageWhenTheReleaseFails() {
+    void anUnknownAgentStillFailsWithTheUsersMessageWhenItsTaskCannotBeClosed() {
         when(agentRegistry.agent("network")).thenReturn(Optional.empty());
-        AtomicBoolean taskReleased = new AtomicBoolean();
-        when(stickyAgentService.deactivate(CHAT_ID)).thenReturn(Mono.error(new IllegalStateException("redis down")));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.fromRunnable(() -> taskReleased.set(true)));
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.error(new IllegalStateException("redis down")));
 
         StepVerifier.create(agentService.delegate(CHAT_ID, "network", "and yesterday?"))
                 .expectError(A2AAgentUnavailableException.class)
                 .verify();
+    }
 
-        assertThat(taskReleased).isTrue();
+    /** An interview's question in plain words: it is shown, and the task waits for the answer. */
+    @Test
+    void aQuestionInPlainWordsIsShownAndKeepsTheTaskOpen() {
+        when(openTasks.open(CHAT_ID, AGENT, "task-1")).thenReturn(Mono.empty());
+
+        StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
+                        new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, agentMessage("Who is it for?"), null), "context-1", null)))))
+                .expectNext("Who is it for?")
+                .verifyComplete();
+
+        assertThat(savedReply().getMessage()).isEqualTo("Who is it for?");
+        verify(openTasks).open(CHAT_ID, AGENT, "task-1");
+    }
+
+    /** The message was about something else: the task was open before, and stays so without a new day to live. */
+    @Test
+    void aMessageHandedBackLeavesTheOpenTaskAsItWas() {
+        Artifact release = Artifact.builder().artifactId("handoff").name("handoff")
+                .parts(List.of(new DataPart(Map.of("handoff", Map.of("action", "release"))))).build();
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, update(new TaskArtifactUpdateEvent("task-1", release, "context-1", false, true, null)));
+                    agentService.handleEvent(turn, status("task-1", TaskState.TASK_STATE_INPUT_REQUIRED));
+                }))
+                .verifyComplete();
+
+        verifyNoInteractions(openTasks);
     }
 
     @Test
@@ -271,7 +295,7 @@ class A2AAgentServiceTest {
         Flux<String> turn = agentService.delegate(CHAT_ID, "network", "and yesterday?");
 
         assertThat(turn).isNotNull();
-        verifyNoInteractions(agentRegistry, stickyAgentService);
+        verifyNoInteractions(agentRegistry, openTasks);
     }
 
     @Test
@@ -296,7 +320,7 @@ class A2AAgentServiceTest {
         AtomicReference<Map<String, Object>> pendingBeforeReply = new AtomicReference<>();
         when(soundService.cue(any())).thenReturn(CUE);
         when(soundService.store(eq(CUE.soundId()), any())).thenReturn(store.asMono());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, sound("task-1"));
@@ -321,7 +345,7 @@ class A2AAgentServiceTest {
     void aSoundRepeatedInTheTaskSnapshotIsCuedOnce() {
         when(soundService.cue(any())).thenReturn(CUE);
         when(soundService.store(any(), any())).thenReturn(Mono.empty());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, sound("task-1"));
@@ -340,7 +364,7 @@ class A2AAgentServiceTest {
     void aSoundOnlyInTheTaskSnapshotIsCued() {
         when(soundService.cue(any())).thenReturn(CUE);
         when(soundService.store(any(), any())).thenReturn(Mono.empty());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(task("task-1",
                         TaskState.TASK_STATE_COMPLETED, List.of(soundArtifact(), artifact("Welcome!")))))))
@@ -355,7 +379,7 @@ class A2AAgentServiceTest {
     void onlyTheTurnsFirstSoundIsCuedOrStored() {
         when(soundService.cue(any())).thenReturn(CUE);
         when(soundService.store(any(), any())).thenReturn(Mono.empty());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
         Artifact second = Artifact.builder(soundArtifact()).artifactId("sound-2").build();
 
         StepVerifier.create(turnOf(turn -> {
@@ -373,7 +397,7 @@ class A2AAgentServiceTest {
 
     @Test
     void aSoundAfterTheReplyHasStartedIsNeitherCuedNorStored() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, text("task-1", "Welcome!"));
@@ -391,7 +415,7 @@ class A2AAgentServiceTest {
     void aSoundThatCannotBeStoredDoesNotFailTheTurn() {
         when(soundService.cue(any())).thenReturn(CUE);
         when(soundService.store(any(), any())).thenReturn(Mono.error(new IllegalStateException("redis down")));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, sound("task-1"));
@@ -404,7 +428,7 @@ class A2AAgentServiceTest {
 
     @Test
     void anAudioFileOverTheLimitIsNeitherCuedNorShown() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
         Artifact oversized = Artifact.builder()
                 .artifactId("sound-2")
                 .name("sound")
@@ -423,7 +447,7 @@ class A2AAgentServiceTest {
 
     @Test
     void aCompletedReplyIsSavedToHistoryAsOneAssistantMessage() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
@@ -456,7 +480,7 @@ class A2AAgentServiceTest {
 
     @Test
     void theModelCallsAnAgentReportsOnItsFinalStatusAreSavedWithTheReply() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, text("task-1", "Boston leads the East."));
@@ -478,7 +502,7 @@ class A2AAgentServiceTest {
 
     @Test
     void theModelCallsOnAFinishedTaskSnapshotAreSavedWithTheReply() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
         Task finished = Task.builder()
                 .id("task-1")
                 .contextId("context-1")
@@ -496,7 +520,7 @@ class A2AAgentServiceTest {
 
     @Test
     void aReplyWhoseAgentReportedNothingReadableIsSavedWithoutAccounting() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
         Map<String, Object> unreadable = Map.of("solesonic/responseMetadata", Map.of("calls", "not a list"));
 
         StepVerifier.create(turnOf(turn -> {
@@ -515,8 +539,6 @@ class A2AAgentServiceTest {
 
     @Test
     void aFailedReplyIsNotSaved() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
-
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, text("task-1", "partial"));
                     agentService.handleEvent(turn, status("task-1", TaskState.TASK_STATE_FAILED));
@@ -526,11 +548,13 @@ class A2AAgentServiceTest {
                 .verify();
 
         verifyNoInteractions(chatMessageService);
+        //The agent still has the conversation, so the answer to its last question goes back to it.
+        verifyNoInteractions(openTasks);
     }
 
     @Test
     void aReplyOfProgressOnlyIsNotSaved() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> {
                     agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-1",
@@ -573,19 +597,19 @@ class A2AAgentServiceTest {
 
     @Test
     void terminalTaskEventEmitsItsArtifactsClearsTheTaskAndCompletes() {
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn,
                         new TaskEvent(task("task-1", TaskState.TASK_STATE_COMPLETED, List.of(artifact("final")))))))
                 .expectNext("final")
                 .verifyComplete();
 
-        verify(stickyAgentService).deactivateTask(CHAT_ID);
+        verify(openTasks).close(CHAT_ID, AGENT);
     }
 
     @Test
     void inputRequiredTaskEventStoresTheTaskIdAndCompletes() {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-1")).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-1")).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn,
                         new TaskEvent(task("task-1", TaskState.TASK_STATE_INPUT_REQUIRED,
@@ -593,13 +617,13 @@ class A2AAgentServiceTest {
                 .expectNext("What is the title?")
                 .verifyComplete();
 
-        verify(stickyAgentService).activateTask(CHAT_ID, "task-1");
+        verify(openTasks).open(CHAT_ID, AGENT, "task-1");
         verifyNoInteractions(elicitationService);
     }
 
     @Test
     void inputRequiredStatusUpdateEmitsTheQuestionStoresTheTaskIdAndCompletes() {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-2")).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-2")).thenReturn(Mono.empty());
 
         StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, update(new TaskStatusUpdateEvent("task-2",
                         new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, agentMessage("What priority?"), null),
@@ -607,7 +631,7 @@ class A2AAgentServiceTest {
                 .expectNext("What priority?")
                 .verifyComplete();
 
-        verify(stickyAgentService).activateTask(CHAT_ID, "task-2");
+        verify(openTasks).open(CHAT_ID, AGENT, "task-2");
         verifyNoInteractions(elicitationService);
     }
 
@@ -636,13 +660,13 @@ class A2AAgentServiceTest {
         assertThat(raised.getValue()).isEqualTo(ElicitationEvent.form(CHAT_ID, ELICITATION_ID, "Alex, play or pass?",
                 requestedSchema(), Map.of("feud/prompt", "play_or_pass")));
         assertThat(savedReplies()).containsExactly("Face-off!");
-        verify(stickyAgentService).activateTask(CHAT_ID, "task-3");
+        verify(openTasks).open(CHAT_ID, AGENT, "task-3");
     }
 
     @Test
     void anAcceptedAnswerContinuesTheTaskAndItsReplyStreamsIntoTheSameTurn() {
         promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("choice", "play"))));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         List<Message> sent = new ArrayList<>();
 
@@ -683,7 +707,7 @@ class A2AAgentServiceTest {
     @Test
     void theFirstStreamEndingWhenTheAnswerIsSentDoesNotEndTheTurn() {
         promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("decision", "approve"))));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         List<Message> sent = new ArrayList<>();
 
@@ -720,7 +744,7 @@ class A2AAgentServiceTest {
     @Test
     void aContinuedTasksSnapshotDoesNotShowTheReplyFromBeforeThePromptAgain() {
         promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("choice", "play"))));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         Artifact beforePrompt = Artifact.builder().artifactId("reply-1").parts(new TextPart("Face-off! ")).build();
         Artifact afterPrompt = Artifact.builder().artifactId("reply-2").parts(new TextPart("Alex plays.")).build();
@@ -751,7 +775,7 @@ class A2AAgentServiceTest {
     @Test
     void aReplyReplacedUnderTheSameArtifactIdIsShown() {
         promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("choice", "play"))));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         List<Message> sent = new ArrayList<>();
 
@@ -773,7 +797,7 @@ class A2AAgentServiceTest {
     }
 
     /**
-     * Nothing is sent: the task stays waiting and sticky, so the user's next typed message continues it.
+     * Nothing is sent: the task stays open, so the user's next typed message continues it.
      */
     @Test
     void aDeclinedPromptEndsTheTurnAndSendsNothing() {
@@ -788,8 +812,8 @@ class A2AAgentServiceTest {
                 .verifyComplete();
 
         assertThat(sent).hasSize(1);
-        verify(stickyAgentService).activateTask(CHAT_ID, "task-3");
-        verify(stickyAgentService, never()).deactivateTask(any());
+        verify(openTasks).open(CHAT_ID, AGENT, "task-3");
+        verify(openTasks, never()).close(any(), anyString());
     }
 
     @Test
@@ -833,7 +857,7 @@ class A2AAgentServiceTest {
      */
     @Test
     void aPromptThatCannotBeRaisedEndsTheTurnNormally() {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-3")).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-3")).thenReturn(Mono.empty());
         when(elicitationService.prepareElicitation(CHAT_ID)).thenReturn(new ElicitationService.ElicitationHandle(ELICITATION_ID));
         doThrow(new IllegalStateException("unwritable")).when(elicitationService)
                 .emitElicitation(eq(CHAT_ID), eq(ELICITATION_ID), any(ElicitationEvent.class));
@@ -898,8 +922,8 @@ class A2AAgentServiceTest {
      */
     @Test
     void eventsAfterACancelAreIgnored() {
-        when(stickyAgentService.activateTask(CHAT_ID, "task-3")).thenReturn(Mono.empty());
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.open(CHAT_ID, AGENT, "task-3")).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         AtomicReference<A2AAgentService.DelegatedTurn> cancelled = new AtomicReference<>();
 
@@ -1013,7 +1037,7 @@ class A2AAgentServiceTest {
     @Test
     void anAcceptedAnswerCarriesTheCallersMetadataAgain() {
         promptIsRaised(Mono.just(new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of("choice", "play"))));
-        when(stickyAgentService.deactivateTask(CHAT_ID)).thenReturn(Mono.empty());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
         Map<String, Object> callerMetadata = Map.of(A2AAgentService.USER_ID_METADATA_KEY, UUID.randomUUID().toString());
         List<Message> sent = new ArrayList<>();
