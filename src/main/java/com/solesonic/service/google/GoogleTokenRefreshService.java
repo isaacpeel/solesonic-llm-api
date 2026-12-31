@@ -96,6 +96,8 @@ public class GoogleTokenRefreshService {
         return GoogleAccessToken.from(refreshed)
                 .userId(googleAccessToken.userId())
                 .refreshToken(StringUtils.defaultIfEmpty(refreshed.refreshToken(), refreshToken))
+                //What was granted decides which tools are offered (GoogleAccess), so it is kept if Google leaves it out.
+                .scope(StringUtils.defaultIfEmpty(refreshed.scope(), googleAccessToken.scope()))
                 .created(now)
                 .updated(now)
                 .build();

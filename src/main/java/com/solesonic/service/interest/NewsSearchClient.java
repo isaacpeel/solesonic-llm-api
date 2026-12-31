@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 public class NewsSearchClient {
     private static final Logger log = LoggerFactory.getLogger(NewsSearchClient.class);
 
+    static final String WEB_SEARCH = "web_search";
     static final String WEB_SEARCH_NEWS = "web_search_news";
     static final String WEB_EXTRACT_CONTENT = "web_extract_content";
 
@@ -49,8 +50,19 @@ public class NewsSearchClient {
         arguments.put("maxResults", maxResults);
         arguments.put("timeRange", timeRange);
 
-        String text = call(WEB_SEARCH_NEWS, arguments);
+        return results(call(WEB_SEARCH_NEWS, arguments));
+    }
 
+    /**
+     * A general web search, for a scheduled action.
+     *
+     * @throws NewsSearchException when the search did not answer
+     */
+    public List<SearchResult> searchWeb(String query, int maxResults) {
+        return results(call(WEB_SEARCH, Map.of("query", query, "maxResults", maxResults)));
+    }
+
+    private List<SearchResult> results(String text) {
         try {
             SearchResponse searchResponse = jsonMapper.readValue(text, SearchResponse.class);
 

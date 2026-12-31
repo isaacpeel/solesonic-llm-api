@@ -25,9 +25,13 @@ public class LocalToolRegistry {
 
     /**
      * Tools only the model calls, never offered as slash commands: {@code ask_experts} has {@code /experts}, the
-     * orchestrator's own agent command, for the user.
+     * orchestrator's own agent command, for the user, and scheduling, the calendar and tasks are asked for in words.
      */
-    static final java.util.Set<String> MODEL_ONLY_TOOLS = java.util.Set.of(ExpertsTool.ASK_EXPERTS);
+    static final java.util.Set<String> MODEL_ONLY_TOOLS = java.util.stream.Stream.of(
+                    java.util.Set.of(ExpertsTool.ASK_EXPERTS, ScheduledActionTools.SCHEDULE_ACTION, ScheduledActionTools.LIST_SCHEDULED_ACTIONS,
+                            ScheduledActionTools.DELETE_SCHEDULED_ACTION),
+                    GoogleCalendarTools.NAMES, GoogleTasksTools.NAMES)
+            .flatMap(java.util.Set::stream).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final Map<String, ToolCallback> toolCallbacksByName = new LinkedHashMap<>();
 

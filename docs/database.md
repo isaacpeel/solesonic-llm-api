@@ -319,6 +319,13 @@ Load-bearing details:
   unaware of these fields would switch notifications off.
 - **No foreign key to a user table**, as elsewhere in the schema.
 
+### Scheduled actions — one table (V3_67)
+
+`scheduled_action` holds a user's reminders and scheduled prompts: `kind`, `title`, `instructions`, `starts_at` (local time in the
+user's zone, so it has no offset), `repeats`, `status`, `web_allowed`, `gmail_allowed`, `next_run_at`, `last_run_at`, `last_chat_id`,
+`failures`. A running prompt holds a lease by having its `next_run_at` moved 30 minutes on; a result whose lease no longer matches is
+dropped. A one-time action's row is deleted with the delivery of its chat. `V3_67` also adds `push_preference.scheduled_actions`.
+
 ### Interest agents — five tables (V3_37)
 
 | Table | Holds |

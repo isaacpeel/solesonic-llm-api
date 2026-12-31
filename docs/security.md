@@ -482,6 +482,30 @@ of those is a boundary:
   every push it receives; a push cannot be dropped on arrival. A presence failure counts as "not
   watching" — an extra push beats a missing one.
 
+## Google Calendar and Tasks
+
+The chat model has tools for the user's main calendar and their Google Tasks, in this service (`GoogleCalendarTools`, `GoogleTasksTools`).
+
+- **Offered only on the scope the user granted**, and never in a shared conversation.
+- **Every write is approved on a card** (`ApprovalCards`). For a change or removal the card shows the event or task as Google has it now,
+  not as the model described it.
+- **Nobody else is contacted.** Guests can't be added, and Google is told to send no updates to those on an event.
+- **Events and tasks are untrusted data**, since anyone can send an invitation: they reach the model quoted.
+- **Scheduled actions can only list them.**
+
+## Scheduled Actions
+
+A scheduled prompt runs with nobody there and may read the user's email, so:
+
+- **The user approves it first**, on a card with its full text and schedule. The owner is the chat turn's user, never a tool argument.
+- **It can only read.** A run has web search, page reading and Gmail, calendar and task reading, and no tool that sends or changes anything.
+- **No user token is stored.** Web search uses the application's client credentials, as news runs do. Gmail is read inside this service
+  (`GmailReader`) on the Google grant already stored for the user. Roles are recorded when the action is saved, because a run has none:
+  a role taken away later applies the next time the action is saved.
+- **Emails and pages are untrusted data.** They reach the model quoted (`PromptQuoting`). A run can open only pages its search returned
+  or the request names, so an email can't have its contents sent out in an address, and the answer is stripped of images and raw links.
+- **An account Keycloak has removed or disabled** has its actions paused by the user lifecycle sweep.
+
 ## Interest Agents
 
 Discovery reads a user's memories and offers a news agent; an accepted agent reads the web on the

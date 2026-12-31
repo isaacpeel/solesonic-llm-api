@@ -172,6 +172,7 @@ public class PushNotificationService {
             case PushEvent.InterestOffered _ -> preferences.interestOffers();
             case PushEvent.InterestUpdated _ -> preferences.interestUpdates();
             case PushEvent.AgentUpdated _ -> preferences.jobUpdates();
+            case PushEvent.ScheduledActionRan _ -> preferences.scheduledActions();
             case PushEvent.SessionInvited _ -> preferences.sessionInvites();
             case PushEvent.SessionTurn _, PushEvent.SessionStarted _, PushEvent.SharedChatMessage _ -> preferences.sessionTurns();
         };
@@ -188,7 +189,8 @@ public class PushNotificationService {
             case PushEvent.ElicitationWaiting elicitationWaiting -> elicitationWaiting.reminder()
                     ? Mono.just(false)
                     : pushPresenceService.isWatching(userId, elicitationWaiting.chatId());
-            case PushEvent.InterestOffered _, PushEvent.InterestUpdated _, PushEvent.AgentUpdated _, PushEvent.SessionInvited _ ->
+            case PushEvent.InterestOffered _, PushEvent.InterestUpdated _, PushEvent.AgentUpdated _, PushEvent.SessionInvited _,
+                 PushEvent.ScheduledActionRan _ ->
                     Mono.just(false);
             case PushEvent.SessionTurn sessionTurn -> pushPresenceService.isWatching(userId, sessionTurn.chatId());
             case PushEvent.SessionStarted sessionStarted -> pushPresenceService.isWatching(userId, sessionStarted.chatId());
@@ -223,6 +225,7 @@ public class PushNotificationService {
                     new PushDeliveryOptions(SESSION_TIME_TO_LIVE, PushUrgency.HIGH, topic(sessionStarted.sessionId()));
             case PushEvent.SharedChatMessage sharedChatMessage ->
                     new PushDeliveryOptions(SESSION_TIME_TO_LIVE, PushUrgency.NORMAL, topic(sharedChatMessage.sessionId()));
+            case PushEvent.ScheduledActionRan ran -> new PushDeliveryOptions(TURN_TIME_TO_LIVE, PushUrgency.HIGH, topic(ran.chatId()));
             case PushEvent.VideoReady videoReady -> new PushDeliveryOptions(TURN_TIME_TO_LIVE, PushUrgency.HIGH, topic(videoReady.videoId()));
             case PushEvent.Model3dReady model3dReady -> new PushDeliveryOptions(TURN_TIME_TO_LIVE, PushUrgency.HIGH, topic(model3dReady.modelId()));
         };

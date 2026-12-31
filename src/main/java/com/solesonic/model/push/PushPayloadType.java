@@ -19,5 +19,7 @@ public enum PushPayloadType {
     SHARED_CHAT_MESSAGE,
     VIDEO_READY,
     MODEL_3D_READY,
+    REMINDER,
+    SCHEDULED_ACTION,
     TEST
 }

@@ -16,8 +16,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
+import static com.solesonic.config.google.GoogleConstants.GMAIL_READER_WEB_CLIENT;
 import static com.solesonic.config.google.GoogleConstants.GOOGLE_API_WEB_CLIENT;
 import static com.solesonic.config.google.GoogleConstants.GOOGLE_AUTH_WEB_CLIENT;
+import static com.solesonic.config.google.GoogleConstants.GOOGLE_USER_API_WEB_CLIENT;
 
 /**
  * The two clients Google needs: one for the OAuth2 endpoints, one for Gmail itself.
@@ -29,6 +31,9 @@ import static com.solesonic.config.google.GoogleConstants.GOOGLE_AUTH_WEB_CLIENT
  */
 @Configuration
 public class GoogleClientConfig {
+
+    /** A long newsletter is well over the default 256 KB. */
+    private static final int GMAIL_MESSAGE_BYTES = 10 * 1024 * 1024;
 
     @Value("${google.oauth.base-uri}")
     private String googleOauthBaseUri;
@@ -75,6 +80,30 @@ public class GoogleClientConfig {
                 .filter(googleRequestAuthorizationFilter)
                 .filter((request, next) -> next.exchange(request)
                         .flatMap(this::handleResponse))
+                .build();
+    }
+
+    @Bean
+    @Qualifier(GMAIL_READER_WEB_CLIENT)
+    public WebClient gmailReaderWebClient(JsonMapper jsonMapper) {
+        return WebClient.builder()
+                .baseUrl(googleApiUri)
+                .codecs(configurer -> {
+                    configurer.defaultCodecs().maxInMemorySize(GMAIL_MESSAGE_BYTES);
+                    configurer.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(jsonMapper));
+                })
+                .build();
+    }
+
+    @Bean
+    @Qualifier(GOOGLE_USER_API_WEB_CLIENT)
+    public WebClient googleUserApiWebClient(JsonMapper jsonMapper) {
+        return WebClient.builder()
+                .codecs(configurer -> {
+                    configurer.defaultCodecs().maxInMemorySize(GMAIL_MESSAGE_BYTES);
+                    configurer.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(jsonMapper));
+                    configurer.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(jsonMapper));
+                })
                 .build();
     }
 

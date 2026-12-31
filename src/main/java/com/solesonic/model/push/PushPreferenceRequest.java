@@ -11,5 +11,6 @@ public record PushPreferenceRequest(Boolean turnComplete,
                                     Boolean interestUpdates,
                                     Boolean sessionInvites,
                                     Boolean sessionTurns,
-                                    Boolean jobUpdates) {
+                                    Boolean jobUpdates,
+                                    Boolean scheduledActions) {
 }

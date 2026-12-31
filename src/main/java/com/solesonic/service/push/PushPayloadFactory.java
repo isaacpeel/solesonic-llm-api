@@ -35,6 +35,8 @@ public class PushPayloadFactory {
     private static final String SESSION_TURN_BODY = "It's your turn";
     private static final String SESSION_STARTED_BODY = "Your shared session has started";
     private static final String SHARED_CHAT_MESSAGE_BODY = "New message in a shared chat";
+    private static final String REMINDER_BODY = "You have a reminder";
+    private static final String SCHEDULED_ACTION_BODY = "A scheduled action has run";
     private static final String TEST_BODY = "Notifications are working";
     private static final String TEST_URL = "/settings/notifications";
     private static final String TEST_TAG = "test";
@@ -61,6 +63,9 @@ public class PushPayloadFactory {
                     payload(PushPayloadType.VIDEO_READY, VIDEO_READY_BODY, chatUrl(videoReady.chatId()), chatTag(videoReady.chatId()));
             case PushEvent.Model3dReady model3dReady ->
                     payload(PushPayloadType.MODEL_3D_READY, MODEL_3D_READY_BODY, chatUrl(model3dReady.chatId()), chatTag(model3dReady.chatId()));
+            case PushEvent.ScheduledActionRan ran ->
+                    payload(ran.reminder() ? PushPayloadType.REMINDER : PushPayloadType.SCHEDULED_ACTION,
+                            ran.reminder() ? REMINDER_BODY : SCHEDULED_ACTION_BODY, chatUrl(ran.chatId()), chatTag(ran.chatId()));
             case PushEvent.TurnFailed turnFailed ->
                     payload(PushPayloadType.TURN_FAILED, TURN_FAILED_BODY, chatUrl(turnFailed.chatId()), chatTag(turnFailed.chatId()));
             case PushEvent.ElicitationWaiting elicitationWaiting ->

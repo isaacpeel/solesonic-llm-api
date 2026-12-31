@@ -2700,7 +2700,8 @@ preferences and presence.
   clients that send only the first two, and a client that does not know about them must not switch
   them off by leaving them out.
 - `jobUpdates` (job alerts from the jobs agent, `AGENT_UPDATE` pushes) follows the same rule: optional,
-  absent means unchanged, `true` when nothing is stored.
+  absent means unchanged, `true` when nothing is stored. So does `scheduledActions` (`REMINDER` and
+  `SCHEDULED_ACTION` pushes).
 - Deliberately not part of `UserPreferences`: that endpoint is a full replace, and a client that does
   not send these fields would silently switch notifications off.
 
@@ -2728,6 +2729,8 @@ What the service worker receives after decryption:
 | `INTEREST_OFFER` | `I can keep you posted on something you're interested in` | `/interests/offers/<offerId>` | `interest-offer:<offerId>` |
 | `INTEREST_UPDATE` | `There's news on one of your interests` | `/chat/<chatId>` | `interest:<agentId>` |
 | `AGENT_UPDATE` | `There are new job matches` (agent `jobs`), else `An agent has an update for you` | `/chat/<chatId>` | `chat:<chatId>` |
+| `REMINDER` | `You have a reminder` | `/chat/<chatId>` | `chat:<chatId>` |
+| `SCHEDULED_ACTION` | `A scheduled action has run` | `/chat/<chatId>` | `chat:<chatId>` |
 | `TEST` | `Notifications are working` | `/settings/notifications` | `test` |
 
 - `url` is always a same-origin path.
@@ -2800,6 +2803,33 @@ have it pushed, the way a news interest does. It is never called with a user's t
 Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the update's content.
 
 ---
+
+## Scheduled Actions
+
+Reminders and prompts that run later. They are created in chat, by the model's `schedule_action` tool; `list_scheduled_actions` and
+`delete_scheduled_action` are its other two. A prompt is saved only once the user approves its card; a reminder is saved at once.
+None of the three is offered in a shared conversation.
+
+```
+ScheduledActionSummary       { id, kind: REMINDER|PROMPT, title, instructions, startsAt, repeats: ONCE|DAILY|WEEKDAYS|WEEKLY|MONTHLY,
+                               status: ACTIVE|PAUSED, nextRunAt, lastRunAt|null, lastChatId|null }
+ScheduledActionUpdateRequest { title?, instructions?, startsAt?, repeats?, status? }       -- absent = unchanged
+```
+
+`startsAt` is a local time in the user's own zone, without an offset (`2027-01-15T07:00`).
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/users/{userId}/scheduled-actions` | The user's actions, next run first |
+| `PATCH` | `/users/{userId}/scheduled-actions/{actionId}` | Changes it. A new time or repeat, or resuming, works out the next run again |
+| `DELETE` | `/users/{userId}/scheduled-actions/{actionId}` | `204`. The chats it made stay |
+
+- Each run writes a new chat and pushes. A one-time action is deleted once it has run.
+- A prompt runs on the memory model with the user's own key. It can search the web and read the user's Gmail, each only if their roles
+  allowed it when the action was last saved, and Gmail only while Google is connected. It can list their Google Calendar and Tasks if they
+  granted those. It can't ask the experts or use Jira or GitHub.
+- A failed prompt is tried 3 times, 5 minutes apart. Then a chat says so, and the next run stands.
+- Errors: `404 ACTION_NOT_FOUND`, `400 INVALID_ACTION`, `409 ACTION_LIMIT_REACHED` (50 per user).
 
 ## Interest Agents
 

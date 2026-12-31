@@ -20,7 +20,8 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         PushEvent.SessionStarted,
         PushEvent.SharedChatMessage,
         PushEvent.VideoReady,
-        PushEvent.Model3dReady {
+        PushEvent.Model3dReady,
+        PushEvent.ScheduledActionRan {
 
     /**
      * What a log line names: the chat for an event about one, the offer for an offer, which has none.
@@ -207,6 +208,21 @@ public sealed interface PushEvent permits PushEvent.TurnFinished,
         @Override
         public String dedupeKey() {
             return "model3d:" + modelId;
+        }
+    }
+
+    /**
+     * A scheduled action wrote {@code chatId}: a reminder that is due, or the result of a prompt.
+     */
+    record ScheduledActionRan(UUID chatId, boolean reminder) implements PushEvent {
+        @Override
+        public UUID subjectId() {
+            return chatId;
+        }
+
+        @Override
+        public String dedupeKey() {
+            return "scheduled-action:" + chatId;
         }
     }
 }

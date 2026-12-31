@@ -38,6 +38,19 @@ class PushPayloadFactoryTest {
     }
 
     @Test
+    void aReminderAndAScheduledActionSayNothingOfTheirContent() {
+        String expected = """
+                {"version":1,"type":"%s","title":"Izzy","body":"%s",
+                 "url":"/chat/0f8fad5b-d9cb-469f-a165-70867728950e","tag":"chat:0f8fad5b-d9cb-469f-a165-70867728950e",
+                 "timestamp":"2026-10-20T12:00:00Z"}
+                """;
+
+        assertPayload(pushPayloadFactory.forEvent(new PushEvent.ScheduledActionRan(CHAT_ID, true)), expected.formatted("REMINDER", "You have a reminder"));
+        assertPayload(pushPayloadFactory.forEvent(new PushEvent.ScheduledActionRan(CHAT_ID, false)),
+                expected.formatted("SCHEDULED_ACTION", "A scheduled action has run"));
+    }
+
+    @Test
     void aFinished3dModelOpensItsChat() {
         assertPayload(pushPayloadFactory.forEvent(new PushEvent.Model3dReady(CHAT_ID, UUID.randomUUID())), """
                 {"version":1,"type":"MODEL_3D_READY","title":"Izzy","body":"Your 3D model is ready",

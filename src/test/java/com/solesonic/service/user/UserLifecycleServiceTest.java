@@ -34,12 +34,15 @@ class UserLifecycleServiceTest {
     @Mock
     private UserProfileService userProfileService;
 
+    @Mock
+    private com.solesonic.service.scheduled.ScheduledActionService scheduledActionService;
+
     private UserLifecycleService userLifecycleService;
 
     @BeforeEach
     void setUp() {
         userLifecycleService = new UserLifecycleService(keycloakUserClient, userLifecycleRepository, userProfileService,
-                org.mockito.Mockito.mock(com.solesonic.service.identity.AgentDelegationService.class), 30, 24);
+                org.mockito.Mockito.mock(com.solesonic.service.identity.AgentDelegationService.class), scheduledActionService, 30, 24);
     }
 
     @Test
@@ -56,6 +59,9 @@ class UserLifecycleServiceTest {
         verify(userLifecycleRepository).recordRemoved(REMOVED_USER_ID);
         verify(userLifecycleRepository).recordRemoved(DISABLED_USER_ID);
         verify(userProfileService).forget(REMOVED_USER_ID);
+        verify(scheduledActionService).pauseAll(REMOVED_USER_ID);
+        verify(scheduledActionService).pauseAll(DISABLED_USER_ID);
+        verify(scheduledActionService, never()).pauseAll(ACTIVE_USER_ID);
         assertThat(run).isEqualTo(new UserLifecycleRun(true, 3, 2, 0, 0));
     }
 

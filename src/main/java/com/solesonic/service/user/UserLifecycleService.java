@@ -3,6 +3,7 @@ package com.solesonic.service.user;
 import com.solesonic.model.user.KeycloakAccount;
 import com.solesonic.repository.user.UserLifecycleRepository;
 import com.solesonic.service.identity.AgentDelegationService;
+import com.solesonic.service.scheduled.ScheduledActionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +31,7 @@ public class UserLifecycleService {
     private final UserLifecycleRepository userLifecycleRepository;
     private final UserProfileService userProfileService;
     private final AgentDelegationService agentDelegationService;
+    private final ScheduledActionService scheduledActionService;
     private final long dormantDays;
     private final long keycloakRecheckHours;
 
@@ -37,12 +39,14 @@ public class UserLifecycleService {
                                 UserLifecycleRepository userLifecycleRepository,
                                 UserProfileService userProfileService,
                                 AgentDelegationService agentDelegationService,
+                                ScheduledActionService scheduledActionService,
                                 @Value("${solesonic.user.lifecycle.dormant-days}") long dormantDays,
                                 @Value("${solesonic.user.lifecycle.keycloak-recheck-hours}") long keycloakRecheckHours) {
         this.keycloakUserClient = keycloakUserClient;
         this.userLifecycleRepository = userLifecycleRepository;
         this.userProfileService = userProfileService;
         this.agentDelegationService = agentDelegationService;
+        this.scheduledActionService = scheduledActionService;
         this.dormantDays = dormantDays;
         this.keycloakRecheckHours = keycloakRecheckHours;
     }
@@ -102,6 +106,7 @@ public class UserLifecycleService {
         userProfileService.forget(userId);
         //Agentic identity: an account Keycloak no longer has, or has disabled, keeps no agent acting for it.
         agentDelegationService.revokeAll(userId);
+        scheduledActionService.pauseAll(userId);
 
         return true;
     }

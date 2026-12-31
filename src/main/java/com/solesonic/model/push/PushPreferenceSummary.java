@@ -6,8 +6,9 @@ public record PushPreferenceSummary(boolean turnComplete,
                                     boolean interestUpdates,
                                     boolean sessionInvites,
                                     boolean sessionTurns,
-                                    boolean jobUpdates) {
-    public static final PushPreferenceSummary DEFAULT = new PushPreferenceSummary(true, true, true, true, true, true, true);
+                                    boolean jobUpdates,
+                                    boolean scheduledActions) {
+    public static final PushPreferenceSummary DEFAULT = new PushPreferenceSummary(true, true, true, true, true, true, true, true);
 
 
     public static PushPreferenceSummary of(PushPreference pushPreference) {
@@ -17,6 +18,7 @@ public record PushPreferenceSummary(boolean turnComplete,
                 pushPreference.isInterestUpdates(),
                 pushPreference.isSessionInvites(),
                 pushPreference.isSessionTurns(),
-                pushPreference.isJobUpdates());
+                pushPreference.isJobUpdates(),
+                pushPreference.isScheduledActions());
     }
 }

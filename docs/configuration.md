@@ -109,7 +109,7 @@ private repositories can be reached.
 
 ### Google Integration
 
-Three-legged OAuth2 against Google, scoped to Gmail. The user consents once; the refresh token is
+Three-legged OAuth2 against Google, scoped to Gmail, Calendar events and Tasks. The user consents once; the refresh token is
 encrypted into `user_preferences.google_access_token` and never leaves the application. MCP servers
 acting on the user's behalf ask the broker (`POST /broker/google/token`) for a short-lived access
 token instead — see [docs/mcp-integration.md](mcp-integration.md).
@@ -133,11 +133,15 @@ The `local` profile hard-codes `google.api.auth.callback.uri=http://localhost:30
 Two things have to be done in the Google Cloud console before any of this works, and neither fails
 at startup — both surface only when a user tries to connect:
 
-1. **Enable the Gmail API** for the project (APIs & Services → Library). Without it the token
-   exchange still succeeds and every Gmail call returns 403. `GET /google/auth/profile` is the
+1. **Enable the Gmail, Google Calendar and Google Tasks APIs** for the project (APIs & Services → Library). Without them the token
+   exchange still succeeds and every call to that API returns 403. `GET /google/auth/profile` is the
    cheapest way to find out.
 2. **Register the redirect URI** exactly as configured above. Google compares it character for
    character, including the trailing path.
+
+`calendar.events` and `tasks` are requested beside them (`GoogleScope`), and have to be declared under Google Auth Platform → Data
+Access. A connection made before a scope was added doesn't have it: the user reconnects in Settings, and until then the calendar and
+task tools are not offered (`GoogleAccess`).
 
 The three Gmail scopes requested (`gmail.readonly`, `gmail.send`, `gmail.modify`) are Google
 *restricted* scopes. They work for the listed test users while the consent screen is in Testing

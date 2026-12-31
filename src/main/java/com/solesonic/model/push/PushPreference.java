@@ -28,6 +28,8 @@ public class PushPreference {
 
     private boolean jobUpdates;
 
+    private boolean scheduledActions;
+
     private ZonedDateTime updated;
 
     public UUID getUserId() {
@@ -92,6 +94,14 @@ public class PushPreference {
 
     public void setJobUpdates(boolean jobUpdates) {
         this.jobUpdates = jobUpdates;
+    }
+
+    public boolean isScheduledActions() {
+        return scheduledActions;
+    }
+
+    public void setScheduledActions(boolean scheduledActions) {
+        this.scheduledActions = scheduledActions;
     }
 
     public ZonedDateTime getUpdated() {

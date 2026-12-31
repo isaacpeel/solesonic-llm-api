@@ -53,6 +53,7 @@ public class PushPreferenceService {
         pushPreference.setSessionInvites(orCurrent(pushPreferenceRequest.sessionInvites(), current.sessionInvites()));
         pushPreference.setSessionTurns(orCurrent(pushPreferenceRequest.sessionTurns(), current.sessionTurns()));
         pushPreference.setJobUpdates(orCurrent(pushPreferenceRequest.jobUpdates(), current.jobUpdates()));
+        pushPreference.setScheduledActions(orCurrent(pushPreferenceRequest.scheduledActions(), current.scheduledActions()));
         pushPreference.setUpdated(ZonedDateTime.now(clock));
 
         return PushPreferenceSummary.of(pushPreferenceRepository.save(pushPreference));

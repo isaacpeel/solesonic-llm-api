@@ -156,6 +156,15 @@ class PromptServiceTest {
     private ToolCallback expertsToolCallback;
 
     @Mock
+    private ToolCallback scheduleToolCallback;
+
+    @Mock
+    private ToolCallback scheduleListToolCallback;
+
+    @Mock
+    private ToolCallback scheduleDeleteToolCallback;
+
+    @Mock
     private ChatDocumentHealer chatDocumentHealer;
 
     @Mock
@@ -175,6 +184,9 @@ class PromptServiceTest {
 
     @Mock
     private GithubRoute githubRoute;
+
+    @Mock
+    private com.solesonic.service.google.GoogleAccess googleAccess;
 
     @Mock
     private com.solesonic.service.model3d.Model3dOrderService model3dOrderService;
@@ -222,7 +234,7 @@ class PromptServiceTest {
                 jiraRoute,
                 a2aHandoffService,
                 model3dRoute,
-                githubRoute,
+                githubRoute, googleAccess,
                 "qwen3-8b",
                 Duration.ofMinutes(30));
 
@@ -702,7 +714,8 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
     }
 
@@ -710,7 +723,8 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
     }
 
@@ -743,7 +757,8 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
         assertThat(tools.getValue().get(1)).isInstanceOf(PipelineRunToolCallback.class);
-        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
 
         assertThat(systemPromptSent())
                 .contains("Deploys go through the deploy pipeline tools.")
@@ -826,7 +841,8 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback);
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
@@ -845,7 +861,7 @@ class PromptServiceTest {
                 userLlmKeyService, localToolRegistry, chatDocumentHealer,
                 new SharedSessionSettings(Set.of("feud"), Duration.ofHours(24), 5, 500, 40, Duration.ofSeconds(600), Duration.ofDays(7),
                         new SharedSessionSettings.Conversation(true, 8, 8000, Duration.ofSeconds(2100), tools, 500)),
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, googleAccess, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -937,6 +953,9 @@ class PromptServiceTest {
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
         lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ExpertsTool.ASK_EXPERTS)).thenReturn(expertsToolCallback);
+        lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.SCHEDULE_ACTION)).thenReturn(scheduleToolCallback);
+        lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.LIST_SCHEDULED_ACTIONS)).thenReturn(scheduleListToolCallback);
+        lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.DELETE_SCHEDULED_ACTION)).thenReturn(scheduleDeleteToolCallback);
         when(requestSpec.tools(ArgumentMatchers.any())).thenReturn(requestSpec);
         lenient().when(requestSpec.messages(ArgumentMatchers.<Message>any())).thenReturn(requestSpec);
         lenient().when(requestSpec.advisors(ArgumentMatchers.<Consumer<ChatClient.AdvisorSpec>>any()))
@@ -1219,7 +1238,8 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback));
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback));
     }
 
     /**
@@ -1448,7 +1468,8 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, expertsToolCallback));
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, expertsToolCallback,
+                scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback));
     }
 
     @Test
@@ -1470,7 +1491,7 @@ class PromptServiceTest {
                 a2aAgentService, a2aStickyAgentService, chatModelSelection, vectorStoreService, userPreferencesService,
                 mcpIdentityProvider, pipelineRunProgressService, chatMessageService, userMemoryService, new LiteLlmHeaderRegistry(Clock.systemUTC()),
                 userLlmKeyService, localToolRegistry, chatDocumentHealer, SHARED_SETTINGS,
-                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, "qwen3-8b", Duration.ofMinutes(30));
+                expertsHint, mediaClaimCheck, nbaAgentRoute, jiraRoute, a2aHandoffService, model3dRoute, githubRoute, googleAccess, "qwen3-8b", Duration.ofMinutes(30));
 
         ReflectionTestUtils.setField(service, "agentName", "Izzy");
         ReflectionTestUtils.setField(service, "defaultSystemPromptResource", new ClassPathResource("prompts/basic-system-prompt.st"));
@@ -1576,6 +1597,44 @@ class PromptServiceTest {
         verify(a2aAgentService).delegate(chatId, "nba", "Tell me the NBA standings", "token-abc");
         verify(a2aStickyAgentService, never()).activate(any(), any());
         verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void stream_offersTheCalendarOnlyToAUserWhoGrantedIt() {
+        ToolCallback calendarTool = mock(ToolCallback.class);
+        when(googleAccess.calendar(userId)).thenReturn(true);
+        stubBasicPromptChain(Flux.just("Two meetings"));
+        com.solesonic.tools.GoogleCalendarTools.NAMES.forEach(name -> when(localToolRegistry.callback(name)).thenReturn(calendarTool));
+        lenient().when(jiraRoute.applies(anyString())).thenReturn(true);
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("What's on my calendar today?", Set.of(), Set.of(), null), authentication))
+                .expectNext("Two meetings")
+                .verifyComplete();
+
+        ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
+        verify(requestSpec).tools(tools.capture());
+        assertThat(tools.getValue()).filteredOn(calendarTool::equals).hasSize(4);
+        com.solesonic.tools.GoogleTasksTools.NAMES.forEach(name -> verify(localToolRegistry, never()).callback(name));
+        assertThat(systemPromptSent()).contains("Look up an event or task before", "You can't use the user's Google Tasks in this turn");
+    }
+
+    /** The chat model has the schedule tools, so a reminder goes to it even from a chat pinned to an agent. */
+    @Test
+    void stream_aReminderStaysWithTheChatModelWhateverItIsAbout() {
+        lenient().when(a2aStickyAgentService.getActiveAgent(chatId)).thenReturn(Mono.just(Optional.of("jira")));
+        lenient().when(jiraRoute.applies(anyString())).thenReturn(true);
+        lenient().when(githubRoute.applies(anyString())).thenReturn(true);
+        lenient().when(nbaAgentRoute.applies(anyString())).thenReturn(true);
+        stubBasicPromptChain(Flux.just("Done"));
+
+        StepVerifier.create(promptService.stream(chatId, userId,
+                        new ChatRequest("Remind me to close the Jira ticket tomorrow", Set.of(), Set.of(), null), authentication))
+                .expectNext("Done")
+                .verifyComplete();
+
+        verify(a2aAgentService, never()).delegate(any(), anyString(), anyString(), any());
+        assertThat(systemPromptSent()).contains("Call schedule_action when the user's own message asks for it");
     }
 
     @Test
