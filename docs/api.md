@@ -2824,7 +2824,7 @@ whole reply: the message is then empty.
 `from` and `to` are the days asked for, both included. `start` and `end` are the user's local time with its offset
 (`2027-01-15T09:00:00-05:00`), or, for an all-day event, its first and last day (`2027-01-15`). `cutShort` means there were more than 50.
 
-`activityType: "schedule"`, from an agent such as `nba`, ahead of a short reply:
+`activityType: "schedule"`, from an agent such as `nba`, as the whole reply:
 
 ```
 { title, timeZone, asOf, games: [{ id, start, timeSet, day, state: pre|in|post, status, away, home, venue, broadcasts: [], note }] }
@@ -2833,6 +2833,17 @@ away, home: { abbreviation, name, record, color, score, winner }
 
 `start` and `asOf` are UTC, and `timeZone` is the user's. With `timeSet` false only `day`, the league's date, is known. `color` is a
 hex colour without `#`. A text that isn't known is empty. Scores are as of `asOf`: the card isn't updated.
+
+`GET /games/nba/{gameId}` has the details of a game on it, by its `id`, as they are now (at most 20 seconds old):
+
+```
+{ id, state: pre|in|post, status, asOf, away, home, series }
+away, home: { abbreviation, score, winner, periods: [], leaders: [{ category, player, value }],
+              injuries: [{ player, status, reason }], lastFive: [{ result, score, opponent, away }] }
+```
+
+`leaders` are the season's before the game and the game's own after its start. `injuries` are left out of a finished game, and
+`lastFive`, newest first, is only there before one. `404` for a game that ESPN doesn't have, `502` when ESPN can't be read.
 
 An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
 artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only `schedule` is accepted from an agent, up to 64 KB,
