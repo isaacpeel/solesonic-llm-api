@@ -73,6 +73,14 @@ class ExpertRoutesTest {
                 .containsExactly(tuple("github", 0.52, Kind.MATCH), tuple("suite", 0.55, Kind.MATCH), tuple("deploy", 0.5, Kind.VETO));
         assertThat(new NbaExpert().intents(turn("x"))).extracting(Intent::id, Intent::threshold, Intent::kind)
                 .containsExactly(tuple("nba", 0.5, Kind.MATCH));
+        assertThat(new NetworkExpert().intents(turn("x"))).extracting(Intent::id, Intent::threshold, Intent::kind)
+                .containsExactly(tuple("network", 0.4, Kind.MATCH), tuple("activity", 0.4, Kind.MATCH));
+    }
+
+    @Test
+    void theNetworkAgentGetsNoMessageWithAFile() {
+        assertThat(new NetworkExpert().agentName()).isEqualTo("network");
+        assertThat(new NetworkExpert().intents(turn("who is online?", FILE_ID))).isEmpty();
     }
 
     @Test
