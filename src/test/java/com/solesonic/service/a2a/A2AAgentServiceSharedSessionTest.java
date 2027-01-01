@@ -112,7 +112,7 @@ class A2AAgentServiceSharedSessionTest {
                 org.mockito.Mockito.mock(com.solesonic.service.user.UserPreferencesService.class),
                 new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP),
                 new com.solesonic.identity.AgentIdentityService(null, "off"),
-                org.mockito.Mockito.mock(com.solesonic.service.memory.ExpertMemories.class));
+                org.mockito.Mockito.mock(com.solesonic.service.memory.ExpertMemories.class), org.mockito.Mockito.mock(com.solesonic.service.chat.events.ActivityCards.class));
     }
 
     private Flux<String> sharedTurnOf(Consumer<A2AAgentService.DelegatedTurn> script) {

@@ -108,6 +108,8 @@ class A2AAgentServiceTest {
     @Mock
     private A2ASoundService soundService;
 
+    private final com.solesonic.service.chat.events.ActivityCards activityCards = org.mockito.Mockito.mock();
+
     private final PendingMessageMetadata pendingMessageMetadata = new PendingMessageMetadata();
 
     private final JsonMapper jsonMapper = new JacksonConfig().jsonMapper();
@@ -124,7 +126,7 @@ class A2AAgentServiceTest {
                 soundService, pendingMessageMetadata, chatRepository, userPreferencesService,
                 new A2ATracePropagationInterceptor(io.micrometer.tracing.Tracer.NOOP, io.micrometer.tracing.propagation.Propagator.NOOP),
                 new com.solesonic.identity.AgentIdentityService(null, "off"),
-                org.mockito.Mockito.mock(com.solesonic.service.memory.ExpertMemories.class));
+                org.mockito.Mockito.mock(com.solesonic.service.memory.ExpertMemories.class), activityCards);
     }
 
     private static Artifact soundArtifact() {
@@ -303,10 +305,10 @@ class A2AAgentServiceTest {
         Message continuing = agentService.firstMessage(CHAT_ID, "play", "task-1");
         Message starting = agentService.firstMessage(CHAT_ID, "new game Alex vs Sam", null);
 
-        assertThat(continuing.extensions()).containsExactly(A2AElicitationExtension.URI, A2ASoundExtension.URI);
+        assertThat(continuing.extensions()).containsExactly(A2AElicitationExtension.URI, A2ASoundExtension.URI, com.solesonic.model.a2a.A2AActivityExtension.URI);
         assertThat(continuing.taskId()).isEqualTo("task-1");
         assertThat(continuing.contextId()).isEqualTo(CHAT_ID.toString());
-        assertThat(starting.extensions()).containsExactly(A2AElicitationExtension.URI, A2ASoundExtension.URI);
+        assertThat(starting.extensions()).containsExactly(A2AElicitationExtension.URI, A2ASoundExtension.URI, com.solesonic.model.a2a.A2AActivityExtension.URI);
         assertThat(starting.taskId()).isNull();
     }
 
@@ -1075,5 +1077,42 @@ class A2AAgentServiceTest {
 
         org.mockito.Mockito.when(chatRepository.findById(CHAT_ID)).thenThrow(new IllegalStateException("db down"));
         assertThat(agentService.timeZone(CHAT_ID)).isEqualTo(java.time.ZoneId.of("America/New_York"));
+    }
+
+    private static Artifact card(String activityType, Object content) {
+        return Artifact.builder()
+                .artifactId("activity-1")
+                .name("activity")
+                .parts(new DataPart(Map.of("activity", Map.of("activityType", activityType, "content", content))))
+                .build();
+    }
+
+    @Test
+    void anAgentsCardIsShownOnce_aheadOfItsReplyAndNeverAsText() {
+        Map<String, Object> content = Map.of("title", "NBA schedule", "games", List.of());
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
+
+        StepVerifier.create(turnOf(turn -> {
+                    agentService.handleEvent(turn, update(new TaskArtifactUpdateEvent("task-1", card("schedule", content), "context-1", false, true, null)));
+                    agentService.handleEvent(turn, new TaskEvent(task("task-1", TaskState.TASK_STATE_COMPLETED,
+                            List.of(card("schedule", content), artifact("Two games today.")))));
+                }))
+                .expectNext("Two games today.")
+                .verifyComplete();
+
+        verify(activityCards).showWithoutWaiting(CHAT_ID, "schedule", content);
+    }
+
+    @Test
+    void aCardAgentsMayNotSend_orATooLargeOne_isDropped() {
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
+        for (Artifact artifact : List.of(card("calendar", Map.of()), card("schedule", "text"), card("schedule", Map.of("title", "x".repeat(70_000))))) {
+            StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(
+                            task("task-1", TaskState.TASK_STATE_COMPLETED, List.of(artifact, artifact("Two games today.")))))))
+                    .expectNext("Two games today.")
+                    .verifyComplete();
+        }
+
+        verifyNoInteractions(activityCards);
     }
 }

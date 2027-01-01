@@ -5,6 +5,7 @@ import com.solesonic.service.chat.TurnToolCalls;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -40,16 +41,31 @@ public class ActivityCards {
 
     /** A card that can't be sent now is still on the finished message. */
     public void show(UUID chatId, String activityType, Object content) {
+        try {
+            record(chatId, activityType, content).block(PUBLISH_TIMEOUT);
+        } catch (RuntimeException exception) {
+            notSent(chatId, activityType, exception);
+        }
+    }
+
+    /** As {@link #show}, for a caller that must not block, such as an agent's event stream. */
+    public void showWithoutWaiting(UUID chatId, String activityType, Object content) {
+        record(chatId, activityType, content).subscribe(_ -> {
+        }, exception -> notSent(chatId, activityType, exception));
+    }
+
+    /** Kept for the turn's message now, sent on subscription. */
+    private Mono<Long> record(UUID chatId, String activityType, Object content) {
         ActivitySnapshot activity = new ActivitySnapshot(UUID.randomUUID().toString(), activityType,
                 jsonMapper.convertValue(content, new TypeReference<>() {
                 }));
 
         turnToolCalls.recordActivity(chatId, activity);
 
-        try {
-            sideChannelPublisher.publish(chatId, ACTIVITY, activity).block(PUBLISH_TIMEOUT);
-        } catch (RuntimeException exception) {
-            log.warn("Could not show a {} card in chat {} yet: {}", activityType, chatId, exception.getClass().getSimpleName());
-        }
+        return sideChannelPublisher.publish(chatId, ACTIVITY, activity);
+    }
+
+    private static void notSent(UUID chatId, String activityType, Throwable exception) {
+        log.warn("Could not show a {} card in chat {} yet: {}", activityType, chatId, exception.getClass().getSimpleName());
     }
 }

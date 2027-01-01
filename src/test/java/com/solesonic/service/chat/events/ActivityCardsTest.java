@@ -51,6 +51,16 @@ class ActivityCardsTest {
     }
 
     @Test
+    void withoutWaiting_theCardIsSentAndKeptToo() {
+        when(publisher.publish(any(), any(), any())).thenReturn(Mono.just(1L), Mono.error(new IllegalStateException("redis down")));
+
+        activityCards.showWithoutWaiting(CHAT_ID, "schedule", new Content("2027-01-15"));
+        activityCards.showWithoutWaiting(CHAT_ID, "schedule", new Content("2027-01-16"));
+
+        assertThat(turnToolCalls.takeActivities(CHAT_ID)).hasSize(2);
+    }
+
+    @Test
     void aClearedTurnLeavesNothingForTheNext() {
         turnToolCalls.recordActivity(CHAT_ID, new ActivitySnapshot("a1", "calendar", Map.of()));
         turnToolCalls.clear(CHAT_ID);

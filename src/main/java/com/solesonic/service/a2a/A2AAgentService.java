@@ -5,6 +5,7 @@ import com.solesonic.config.a2a.A2AClientProperties;
 import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
 import com.solesonic.exception.a2a.A2AAgentUnavailableException;
+import com.solesonic.model.a2a.A2AActivityExtension;
 import com.solesonic.model.a2a.A2AElicitationExtension;
 import com.solesonic.model.a2a.A2AHandoff;
 import com.solesonic.model.a2a.A2AHandoffExtension;
@@ -25,6 +26,7 @@ import com.solesonic.service.user.UserPreferencesService;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.PendingMessageMetadata;
+import com.solesonic.service.chat.events.ActivityCards;
 import com.solesonic.service.chat.events.ElicitationService;
 import com.solesonic.service.chat.events.NotificationService;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -106,6 +108,7 @@ public class A2AAgentService {
     private final AgentIdentityService agentIdentityService;
     private final long maxSoundBytes;
     private final ExpertMemories expertMemories;
+    private final ActivityCards activityCards;
 
     public A2AAgentService(A2AAgentRegistry agentRegistry,
                            NotificationService notificationService,
@@ -120,7 +123,9 @@ public class A2AAgentService {
                            UserPreferencesService userPreferencesService,
                            A2ATracePropagationInterceptor tracePropagationInterceptor,
                            AgentIdentityService agentIdentityService,
-                           ExpertMemories expertMemories) {
+                           ExpertMemories expertMemories,
+                           ActivityCards activityCards) {
+        this.activityCards = activityCards;
         this.expertMemories = expertMemories;
         this.agentRegistry = agentRegistry;
         this.agentIdentityService = agentIdentityService;
@@ -289,7 +294,7 @@ public class A2AAgentService {
                 .contextId(chatId.toString())
                 .taskId(activeTaskId)
                 .messageId(UUID.randomUUID().toString())
-                .extensions(List.of(A2AElicitationExtension.URI, A2ASoundExtension.URI))
+                .extensions(List.of(A2AElicitationExtension.URI, A2ASoundExtension.URI, A2AActivityExtension.URI))
                 .parts(new TextPart(message));
         if (!callerMetadata.isEmpty()) {
             builder.metadata(callerMetadata);
@@ -496,7 +501,7 @@ public class A2AAgentService {
     private void emitArtifactUpdate(DelegatedTurn turn, TaskArtifactUpdateEvent artifactEvent) {
         Artifact artifact = artifactEvent.artifact();
 
-        if (handoff(turn, artifact)) {
+        if (handoff(turn, artifact) || activity(turn, artifact)) {
             return;
         }
 
@@ -525,7 +530,7 @@ public class A2AAgentService {
         }
 
         for (Artifact artifact : artifacts) {
-            if (turn.soundCued(artifact.artifactId()) || handoff(turn, artifact)) {
+            if (turn.soundCued(artifact.artifactId()) || handoff(turn, artifact) || activity(turn, artifact)) {
                 continue;
             }
 
@@ -556,6 +561,18 @@ public class A2AAgentService {
         Optional<A2AHandoff> handoff = A2AHandoffExtension.handoff(artifact);
         handoff.ifPresent(turn::handoff);
         return handoff.isPresent();
+    }
+
+    /**
+     * Whether the artifact is a card (shown by the turn, never as text).
+     */
+    private boolean activity(DelegatedTurn turn, Artifact artifact) {
+        if (!A2AActivityExtension.isActivity(artifact)) {
+            return false;
+        }
+
+        turn.activity(artifact);
+        return true;
     }
 
     private void emitParts(DelegatedTurn turn, List<Part<?>> parts) {
@@ -629,6 +646,7 @@ public class A2AAgentService {
         private final AtomicBoolean awaitingAnswer = new AtomicBoolean();
         private final Map<String, String> shownArtifacts = new ConcurrentHashMap<>();
         private final Set<String> cuedSounds = ConcurrentHashMap.newKeySet();
+        private final Set<String> shownActivities = ConcurrentHashMap.newKeySet();
         private final AtomicBoolean textEmitted = new AtomicBoolean();
         private final ExchangeWatchdog watchdog;
         private final @Nullable SharedMode sharedMode;
@@ -777,6 +795,19 @@ public class A2AAgentService {
                             exception.getClass().getSimpleName()))
                     .onErrorComplete()
                     .subscribe();
+        }
+
+        /**
+         * Shows an agent's card. A task snapshot repeats the artifacts already seen, so each is shown once. A shared session
+         * doesn't ask for cards.
+         */
+        void activity(Artifact artifact) {
+            if (ended.get() || sharedMode != null || !shownActivities.add(artifact.artifactId())) {
+                return;
+            }
+
+            A2AActivityExtension.activity(artifact, jsonMapper)
+                    .ifPresent(activity -> activityCards.showWithoutWaiting(chatId, activity.activityType(), activity.content()));
         }
 
         /**

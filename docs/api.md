@@ -2810,9 +2810,9 @@ Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the u
 
 ## Activity Cards
 
-A tool can show its result as a card, sent as an AG-UI `ACTIVITY_SNAPSHOT` while the turn runs and kept on the turn's assistant message:
+A tool, or an A2A agent, can show its result as a card, sent as an AG-UI `ACTIVITY_SNAPSHOT` while the turn runs and kept on the turn's assistant message:
 `activities` on a `ChatMessage`, in history and on the `RUN_FINISHED` frame, is `[{ messageId, activityType, content }]`, or null. The
-content comes from the tool, never from the model. A client ignores an `activityType` it doesn't know. A card can be the
+content comes from the tool or the agent's data, never from the model. A client ignores an `activityType` it doesn't know. A card can be the
 whole reply: the message is then empty.
 
 `activityType: "calendar"`, from `list_calendar_events`:
@@ -2823,6 +2823,20 @@ whole reply: the message is then empty.
 
 `from` and `to` are the days asked for, both included. `start` and `end` are the user's local time with its offset
 (`2027-01-15T09:00:00-05:00`), or, for an all-day event, its first and last day (`2027-01-15`). `cutShort` means there were more than 50.
+
+`activityType: "schedule"`, from an agent such as `nba`, ahead of a short reply:
+
+```
+{ title, timeZone, asOf, games: [{ id, start, timeSet, day, state: pre|in|post, status, away, home, venue, broadcasts: [], note }] }
+away, home: { abbreviation, name, record, color, score, winner }
+```
+
+`start` and `asOf` are UTC, and `timeZone` is the user's. With `timeSet` false only `day`, the league's date, is known. `color` is a
+hex colour without `#`. A text that isn't known is empty. Scores are as of `asOf`: the card isn't updated.
+
+An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
+artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only `schedule` is accepted from an agent, up to 64 KB,
+and not in a shared conversation.
 
 ## Scheduled Actions
 

@@ -1,5 +1,6 @@
 package com.solesonic.service.chat;
 
+import com.solesonic.model.a2a.A2AActivityExtension;
 import com.solesonic.model.image.GeneratedImageSummary;
 import com.solesonic.model.pipeline.PipelineAgentState;
 import com.solesonic.model.pipeline.PipelineRunSummary;
@@ -22,9 +23,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
 import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
 
@@ -115,13 +118,28 @@ public class MediaToolCallReplay {
         }
 
         List<Call> calls = activities.stream()
-                .filter(activity -> GoogleCalendarService.CalendarCard.TYPE.equals(activity.activityType()))
-                .map(activity -> new Call(UUID.fromString(activity.messageId()), LIST_CALENDAR_EVENTS,
-                        jsonMapper.writeValueAsString(new CalendarArguments(activity.content().get("from"), activity.content().get("to"))),
-                        "The user was shown these events as a card: " + jsonMapper.writeValueAsString(activity.content().get("events"))))
+                .map(this::activityCall)
+                .filter(Objects::nonNull)
                 .toList();
 
         return calls.isEmpty() ? List.of() : messages(calls);
+    }
+
+    private @Nullable Call activityCall(ActivitySnapshot activity) {
+        UUID id = UUID.fromString(activity.messageId());
+        Map<String, Object> content = activity.content();
+
+        return switch (activity.activityType()) {
+            case GoogleCalendarService.CalendarCard.TYPE -> new Call(id, LIST_CALENDAR_EVENTS,
+                    jsonMapper.writeValueAsString(new CalendarArguments(content.get("from"), content.get("to"))),
+                    "The user was shown these events as a card: " + jsonMapper.writeValueAsString(content.get("events")));
+            //An expert's card, whose reply names few of the games: "add the Spurs game to my calendar" needs its time.
+            case A2AActivityExtension.SCHEDULE -> new Call(id, ASK_EXPERTS,
+                    jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), A2AActivityExtension.SCHEDULE))),
+                    "The user was shown these games as a card, with the times in " + content.get("timeZone") + " (start is in UTC here): "
+                            + jsonMapper.writeValueAsString(content.get("games")));
+            default -> null;
+        };
     }
 
     private static List<Message> messages(List<Call> calls) {
@@ -143,6 +161,10 @@ public class MediaToolCallReplay {
 
     /** The parameters of {@code GoogleCalendarTools.list}. */
     private record CalendarArguments(Object from, Object to) {
+    }
+
+    /** The parameters of {@code ExpertsTool.askExperts}. */
+    private record ExpertArguments(String question) {
     }
 
     private record Call(UUID id, String name, String arguments, String result) {

@@ -69,6 +69,19 @@ class MediaToolCallReplayTest {
     }
 
     @Test
+    void anExpertsScheduleCardIsReplayedWithItsGames_andAnUnknownCardIsNot() {
+        List<Message> replayed = mediaToolCallReplay.activities(List.of(
+                new com.solesonic.model.chat.ActivitySnapshot(UUID.randomUUID().toString(), "schedule", Map.of("title", "NBA schedule",
+                        "timeZone", "America/Denver", "games", List.of(Map.of("id", "g1", "start", "2027-01-01T22:00Z")))),
+                new com.solesonic.model.chat.ActivitySnapshot(UUID.randomUUID().toString(), "chart", Map.of())));
+
+        assertThat(((AssistantMessage) replayed.getFirst()).getToolCalls()).singleElement()
+                .satisfies(call -> assertThat(call.arguments()).isEqualTo("{\"question\":\"NBA schedule\"}"));
+        assertThat(((ToolResponseMessage) replayed.getLast()).getResponses().getFirst().responseData())
+                .contains("America/Denver", "2027-01-01T22:00Z");
+    }
+
+    @Test
     void aDeployIsReplayedAsAStatusCall_soTheModelKnowsOfItWithoutAnyText() {
         when(pipelineRunService.forChat(chatId)).thenReturn(List.of(new com.solesonic.model.pipeline.PipelineRunSummary(UUID.randomUUID(),
                 chatId, messageId, 5, "solesonic-llm-ui", 26, "success", 100, null, null, null, "2.1.0", "abc", "url", null, null, null)));
