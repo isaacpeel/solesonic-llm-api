@@ -215,4 +215,15 @@ public interface ChatRepository extends JpaRepository<Chat, UUID> {
             where chat.id = :chatId
             """)
     Optional<Chat> lockById(UUID chatId);
+
+    /** Whether one of the user's chats in a group shows a card, by the card's own id. */
+    @Query(nativeQuery = true, value = """
+            select exists (select 1
+                             from chat
+                             join chat_message message on message.chat_id = chat.id
+                            where chat.user_id = :userId
+                              and chat.chat_group_id = :chatGroupId
+                              and message.activities @> jsonb_build_array(jsonb_build_object('messageId', cast(:cardId as text))))
+            """)
+    boolean existsCardInGroup(UUID userId, UUID chatGroupId, String cardId);
 }

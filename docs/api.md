@@ -1045,6 +1045,18 @@ caller's whole list is untouched.
 A chat that is not in this group is `404`: a position in a group the conversation is not filed under
 describes nothing, and accepting one would leave the client's picture of the sidebar wrong.
 
+### Add a Recipe Card to the Catalog
+
+- **Endpoint**: `POST /catalog/recipes`
+- **Request Body**: `RecipeCatalogRequest` — `{ "chatId": "...", "cardId": "..." }`, where `cardId` is the
+  card's `messageId`
+- **Response**: `204 No Content`
+
+Copies a `recipe` [activity card](#activity-cards) into a new conversation, named after the recipe, in the
+caller's recipe group: their group named "Recipes" or "Recipe", in any case, or a new "Recipes" group when
+they have neither. Adding a card that is already in the group changes nothing. A chat that is not the
+caller's, or a card that is not a recipe in it, is `404`.
+
 ### Remove a Conversation from a Group
 
 - **Endpoint**: `DELETE /chatgroups/{chatGroupId}/chats/{chatId}`
