@@ -8,10 +8,13 @@ import com.solesonic.config.a2a.A2AAgentRegistry;
 import com.solesonic.config.a2a.A2AClientProperties;
 import com.solesonic.config.a2a.A2ATracePropagationInterceptor;
 import com.solesonic.config.a2a.LiteLlmA2AAuthInterceptor;
+import com.solesonic.model.a2a.A2AActivityExtension;
+import com.solesonic.model.a2a.A2AParticipantsExtension;
 import com.solesonic.model.a2a.A2AResponseMetadataExtension;
 import com.solesonic.model.a2a.AgentAnswer;
 import com.solesonic.model.a2a.AgentAnswer.Outcome;
 import com.solesonic.model.a2a.RegisteredAgent;
+import com.solesonic.service.chat.events.ActivityCards;
 import com.solesonic.service.chat.events.NotificationService;
 import com.solesonic.service.memory.ExpertMemories;
 import org.a2aproject.sdk.client.Client;
@@ -39,9 +42,12 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -53,7 +59,7 @@ import java.util.stream.Collectors;
 /**
  * Asks a registered A2A agent one question and returns its answer to the caller, for a tool that uses the answer
  * itself. Unlike {@link A2AAgentService#delegate}, nothing here reaches the chat but the agent's working statuses (shown
- * as progress): the text goes to the caller, as it arrives when it asks for that; the chat's next message isn't the agent's.
+ * as progress) and its cards ({@link A2AActivityExtension}): the text goes to the caller, as it arrives when it asks for that; the chat's next message isn't the agent's.
  * <p>
  * The caller's metadata is the same as on the delegated route (the chat owner's id and time zone), plus
  * {@code solesonic/deadlineSeconds}, so the agent finishes before this call gives up, and the signed-in user's memories
@@ -74,6 +80,7 @@ public class A2AAgentQuery {
     private final AgentIdentityService agentIdentityService;
     private final JsonMapper jsonMapper;
     private final ExpertMemories expertMemories;
+    private final ActivityCards activityCards;
 
     public A2AAgentQuery(A2AAgentRegistry agentRegistry,
                          A2AAgentService a2aAgentService,
@@ -82,7 +89,9 @@ public class A2AAgentQuery {
                          A2ATracePropagationInterceptor tracePropagationInterceptor,
                          AgentIdentityService agentIdentityService,
                          JsonMapper jsonMapper,
-                         ExpertMemories expertMemories) {
+                         ExpertMemories expertMemories,
+                         ActivityCards activityCards) {
+        this.activityCards = activityCards;
         this.expertMemories = expertMemories;
         this.jsonMapper = jsonMapper;
         this.agentIdentityService = agentIdentityService;
@@ -132,12 +141,15 @@ public class A2AAgentQuery {
 
         Map<String, Object> metadata = new LinkedHashMap<>(a2aAgentService.callerMetadata(chatId));
         metadata.put(DEADLINE_METADATA_KEY, timeout.toSeconds());
+        //Here too: LiteLLM's gateway may drop the message's extensions.
+        metadata.put(A2AParticipantsExtension.EXTENSIONS_KEY, List.of(A2AActivityExtension.URI));
         metadata.putAll(expertMemories.metadataFor(agentName, userId));
 
         Message message = Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .contextId(chatId.toString())
                 .messageId(UUID.randomUUID().toString())
+                .extensions(List.of(A2AActivityExtension.URI))
                 .parts(new TextPart(question))
                 .metadata(Map.copyOf(metadata))
                 .build();
@@ -197,6 +209,8 @@ public class A2AAgentQuery {
 
         private final Consumer<String> onText;
         private String reported = "";
+        private final Set<String> shownCards = new HashSet<>();
+        private final List<String> cards = new ArrayList<>();
 
         Collector(UUID chatId, Consumer<String> onText) {
             this.chatId = chatId;
@@ -232,12 +246,29 @@ public class A2AAgentQuery {
         }
 
         private void artifact(Artifact artifact, boolean append) {
+            if (A2AActivityExtension.isActivity(artifact)) {
+                card(artifact);
+                return;
+            }
+
             StringBuilder text = artifacts.computeIfAbsent(artifact.artifactId(), _ -> new StringBuilder());
             if (!append) {
                 text.setLength(0);
             }
             text.append(text(artifact.parts()));
             report();
+        }
+
+        /** Shown once: a final snapshot repeats it. One that comes after the caller gave up is dropped. */
+        private void card(Artifact artifact) {
+            if (result.isDone() || !shownCards.add(artifact.artifactId())) {
+                return;
+            }
+
+            A2AActivityExtension.activity(artifact, jsonMapper).ifPresent(activity -> {
+                activityCards.showWithoutWaiting(chatId, activity.activityType(), activity.content());
+                cards.add(jsonMapper.writeValueAsString(activity.content()));
+            });
         }
 
         /**
@@ -260,7 +291,7 @@ public class A2AAgentQuery {
                 result.complete(new AgentAnswer(Outcome.NEEDS_INPUT, statusText));
             } else if (state == TaskState.TASK_STATE_COMPLETED) {
                 result.complete(new AgentAnswer(Outcome.ANSWERED, answer(),
-                        A2AResponseMetadataExtension.calls(metadata, jsonMapper)));
+                        A2AResponseMetadataExtension.calls(metadata, jsonMapper), List.copyOf(cards)));
             } else if (isFinal || state.isFinal()) {
                 result.complete(new AgentAnswer(Outcome.FAILED, statusText));
             } else if (state == TaskState.TASK_STATE_WORKING && status.message() != null && !statusText.isBlank()) {

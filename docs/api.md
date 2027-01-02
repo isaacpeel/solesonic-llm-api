@@ -2878,6 +2878,8 @@ away, home: { abbreviation, score, winner, periods: [], totals: [], players: [{ 
 
 `404` for a game without a box score yet, `502` when ESPN can't be read.
 
+A card reaches the chat the same way when the chat model asks the experts itself (`ask_experts`).
+
 An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
 artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only these six types are accepted from an agent, up to 64 KB,
 and not in a shared conversation.

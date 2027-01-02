@@ -157,6 +157,25 @@ class ExpertsToolTest {
     }
 
     @Test
+    void anAnswerThatIsOnlyACardEndsTheReplyWithoutWords() {
+        answers(new AgentAnswer(Outcome.ANSWERED, "", List.of(), List.of("{\"title\":\"Celtics at Jazz\"}")));
+
+        tool().askExperts("Celtics box score", null, liveContext);
+
+        assertThat(liveAnswer.finished()).isTrue();
+        assertThat(liveAnswer.text()).isEmpty();
+    }
+
+    @Test
+    void aModelThatWritesTheReplyIsToldWhatTheCardShows() {
+        when(query.ask(eq(chatId), eq("experts"), anyString(), any(), any(), any()))
+                .thenReturn(new AgentAnswer(Outcome.ANSWERED, "", List.of(), List.of("{\"title\":\"Celtics at Jazz\"}")));
+
+        assertThat(tool().askExperts("Celtics box score", null, toolContext))
+                .contains("Celtics at Jazz").contains("already shown to the user as a card").doesNotContain("found nothing");
+    }
+
+    @Test
     void anAnswerThatBreaksOffSaysSo() {
         answers(AgentAnswer.of(Outcome.TIMED_OUT), "Celtics ");
 
