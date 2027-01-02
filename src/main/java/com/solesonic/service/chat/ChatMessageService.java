@@ -150,6 +150,7 @@ public class ChatMessageService {
         }
 
         ChatMessage saved = save(chatMessage, userId);
+        chatRepository.touch(chatId, saved.getTimestamp());
 
         //Inside the transaction on purpose: a turn that cannot claim its attachments must not
         //persist a message either.

@@ -469,6 +469,21 @@ class ChatMessageServiceTest {
     }
 
     @Test
+    void saveUserMessageMovesTheChatToTheTimeOfTheMessage() {
+        Chat chat = new Chat();
+        chat.setId(chatId);
+        chat.setUserId(UUID.randomUUID());
+
+        when(chatRepository.findById(chatId)).thenReturn(Optional.of(chat));
+        when(chatMessageRepository.save(any(ChatMessage.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ChatMessage saved = chatMessageService.saveUserMessage(chatId, chat.getUserId(),
+                new ChatRequest("hello", Set.of(), Set.of(), null));
+
+        verify(chatRepository).touch(chatId, saved.getTimestamp());
+    }
+
+    @Test
     void saveUserMessageLeavesCommandsNullForAPlainSend() {
         Chat chat = new Chat();
         chat.setId(chatId);

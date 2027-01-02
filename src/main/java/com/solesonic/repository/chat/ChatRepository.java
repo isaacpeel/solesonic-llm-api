@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -215,6 +216,14 @@ public interface ChatRepository extends JpaRepository<Chat, UUID> {
             where chat.id = :chatId
             """)
     Optional<Chat> lockById(UUID chatId);
+
+    /**
+     * Moves a chat to the time of its latest user message, which is what the history lists are ordered and grouped by
+     * day on. One column in one statement, so it can't write back a name or group that changed meanwhile.
+     */
+    @Modifying
+    @Query("update Chat chat set chat.timestamp = :timestamp where chat.id = :chatId")
+    int touch(UUID chatId, ZonedDateTime timestamp);
 
     /** Whether one of the user's chats in a group shows a card, by the card's own id. */
     @Query(nativeQuery = true, value = """
