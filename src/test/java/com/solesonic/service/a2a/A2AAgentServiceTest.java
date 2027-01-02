@@ -1108,7 +1108,7 @@ class A2AAgentServiceTest {
         Map<String, Object> content = Map.of("title", "NBA");
         when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
 
-        for (String type : List.of("standings", "player", "team-stats", "leaders")) {
+        for (String type : List.of("standings", "player", "team-stats", "leaders", "box-score")) {
             StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(
                             task("task-1", TaskState.TASK_STATE_COMPLETED, List.of(card(type, content), artifact("Done.")))))))
                     .expectNext("Done.")

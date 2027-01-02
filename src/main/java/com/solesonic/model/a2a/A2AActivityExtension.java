@@ -25,12 +25,13 @@ public final class A2AActivityExtension {
     public static final String PLAYER = "player";
     public static final String TEAM_STATS = "team-stats";
     public static final String LEADERS = "leaders";
+    public static final String BOX_SCORE = "box-score";
 
     static final int MAX_CONTENT_CHARACTERS = 64 * 1024;
     private static final String ACTIVITY = "activity";
 
     /** The cards an agent may send. The others, such as {@code calendar}, are this application's own tools' results. */
-    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS);
+    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS, BOX_SCORE);
 
     private A2AActivityExtension() {
     }

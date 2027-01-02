@@ -83,7 +83,7 @@ class MediaToolCallReplayTest {
 
     @Test
     void anExpertsStatisticsCardsAreReplayedWithWhatTheyShowed() {
-        for (String type : List.of("standings", "player", "team-stats", "leaders")) {
+        for (String type : List.of("standings", "player", "team-stats", "leaders", "box-score")) {
             List<Message> replayed = mediaToolCallReplay.activities(List.of(new com.solesonic.model.chat.ActivitySnapshot(
                     UUID.randomUUID().toString(), type, Map.of("title", "Nikola Jokic", "season", "2026-27"))));
 

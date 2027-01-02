@@ -2860,8 +2860,18 @@ TEAM: { abbreviation, name, color }    STAT: { label, name, value }
 Values are display text, and `asOf` is UTC. `asked` marks a team the question names. Several `players` or `teams` are a comparison, of at
 most 4. `games` are the last five, newest first, and `day` is the user's.
 
+`activityType: "box-score"`, a live or finished game's, as the whole reply:
+
+```
+{ title, timeZone, asOf, id, day, start, state: in|post, status, venue, columns: [{ label, name }], away, home }
+away, home: { ...TEAM, record, score, winner, periods: [], totals: [], didNotPlay: [],
+              players: [{ name, position, starter, stats: [] }] }
+```
+
+`stats` and `totals` are in the order of `columns`. `start` and `asOf` are UTC and `day` is the user's. The card isn't updated.
+
 An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
-artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only these five types are accepted from an agent, up to 64 KB,
+artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only these six types are accepted from an agent, up to 64 KB,
 and not in a shared conversation.
 
 ## Scheduled Actions
