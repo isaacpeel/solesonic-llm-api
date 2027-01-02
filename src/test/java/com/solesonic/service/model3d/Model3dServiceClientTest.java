@@ -84,6 +84,15 @@ class Model3dServiceClientTest {
     }
 
     @Test
+    void picturesForTheExpertGoToTheServiceAsBase64() {
+        answer = "{\"id\": \"%s\", \"used\": 1}".formatted(id);
+
+        assertThat(model3dServiceClient.keepPictures(List.of(new byte[]{1, 2, 3}))).isEqualTo(id);
+        assertThat(requests.getFirst()).returns("/v1/pictures", Request::uri).returns("Bearer shared", Request::authorization)
+                .returns("{\"kind\":\"part\",\"images\":[\"AQID\"]}", Request::body);
+    }
+
+    @Test
     void aPieceIsStartedThroughLiteLlmOnTheUsersKey() {
         LlmApiKey llmApiKey = mock(LlmApiKey.class);
         when(llmApiKey.bearer()).thenReturn("Bearer sk-user");

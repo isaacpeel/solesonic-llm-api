@@ -37,10 +37,13 @@ import java.util.function.Supplier;
 public class Model3dServiceClient {
     private static final Logger log = LoggerFactory.getLogger(Model3dServiceClient.class);
 
+    public static final int MAX_PICTURES = 4;
+
     private static final String IMAGES = "/images/generations";
     private static final String ORDERS = "/v1/orders";
     private static final String MODELS = "/v1/3d-models";
     private static final String EVENTS = "/v1/events";
+    private static final String PICTURES = "/v1/pictures";
 
     private static final ParameterizedTypeReference<List<Map<String, Object>>> SUMMARIES = new ParameterizedTypeReference<>() {
     };
@@ -84,6 +87,19 @@ public class Model3dServiceClient {
                 .body(orderRequest)
                 .retrieve()
                 .body(Order.class));
+    }
+
+    /**
+     * Keeps pictures for the expert to look at while it works out a part. The service deletes them after a day.
+     *
+     * @param images at most {@link #MAX_PICTURES}
+     */
+    public UUID keepPictures(List<byte[]> images) {
+        return call(() -> restClient.post().uri(PICTURES)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new PicturesRequest("part", images))
+                .retrieve()
+                .body(Pictures.class)).id();
     }
 
     /**
@@ -242,6 +258,16 @@ public class Model3dServiceClient {
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Event(long id, String event, UUID modelId, UUID chatId, UUID userId, @Nullable Map<String, Object> model) {
+    }
+
+    /**
+     * @param images sent as base64
+     */
+    record PicturesRequest(String kind, List<byte[]> images) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Pictures(UUID id) {
     }
 
     record StartRequest(String model, String prompt, UUID piece, String user) {

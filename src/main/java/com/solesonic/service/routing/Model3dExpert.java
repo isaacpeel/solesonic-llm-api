@@ -1,14 +1,22 @@
 package com.solesonic.service.routing;
 
+import com.solesonic.exception.model3d.Model3dServiceException;
+import com.solesonic.model.chat.attachment.ChatAttachment;
+import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
+import com.solesonic.service.image.ReferenceImageResolver;
 import com.solesonic.service.model3d.Generated3dModelService;
+import com.solesonic.service.model3d.Model3dServiceClient;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springaicommunity.typesafe.question.Noul;
 import org.springframework.stereotype.Component;
 
@@ -22,10 +30,15 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class Model3dExpert implements ExpertRoute {
+    private static final Logger log = LoggerFactory.getLogger(Model3dExpert.class);
+
     static final String AGENT_NAME = "model3d";
 
     /** Message metadata: the chat's 3D models that the expert can have changed. */
     static final String MODELS_KEY = "solesonic/models";
+
+    /** Message metadata: under which id the 3D service keeps the chat's latest pictures, so the expert can look at them. */
+    static final String PICTURES_KEY = "solesonic/pictures";
 
     static final double THRESHOLD = 0.5;
 
@@ -60,11 +73,19 @@ public class Model3dExpert implements ExpertRoute {
     private final Generated3dModelService generated3dModelService;
     private final ChatAttachmentService chatAttachmentService;
     private final ChatContext chatContext;
+    private final ReferenceImageResolver referenceImageResolver;
+    private final Model3dServiceClient model3dServiceClient;
 
-    public Model3dExpert(Generated3dModelService generated3dModelService, ChatAttachmentService chatAttachmentService, ChatContext chatContext) {
+    public Model3dExpert(Generated3dModelService generated3dModelService,
+                         ChatAttachmentService chatAttachmentService,
+                         ChatContext chatContext,
+                         ReferenceImageResolver referenceImageResolver,
+                         Model3dServiceClient model3dServiceClient) {
         this.generated3dModelService = generated3dModelService;
         this.chatAttachmentService = chatAttachmentService;
         this.chatContext = chatContext;
+        this.referenceImageResolver = referenceImageResolver;
+        this.model3dServiceClient = model3dServiceClient;
     }
 
     @Override
@@ -99,7 +120,33 @@ public class Model3dExpert implements ExpertRoute {
             context.put(MODELS_KEY, models);
         }
 
+        picturesId(turn).ifPresent(picturesId -> context.put(PICTURES_KEY, picturesId.toString()));
+
         return context;
+    }
+
+    /**
+     * Without the pictures the expert still has their descriptions, so failing to hand them over doesn't stop the message.
+     */
+    private Optional<UUID> picturesId(RoutingTurn turn) {
+        List<UUID> attachmentIds = chatAttachmentService.latestForChat(turn.chatId(), turn.userId()).stream()
+                .map(ChatAttachmentSummary::id)
+                .toList();
+        List<byte[]> images = referenceImageResolver.usableAttachments(turn.userId(), attachmentIds).stream()
+                .limit(Model3dServiceClient.MAX_PICTURES)
+                .map(ChatAttachment::getFileData)
+                .toList();
+
+        if (images.isEmpty()) {
+            return Optional.empty();
+        }
+
+        try {
+            return Optional.of(model3dServiceClient.keepPictures(images));
+        } catch (Model3dServiceException model3dServiceException) {
+            log.warn("The 3D expert won't see the pictures of chat {}: {}", turn.chatId(), model3dServiceException.getMessage());
+            return Optional.empty();
+        }
     }
 
     private static Map<String, Object> metadata(Model model) {

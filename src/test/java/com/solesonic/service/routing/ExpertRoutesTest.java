@@ -1,8 +1,11 @@
 package com.solesonic.service.routing;
 
+import com.solesonic.exception.model3d.Model3dServiceException;
+import com.solesonic.model.chat.attachment.ChatAttachment;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
 import com.solesonic.service.chat.ChatMessageService;
 import com.solesonic.service.chat.attachment.ChatAttachmentService;
+import com.solesonic.service.image.ReferenceImageResolver;
 import com.solesonic.service.model3d.Generated3dModelService;
 import com.solesonic.service.model3d.Model3dServiceClient;
 import com.solesonic.service.routing.Intent.Kind;
@@ -19,6 +22,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,8 +49,11 @@ class ExpertRoutesTest {
     @Mock
     private ChatAttachmentService chatAttachmentService;
 
+    @Mock
+    private Model3dServiceClient model3dServiceClient;
+
     private Model3dExpert model3d() {
-        return new Model3dExpert(generated3dModelService, chatAttachmentService, chatContext);
+        return new Model3dExpert(generated3dModelService, chatAttachmentService, chatContext, new ReferenceImageResolver(chatAttachmentService), model3dServiceClient);
     }
 
     private static RoutingTurn turn(String message, UUID... attachmentIds) {
@@ -129,6 +136,32 @@ class ExpertRoutesTest {
 
         assertThat(model3d().claims(turn("", FILE_ID))).isTrue();
         assertThat(model3d().claims(turn("", UUID.randomUUID()))).isFalse();
+    }
+
+    private void theChatHasAPicture() {
+        ChatAttachment picture = new ChatAttachment();
+        picture.setId(FILE_ID);
+        picture.setContentType("image/jpeg");
+        picture.setFileData(new byte[]{1});
+        when(chatAttachmentService.latestForChat(CHAT_ID, USER_ID)).thenReturn(List.of(file(FILE_ID, "bell.jpg", "image/jpeg")));
+        when(chatAttachmentService.attachments(USER_ID, Set.of(FILE_ID))).thenReturn(List.of(picture));
+    }
+
+    @Test
+    void the3dExpertCanLookAtTheChatsPictures() {
+        UUID picturesId = UUID.randomUUID();
+        theChatHasAPicture();
+        when(model3dServiceClient.keepPictures(anyList())).thenReturn(picturesId);
+
+        assertThat(model3d().context(turn("a new clamp for this"))).isEqualTo(Map.of("solesonic/pictures", picturesId.toString()));
+    }
+
+    @Test
+    void the3dExpertGetsTheMessageAlsoWhenThePicturesCantBeKept() {
+        theChatHasAPicture();
+        when(model3dServiceClient.keepPictures(anyList())).thenThrow(new Model3dServiceException("down", null, null));
+
+        assertThat(model3d().context(turn("a new clamp for this"))).isEmpty();
     }
 
     @Test
