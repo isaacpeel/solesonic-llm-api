@@ -26,6 +26,7 @@ public final class A2AActivityExtension {
     public static final String PLAYER = "player";
     public static final String TEAM_STATS = "team-stats";
     public static final String LEADERS = "leaders";
+    public static final String INJURIES = "injuries";
     public static final String BOX_SCORE = "box-score";
     public static final String WATCH = "watch";
     public static final String PRODUCTS = "products";
@@ -46,7 +47,7 @@ public final class A2AActivityExtension {
     private static final String ACTIVITY = "activity";
 
     /** The cards an agent may send. The others, such as {@code calendar}, are this application's own tools' results. */
-    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS, BOX_SCORE,
+    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS, INJURIES, BOX_SCORE,
             WATCH, PRODUCTS, RECIPE, PLACES, TOUR_DATES, ITINERARY, LOG_ERRORS, LOG_HEALTH, LOG_TIMELINE, NETWORK_USAGE, ISSUES,
             PULL_REQUESTS, CODE_REVIEW, JOBS);
 

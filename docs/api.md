@@ -2864,7 +2864,7 @@ away, home: { abbreviation, score, winner, periods: [], leaders: [{ category, pl
 `leaders` are the season's before the game and the game's own after its start. `injuries` are left out of a finished game, and
 `lastFive`, newest first, is only there before one. `404` for a game that ESPN doesn't have, `502` when ESPN can't be read.
 
-The other cards of an agent such as `nba`, each `{ title, season, asOf, ... }`. `player` can have a few sentences below it; the others are
+The other cards of an agent such as `nba`, each `{ title, season, asOf, ... }`. `player`, and `injuries` for a named player, can have a few sentences below; the others are
 the whole reply, unless the agent lacks someone the question names:
 
 ```
@@ -2873,11 +2873,13 @@ player:     players: [{ id, name, jersey, position, team: TEAM, height, weight, 
                         stats: [{ ...STAT, career }], games: [{ day, away, opponent, result, score, stats: [STAT] }] }]
 team-stats: teams: [{ ...TEAM, record, standing, stats: [STAT] }]
 leaders:    categories: [{ name, leaders: [{ player, team: TEAM, value }] }]
+injuries:   teams: [{ ...TEAM, players: [{ name, position, status, injury, returns, updated, note }] }]
 TEAM: { abbreviation, name, color }    STAT: { label, name, value }
 ```
 
 Values are display text, and `asOf` is UTC. `asked` marks a team the question names. Several `players` or `teams` are a comparison, of at
 most 4. `games` are the last five, newest first, and `day` is the user's.
+`injuries` can be the whole league's: `returns` is ESPN's estimate, a date like `updated`, or empty.
 
 `activityType: "box-score"`, a live or finished game's, as the whole reply:
 
