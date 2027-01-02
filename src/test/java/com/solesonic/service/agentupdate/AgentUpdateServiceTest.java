@@ -5,6 +5,7 @@ import com.solesonic.model.agentupdate.AgentUpdate;
 import com.solesonic.model.agentupdate.AgentUpdateErrorCode;
 import com.solesonic.model.agentupdate.AgentUpdateRequest;
 import com.solesonic.model.agentupdate.AgentUpdateResponse;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.group.ChatGroup;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.push.PushEvent;
@@ -25,12 +26,14 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.DataIntegrityViolationException;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -73,7 +76,7 @@ class AgentUpdateServiceTest {
     void setUp() {
         writer = org.mockito.Mockito.spy(new AgentUpdateWriter(agentUpdateRepository, chatGroupRepository, chatWriter));
         service = new AgentUpdateService(agentUpdateRepository, writer, userProfileService,
-                pushNotificationService, openTasks, Clock.fixed(NOW, ZoneOffset.UTC), Set.of("jobs"), 10);
+                pushNotificationService, openTasks, Clock.fixed(NOW, ZoneOffset.UTC), JsonMapper.builder().build(), Set.of("jobs"), 10);
         when(agentUpdateRepository.findByAgentAndIdempotencyKey("jobs", KEY)).thenReturn(Optional.empty());
         when(userProfileService.profile(USER_ID)).thenReturn(Optional.of(new UserProfile(USER_ID, "alex", null, null)));
         when(chatGroupRepository.findByUserId(USER_ID)).thenReturn(List.of());
@@ -93,7 +96,36 @@ class AgentUpdateServiceTest {
 
     private static AgentUpdateRequest request(Boolean pinAgent) {
         return new AgentUpdateRequest(USER_ID, "jobs", "3 new jobs", "## Startups\n- [Data Engineer](https://acme.example/jobs/1)",
-                KEY, null, pinAgent);
+                KEY, null, pinAgent, null);
+    }
+
+    private static AgentUpdateRequest withCard(String activityType) {
+        return new AgentUpdateRequest(USER_ID, "jobs", "3 new jobs", "## Startups", KEY, null, true,
+                new AgentUpdateRequest.Card(activityType, Map.of("title", "3 new jobs")));
+    }
+
+    @Test
+    void aCardTakesThePlaceOfTheText() {
+        Chat chat = new Chat();
+        chat.setId(CHAT_ID);
+        when(chatWriter.write(eq(USER_ID), anyString(), any(), anyString(), any(), any())).thenReturn(chat);
+
+        service.deliver(withCard("jobs"));
+
+        ArgumentCaptor<List<ActivitySnapshot>> cards = ArgumentCaptor.captor();
+        verify(chatWriter).write(eq(USER_ID), eq("3 new jobs"), eq(GROUP_ID), eq(""), cards.capture(), any());
+        assertThat(cards.getValue()).singleElement().satisfies(card -> {
+            assertThat(card.activityType()).isEqualTo("jobs");
+            assertThat(card.content()).containsEntry("title", "3 new jobs");
+            assertThat(UUID.fromString(card.messageId())).isNotNull();
+        });
+    }
+
+    @Test
+    void theTextIsShownForACardThatAgentsDoNotSend() {
+        service.deliver(withCard("calendar"));
+
+        verify(chatWriter).write(eq(USER_ID), eq("3 new jobs"), eq(GROUP_ID), eq("## Startups"), any());
     }
 
     @Test
@@ -162,7 +194,7 @@ class AgentUpdateServiceTest {
         winner.setChatId(CHAT_ID);
         when(agentUpdateRepository.findByAgentAndIdempotencyKey("jobs", KEY)).thenReturn(Optional.empty(), Optional.of(winner));
         org.mockito.Mockito.doThrow(new DataIntegrityViolationException("duplicate key")).when(writer)
-                .write(any(), any(), any(), any(), any(), any(), any());
+                .write(any(), any(), any(), any(), any(), any(), any(), any());
 
         assertThat(service.deliver(request(false)).duplicate()).isTrue();
         verify(pushNotificationService, never()).push(any(), any());
@@ -185,18 +217,18 @@ class AgentUpdateServiceTest {
 
     @Test
     void onlyAllowlistedAgentsMayDeliver() {
-        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "feud", "t", "m", KEY, null, false)),
+        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "feud", "t", "m", KEY, null, false, null)),
                 AgentUpdateErrorCode.UNKNOWN_AGENT);
     }
 
     @Test
     void refusesMissingOrOversizedFields() {
-        assertError(() -> service.deliver(new AgentUpdateRequest(null, "jobs", "t", "m", KEY, null, false)), AgentUpdateErrorCode.INVALID_UPDATE);
-        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "m", "short", null, false)), AgentUpdateErrorCode.INVALID_UPDATE);
-        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "x".repeat(16 * 1024 + 1), KEY, null, false)),
+        assertError(() -> service.deliver(new AgentUpdateRequest(null, "jobs", "t", "m", KEY, null, false, null)), AgentUpdateErrorCode.INVALID_UPDATE);
+        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "m", "short", null, false, null)), AgentUpdateErrorCode.INVALID_UPDATE);
+        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "x".repeat(16 * 1024 + 1), KEY, null, false, null)),
                 AgentUpdateErrorCode.INVALID_UPDATE);
-        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "", "m", KEY, null, false)), AgentUpdateErrorCode.INVALID_UPDATE);
-        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "<img src=x>", KEY, null, false)),
+        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "", "m", KEY, null, false, null)), AgentUpdateErrorCode.INVALID_UPDATE);
+        assertError(() -> service.deliver(new AgentUpdateRequest(USER_ID, "jobs", "t", "<img src=x>", KEY, null, false, null)),
                 AgentUpdateErrorCode.INVALID_UPDATE);
     }
 

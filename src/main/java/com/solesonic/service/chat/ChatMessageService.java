@@ -434,7 +434,9 @@ public class ChatMessageService {
                 default -> chatMessage.getElicitationId() == null ? null : "card";
             };
 
-            if (role == null || StringUtils.isBlank(chatMessage.getMessage())) {
+            String cards = "assistant".equals(role) ? StringUtils.defaultString(mediaToolCallReplay.said(chatMessage.getActivities())) : "";
+
+            if (role == null || (StringUtils.isBlank(chatMessage.getMessage()) && cards.isEmpty())) {
                 continue;
             }
 
@@ -442,7 +444,7 @@ public class ChatMessageService {
                 case "user" -> AttachmentContextFormatter.prepend(chatMessage.getMessage(),
                         descriptions.getOrDefault(chatMessage.getId(), List.of()));
                 case "card" -> chatMessage.getMessage() + " Their answer: " + cardAnswer(chatMessage.getElicitationResponse());
-                default -> chatMessage.getMessage();
+                default -> cards + StringUtils.defaultString(chatMessage.getMessage());
             };
 
             characters += text.length();

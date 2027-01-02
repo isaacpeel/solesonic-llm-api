@@ -14,6 +14,7 @@ import com.solesonic.service.video.GeneratedVideoService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
@@ -50,6 +52,9 @@ public class MediaToolCallReplay {
             + "date. Its state when last read: %s.";
     private static final String LIST_CALENDAR_EVENTS = "list_calendar_events";
     private static final String VIDEO_FAILED = "The video could not be generated.";
+
+    /** Of a card in the history: a long list would fill the model's context on every later turn. */
+    private static final int MAX_CARD_CHARACTERS = 12_000;
 
     private final GeneratedImageService generatedImageService;
     private final GeneratedVideoService generatedVideoService;
@@ -125,6 +130,14 @@ public class MediaToolCallReplay {
         return calls.isEmpty() ? List.of() : messages(calls);
     }
 
+    /** What a message's cards showed, as text for an agent: a reply can be a card and no words, and "the first one" is then on it. */
+    String said(@Nullable List<ActivitySnapshot> activities) {
+        return activities == null ? "" : activities.stream()
+                .map(activity -> "(Shown as a card: " + activity.activityType() + ") "
+                        + StringUtils.abbreviate(jsonMapper.writeValueAsString(activity.content()), MAX_CARD_CHARACTERS) + "\n")
+                .collect(Collectors.joining());
+    }
+
     private @Nullable Call activityCall(ActivitySnapshot activity) {
         UUID id = UUID.fromString(activity.messageId());
         Map<String, Object> content = activity.content();
@@ -138,11 +151,10 @@ public class MediaToolCallReplay {
                     jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), A2AActivityExtension.SCHEDULE))),
                     "The user was shown these games as a card, with the times in " + content.get("timeZone") + " (start is in UTC here): "
                             + jsonMapper.writeValueAsString(content.get("games")));
-            case A2AActivityExtension.STANDINGS, A2AActivityExtension.PLAYER, A2AActivityExtension.TEAM_STATS, A2AActivityExtension.LEADERS,
-                 A2AActivityExtension.BOX_SCORE ->
-                    new Call(id, ASK_EXPERTS,
-                            jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), activity.activityType()))),
-                            "The user was shown this as a card: " + jsonMapper.writeValueAsString(content));
+            case String type when A2AActivityExtension.isAgentType(type) -> new Call(id, ASK_EXPERTS,
+                    jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), type))),
+                    "The user was shown this as a card: "
+                            + StringUtils.abbreviate(jsonMapper.writeValueAsString(content), MAX_CARD_CHARACTERS));
             default -> null;
         };
     }

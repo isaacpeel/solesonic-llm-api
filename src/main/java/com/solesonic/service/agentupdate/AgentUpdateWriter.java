@@ -1,15 +1,18 @@
 package com.solesonic.service.agentupdate;
 
 import com.solesonic.model.agentupdate.AgentUpdate;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.group.ChatGroup;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.repository.agentupdate.AgentUpdateRepository;
 import com.solesonic.repository.chat.ChatGroupRepository;
 import com.solesonic.service.interest.InterestChatWriter;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -32,9 +35,11 @@ public class AgentUpdateWriter {
 
     @Transactional
     public AgentUpdate write(UUID userId, String agent, String idempotencyKey, String groupName, String title,
-                             String markdown, ZonedDateTime now) {
+                             String markdown, @Nullable ActivitySnapshot card, ZonedDateTime now) {
         UUID chatGroupId = chatGroup(userId, groupName, now);
-        Chat chat = chatWriter.write(userId, title, chatGroupId, markdown, now);
+        Chat chat = card == null
+                ? chatWriter.write(userId, title, chatGroupId, markdown, now)
+                : chatWriter.write(userId, title, chatGroupId, "", List.of(card), now);
 
         AgentUpdate agentUpdate = new AgentUpdate();
         agentUpdate.setId(UUID.randomUUID());

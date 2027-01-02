@@ -1,15 +1,18 @@
 package com.solesonic.service.interest;
 
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.history.Chat;
 import com.solesonic.model.chat.history.ChatMessage;
 import com.solesonic.repository.chat.ChatRepository;
 import com.solesonic.service.chat.ChatMessageService;
+import org.jspecify.annotations.Nullable;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -36,6 +39,12 @@ public class InterestChatWriter {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Chat write(UUID userId, String name, UUID chatGroupId, String text, ZonedDateTime now) {
+        return write(userId, name, chatGroupId, text, null, now);
+    }
+
+    /** As {@link #write(UUID, String, UUID, String, ZonedDateTime)}, with cards on the message. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Chat write(UUID userId, String name, UUID chatGroupId, String text, @Nullable List<ActivitySnapshot> cards, ZonedDateTime now) {
         Chat chat = new Chat();
         chat.setUserId(userId);
         chat.setName(name);
@@ -48,6 +57,7 @@ public class InterestChatWriter {
         chatMessage.setChatId(saved.getId());
         chatMessage.setMessageType(MessageType.ASSISTANT);
         chatMessage.setMessage(text);
+        chatMessage.setActivities(cards);
         chatMessageService.save(chatMessage);
 
         return saved;

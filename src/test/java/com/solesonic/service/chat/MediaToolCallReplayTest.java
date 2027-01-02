@@ -83,7 +83,8 @@ class MediaToolCallReplayTest {
 
     @Test
     void anExpertsStatisticsCardsAreReplayedWithWhatTheyShowed() {
-        for (String type : List.of("standings", "player", "team-stats", "leaders", "box-score")) {
+        for (String type : List.of("standings", "player", "team-stats", "leaders", "box-score", "watch", "products", "recipe", "places", "tour-dates",
+                "itinerary", "log-errors", "log-health", "log-timeline", "network-usage", "issues", "pull-requests", "code-review", "jobs")) {
             List<Message> replayed = mediaToolCallReplay.activities(List.of(new com.solesonic.model.chat.ActivitySnapshot(
                     UUID.randomUUID().toString(), type, Map.of("title", "Nikola Jokic", "season", "2026-27"))));
 
@@ -91,6 +92,15 @@ class MediaToolCallReplayTest {
                     .satisfies(call -> assertThat(call.arguments()).isEqualTo("{\"question\":\"Nikola Jokic\"}"));
             assertThat(((ToolResponseMessage) replayed.getLast()).getResponses().getFirst().responseData()).contains("2026-27");
         }
+    }
+
+    @Test
+    void anAgentIsToldWhatACardSaid_cutShortWhenItIsLong() {
+        String said = mediaToolCallReplay.said(List.of(new com.solesonic.model.chat.ActivitySnapshot(UUID.randomUUID().toString(), "issues",
+                Map.of("issues", List.of(Map.of("key", "IB-1", "summary", "x".repeat(20_000)))))));
+
+        assertThat(said).startsWith("(Shown as a card: issues) {\"issues\":").hasSizeLessThan(13_000).endsWith("...\n");
+        assertThat(mediaToolCallReplay.said(null)).isEmpty();
     }
 
     @Test

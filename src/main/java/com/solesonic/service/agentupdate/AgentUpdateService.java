@@ -1,19 +1,23 @@
 package com.solesonic.service.agentupdate;
 
 import com.solesonic.exception.agentupdate.AgentUpdateException;
+import com.solesonic.model.a2a.A2AActivityExtension;
 import com.solesonic.model.agentupdate.AgentUpdate;
 import com.solesonic.model.agentupdate.AgentUpdateRequest;
 import com.solesonic.model.agentupdate.AgentUpdateResponse;
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.push.PushEvent;
 import com.solesonic.repository.agentupdate.AgentUpdateRepository;
 import com.solesonic.service.a2a.OpenTasks;
 import com.solesonic.service.push.PushNotificationService;
 import com.solesonic.service.user.UserProfileService;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -56,6 +60,7 @@ public class AgentUpdateService {
     private final PushNotificationService pushNotificationService;
     private final OpenTasks openTasks;
     private final Clock clock;
+    private final JsonMapper jsonMapper;
     private final Set<String> allowedAgents;
     private final int maxPerDay;
 
@@ -65,6 +70,7 @@ public class AgentUpdateService {
                               PushNotificationService pushNotificationService,
                               OpenTasks openTasks,
                               Clock clock,
+                              JsonMapper jsonMapper,
                               @Value("${solesonic.agent-updates.agents:jobs}") Set<String> allowedAgents,
                               @Value("${solesonic.agent-updates.max-per-day:10}") int maxPerDay) {
         this.agentUpdateRepository = agentUpdateRepository;
@@ -73,6 +79,7 @@ public class AgentUpdateService {
         this.pushNotificationService = pushNotificationService;
         this.openTasks = openTasks;
         this.clock = clock;
+        this.jsonMapper = jsonMapper;
         this.allowedAgents = Set.copyOf(allowedAgents);
         this.maxPerDay = maxPerDay;
     }
@@ -101,7 +108,7 @@ public class AgentUpdateService {
 
         try {
             written = writer.write(valid.userId(), valid.agent(), valid.idempotencyKey(), valid.groupName(),
-                    valid.title(), valid.markdown(), now);
+                    valid.title(), valid.markdown(), valid.card(), now);
         } catch (DataIntegrityViolationException raced) {
             //Two deliveries of one key at once: the other one won, so this one is its duplicate.
             AgentUpdate winner = agentUpdateRepository.findByAgentAndIdempotencyKey(valid.agent(), valid.idempotencyKey())
@@ -175,10 +182,17 @@ public class AgentUpdateService {
             throw AgentUpdateException.invalid("groupName must not be empty.");
         }
 
-        return new Valid(request.userId(), agent, title, markdown, idempotencyKey, groupName, Boolean.TRUE.equals(request.pinAgent()));
+        return new Valid(request.userId(), agent, title, markdown, idempotencyKey, groupName, Boolean.TRUE.equals(request.pinAgent()),
+                card(request.card()));
+    }
+
+    private @Nullable ActivitySnapshot card(AgentUpdateRequest.@Nullable Card card) {
+        return card == null ? null : A2AActivityExtension.checked(card.activityType(), card.content(), jsonMapper)
+                .map(activity -> new ActivitySnapshot(UUID.randomUUID().toString(), activity.activityType(), card.content()))
+                .orElse(null);
     }
 
     record Valid(UUID userId, String agent, String title, String markdown, String idempotencyKey, String groupName,
-                 boolean pinAgent) {
+                 boolean pinAgent, @Nullable ActivitySnapshot card) {
     }
 }

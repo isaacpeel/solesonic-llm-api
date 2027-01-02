@@ -2794,6 +2794,7 @@ have it pushed, the way a news interest does. It is never called with a user's t
 | `markdown` | Required, at most 16 KB. Kept: plain markdown and inline `[text](https://...)` links. Removed: images, HTML, reference links, bare URLs, non-https links (only their label stays), email addresses |
 | `idempotencyKey` | Required, 8 to 128 of `A-Z a-z 0-9 : . _ -`. Unique per agent |
 | `groupName` | Optional. The user's chat group to file it in, created the first time; default `Jobs` for `jobs` |
+| `card` | Optional. `{ activityType, content }`, as an agent sends one over A2A (see Activity Cards). Shown in place of `markdown`, which is shown when the card can't be |
 | `pinAgent` | Optional. `true` notes the agent as the last to speak in the new chat (for 24 h), so a reply about the update goes to the agent with `contextId` = the chat id |
 
 - **`201`** `{"chatId": "<uuid>", "updateId": "<uuid>", "duplicate": false}`: one chat holding one
@@ -2812,7 +2813,7 @@ Errors are `{"errorCode": "...", "message": "..."}`; messages never repeat the u
 
 A tool, or an A2A agent, can show its result as a card, sent as an AG-UI `ACTIVITY_SNAPSHOT` while the turn runs and kept on the turn's assistant message:
 `activities` on a `ChatMessage`, in history and on the `RUN_FINISHED` frame, is `[{ messageId, activityType, content }]`, or null. The
-content comes from the tool or the agent's data, never from the model. A client ignores an `activityType` it doesn't know. A card can be the
+content comes from the tool or the agent's data, except where said below. A client ignores an `activityType` it doesn't know. A card can be the
 whole reply: the message is then empty.
 
 `activityType: "calendar"`, from `list_calendar_events`:
@@ -2878,10 +2879,34 @@ away, home: { abbreviation, score, winner, periods: [], totals: [], players: [{ 
 
 `404` for a game without a box score yet, `502` when ESPN can't be read.
 
+The cards of the other agents. A text that isn't known is empty, an unknown number is null, and `sources` is `[{ name, url }]`:
+
+```
+watch:         { title, country, titles: [{ name, year, kind: tv|movie, why, sources, status: available|paid|none|unchecked,
+                 included: [], free: [], paid: [], url }] }
+products:      { title, recommendation, products: [{ name, price, bestFor, pros: [], cons: [], specs: [{ name, value }], sources }] }
+recipe:        { title, servings, time, ingredients: [{ amount, unit, item }], steps: [], tips: [], sources }
+places:        { title, places: [{ name, area, price, knownFor, note, sources }] }
+tour-dates:    { title, dates: [{ date, city, venue, note, sources }] }
+itinerary:     { title, before: [{ text, sources }], days: [{ title, items: [{ time, text }] }], sources }
+log-errors:    { title, since, errors: [{ service, type, message, count, previous, isNew, lastSeen, url }], truncated }
+log-health:    { title, services: [{ service, records, errors, warnings, lastRecord }], restarts: [{ at, service }] }
+log-timeline:  { title, bucket: minute|hour|day, services: [], points: [{ at, records, errors, warnings }] }
+network-usage: { title, kind: devices|apps, from, to, rows: [{ name, detail, bytes, flows }], truncated }
+issues:        { title, jql, first, total, issues: [{ key, url, summary, status, assignee, issueType, priority, updated }] }
+pull-requests: { title, pullRequests: [{ repository, number, title, author, state, review, created, url }], notes: [] }
+code-review:   { repository, number, title, url, commit, summary, findings: [{ file, problem, why }], notes: [] }
+jobs:          { title, jobs: [{ number, title, url, company, size, location, mode, salary, why: [], updated }], question }
+```
+
+`products`, `recipe`, `places`, `tour-dates`, `itinerary` and the suggestions in `watch` are written by a model from web pages, and
+checked by the agent: it puts in the links itself, and leaves out an entry without a source. The others are data. A reply to a job names it
+by its `number`. The `log-*` and `network-usage` cards have an answer in words below them.
+
 A card reaches the chat the same way when the chat model asks the experts itself (`ask_experts`).
 
 An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
-artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only these six types are accepted from an agent, up to 64 KB,
+artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only the types above, without `calendar`, are accepted from an agent, up to 64 KB,
 and not in a shared conversation.
 
 ## Scheduled Actions

@@ -237,7 +237,7 @@ class AgentIdentityTest {
         AgentDelegationService delegations = mock(AgentDelegationService.class);
         when(delegations.authorize(USER, "jobs")).thenReturn(true);
         AgentUpdateIdentityGuard enforce = new AgentUpdateIdentityGuard(delegations, "enforce");
-        AgentUpdateRequest request = new AgentUpdateRequest(USER, "jobs", "t", "m", "key-12345678", null, null);
+        AgentUpdateRequest request = new AgentUpdateRequest(USER, "jobs", "t", "m", "key-12345678", null, null, null);
 
         enforce.check(request, callerJwt("agent-jobs"));
 

@@ -1,5 +1,6 @@
 package com.solesonic.service.chat;
 
+import com.solesonic.model.chat.ActivitySnapshot;
 import com.solesonic.model.chat.ChatRequest;
 import com.solesonic.model.chat.attachment.ChatAttachmentDescription;
 import com.solesonic.model.chat.attachment.ChatAttachmentSummary;
@@ -166,6 +167,19 @@ class ChatMessageServiceTest {
         assertThat(conversation.getFirst().get("text")).contains("a red error").endsWith("what is this?");
         assertThat(conversation.get(3).get("text")).isEqualTo("Assign 4 issues? Pick who. Their answer: Reject");
         assertThat(conversation.getLast().get("text")).isEqualTo("Assign 2 issues? Their answer: none");
+    }
+
+    @Test
+    void anAgentIsToldWhatAReplyThatIsOnlyACardShowed() {
+        List<ActivitySnapshot> cards = List.of(new ActivitySnapshot(UUID.randomUUID().toString(), "issues", Map.of()));
+        ChatMessage reply = chatMessage(MessageType.ASSISTANT, "");
+        reply.setActivities(cards);
+        when(mediaToolCallReplay.said(cards)).thenReturn("(Shown as a card: issues) IB-1\n");
+        when(chatMessageRepository.findByChatId(chatId)).thenReturn(List.of(
+                chatMessage(MessageType.USER, "my open issues"), reply, chatMessage(MessageType.USER, "close the first one")));
+
+        assertThat(chatMessageService.conversationSoFar(chatId).getLast())
+                .isEqualTo(Map.of("role", "assistant", "text", "(Shown as a card: issues) IB-1\n"));
     }
 
     @Test
