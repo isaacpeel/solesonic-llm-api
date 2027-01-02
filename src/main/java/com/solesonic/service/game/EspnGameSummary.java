@@ -10,7 +10,8 @@ import java.util.List;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 record EspnGameSummary(@Nullable Header header, @Nullable List<TeamLeaders> leaders, @Nullable List<TeamInjuries> injuries,
-                       @Nullable List<TeamResults> lastFiveGames, @Nullable List<Series> seasonseries) {
+                       @Nullable List<TeamResults> lastFiveGames, @Nullable List<Series> seasonseries,
+                       @Nullable BoxScore boxscore) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Header(@Nullable List<Competition> competitions) {
@@ -54,7 +55,29 @@ record EspnGameSummary(@Nullable Header header, @Nullable List<TeamLeaders> lead
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Athlete(@Nullable String shortName) {
+    record Athlete(@Nullable String shortName, @Nullable String displayName, @Nullable Position position) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Position(@Nullable String abbreviation) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record BoxScore(@Nullable List<TeamPlayers> players) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record TeamPlayers(@Nullable Team team, @Nullable List<PlayerTable> statistics) {
+    }
+
+    /** {@code names} label the columns of {@code totals} and of each player's {@code stats}. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PlayerTable(@Nullable List<String> names, @Nullable List<String> descriptions, @Nullable List<String> totals,
+                       @Nullable List<PlayerRow> athletes) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PlayerRow(@Nullable Athlete athlete, @Nullable Boolean starter, @Nullable List<String> stats) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

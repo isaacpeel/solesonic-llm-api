@@ -1,5 +1,6 @@
 package com.solesonic.service.game;
 
+import com.solesonic.model.game.GameBoxScore;
 import com.solesonic.model.game.GameDetails;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,19 @@ class NbaGameServiceTest {
                 {"atVs": "@", "gameDate": "2026-12-23T01:00Z", "score": "127-117", "gameResult": "W", "opponent": {"abbreviation": "OKC"}},
                 {"atVs": "vs", "gameDate": "2026-12-26T01:00Z", "score": "129-102", "gameResult": "L", "opponent": {"abbreviation": "ATL"}}]}],
              "seasonseries": [{"type": "season", "summary": "Series tied 1-1"}]}
+            """;
+
+    private static final String BOX_SCORE = """
+            {"header": {"competitions": [{"competitors": [
+                {"homeAway": "home", "team": {"abbreviation": "DET"}, "score": "58", "winner": true, "linescores": [{"displayValue": "58"}]},
+                {"homeAway": "away", "team": {"abbreviation": "ORL"}, "score": "56"}],
+              "status": {"type": {"state": "%s", "shortDetail": "Halftime"}}}]},
+             "boxscore": {"players": [
+                {"team": {"abbreviation": "ORL"}, "statistics": [{"names": ["MIN", "PTS"], "descriptions": ["Minutes", "Points"], "totals": ["", "56"],
+                  "athletes": [{"starter": true, "athlete": {"displayName": "Paolo Banchero", "position": {"abbreviation": "F"}}, "stats": %s}]}]},
+                {"team": {"abbreviation": "DET"}, "statistics": [{"names": ["MIN", "PTS"], "descriptions": ["Minutes", "Points"], "totals": ["", "58"],
+                  "athletes": [{"starter": false, "athlete": {"displayName": "Ausar Thompson"}, "stats": ["12", "9"]},
+                               {"starter": false, "athlete": {"displayName": "Did Not"}, "stats": []}]}]}]}}
             """;
 
     private MockRestServiceServer espn;
@@ -93,6 +107,32 @@ class NbaGameServiceTest {
 
         assertThat(game.status()).isEqualTo("Postponed");
         assertThat(game.home()).extracting(GameDetails.Team::score, GameDetails.Team::winner).containsExactly("", false);
+    }
+
+    @Test
+    void aBoxScore_hasEachTeamsPlayers_andIsReadOnceForEveryone() {
+        espn.expect(once(), requestTo(URL)).andRespond(withSuccess(BOX_SCORE.formatted("in", "[\"15\", \"20\"]"), MediaType.APPLICATION_JSON));
+
+        GameBoxScore boxScore = nbaGameService.boxScore(GAME);
+
+        assertThat(boxScore.status()).isEqualTo("Halftime");
+        assertThat(boxScore.columns()).containsExactly(new GameBoxScore.Column("MIN", "Minutes"), new GameBoxScore.Column("PTS", "Points"));
+        assertThat(boxScore.away().players()).containsExactly(new GameBoxScore.Player("Paolo Banchero", "F", true, List.of("15", "20")));
+        assertThat(boxScore.home()).isEqualTo(new GameBoxScore.Side("DET", "58", false, List.of("58"), List.of("", "58"),
+                List.of(new GameBoxScore.Player("Ausar Thompson", "", false, List.of("12", "9"))), List.of("Did Not")));
+        assertThat(nbaGameService.boxScore(GAME)).isSameAs(boxScore);
+        espn.verify();
+    }
+
+    @Test
+    void aGameWithoutNumbersYet_hasNoBoxScore() {
+        espn.expect(requestTo(URL)).andRespond(withSuccess(BOX_SCORE.formatted("pre", "[]"), MediaType.APPLICATION_JSON));
+        espn.expect(requestTo(URL)).andRespond(withSuccess(SUMMARY.formatted("{\"state\": \"pre\"}", "0"), MediaType.APPLICATION_JSON));
+
+        for (int read = 0; read < 2; read++) {
+            assertThatThrownBy(() -> nbaGameService.boxScore(GAME)).isInstanceOfSatisfying(ResponseStatusException.class,
+                    exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        }
     }
 
     @Test
