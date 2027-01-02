@@ -55,12 +55,16 @@ public class ChatStreamSubscriber {
      * frame at a time, hundreds of them, and the network turns each into its own round trip. The merged
      * frame carries the id of the last frame it covers, so the resume cursor is unchanged. Whatever is
      * written after the backlog is read is streamed live, frame by frame, as before.
+     * <p>
+     * A reader without a cursor wants the current run. The buffer also holds the chat's earlier runs, and
+     * replaying those would end the response at the first one's terminal frame.
      */
     private Flux<ServerSentEvent<?>> backlogThenLive(String streamKey, String lastEventId) {
         return redisTemplate.<String, String>opsForStream()
                 .range(streamKey, backlogRange(lastEventId))
                 .map(this::toServerSentEvent)
                 .collectList()
+                .map(frames -> isFromBeginning(lastEventId) ? latestRun(frames) : frames)
                 .flatMapMany(backlogFrames -> {
                     if (backlogFrames.isEmpty()) {
                         return receive(streamKey, lastEventId);
@@ -78,11 +82,28 @@ public class ChatStreamSubscriber {
     }
 
     private static Range<String> backlogRange(String lastEventId) {
-        if (lastEventId == null || lastEventId.isBlank() || StreamEventId.isBeginning(lastEventId.trim())) {
+        if (isFromBeginning(lastEventId)) {
             return Range.unbounded();
         }
 
         return Range.rightUnbounded(Range.Bound.exclusive(lastEventId.trim()));
+    }
+
+    private static boolean isFromBeginning(String lastEventId) {
+        return lastEventId == null || lastEventId.isBlank() || StreamEventId.isBeginning(lastEventId.trim());
+    }
+
+    /**
+     * The frames from the last {@code RUN_STARTED} on, or all of them if it has been trimmed away.
+     */
+    static List<ServerSentEvent<?>> latestRun(List<ServerSentEvent<?>> frames) {
+        for (int index = frames.size() - 1; index > 0; index--) {
+            if (EventType.RUN_STARTED.value().equals(frames.get(index).event())) {
+                return frames.subList(index, frames.size());
+            }
+        }
+
+        return frames;
     }
 
     List<ServerSentEvent<?>> coalesceTextDeltas(List<ServerSentEvent<?>> frames) {

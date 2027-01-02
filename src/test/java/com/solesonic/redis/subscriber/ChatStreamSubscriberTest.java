@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.data.redis.core.ReactiveStreamOperations;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
@@ -12,8 +15,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ChatStreamSubscriberTest {
@@ -22,6 +29,9 @@ class ChatStreamSubscriberTest {
 
     @Mock
     private ReactiveStringRedisTemplate redisTemplate;
+
+    @Mock
+    private ReactiveStreamOperations<String, String, String> streamOperations;
 
     private ChatStreamSubscriber subscriber() {
         return new ChatStreamSubscriber(redisTemplate, JSON_MAPPER, 5L, 1L);
@@ -150,5 +160,59 @@ class ChatStreamSubscriberTest {
 
         assertThat(coalesced).extracting(ServerSentEvent::id).containsExactly("1-0", "2-0", "3-0");
         assertThat(coalesced.get(1)).isSameAs(unreadable);
+    }
+
+    private static MapRecord<String, String, String> record(String id, String type) {
+        return StreamRecords.newRecord().in("stream").withId(id).ofMap(Map.of("type", type, "payload", "{}"));
+    }
+
+    private void buffered(List<MapRecord<String, String, String>> records) {
+        when(redisTemplate.<String, String>opsForStream()).thenReturn(streamOperations);
+        when(streamOperations.range(eq("stream"), any())).thenReturn(Flux.fromIterable(records));
+    }
+
+    @Test
+    void readingFromTheBeginningReplaysOnlyTheLatestRun() {
+        buffered(List.of(
+                record("1-0", "RUN_STARTED"),
+                record("2-0", "RUN_FINISHED"),
+                record("3-0", "RUN_STARTED"),
+                record("4-0", "CUSTOM"),
+                record("5-0", "RUN_FINISHED")));
+
+        List<ServerSentEvent<?>> emitted = subscriber().subscribe("stream", "0").collectList().block(Duration.ofSeconds(10));
+
+        assertThat(emitted).extracting(ServerSentEvent::id).containsExactly("3-0", "4-0", "5-0");
+    }
+
+    @Test
+    void readingFromACursorReplaysEveryFrameUpToTheEndOfThatRun() {
+        buffered(List.of(
+                record("2-0", "CUSTOM"),
+                record("3-0", "RUN_FINISHED"),
+                record("4-0", "RUN_STARTED"),
+                record("5-0", "RUN_FINISHED")));
+
+        List<ServerSentEvent<?>> emitted = subscriber().subscribe("stream", "1-0").collectList().block(Duration.ofSeconds(10));
+
+        assertThat(emitted).extracting(ServerSentEvent::id).containsExactly("2-0", "3-0");
+    }
+
+    @Test
+    void theLatestRunIsTheOneStillWaitingForAnAnswer() {
+        List<ServerSentEvent<?>> latestRun = ChatStreamSubscriber.latestRun(List.of(
+                idFrame("1-0", "RUN_STARTED"),
+                idFrame("2-0", "RUN_FINISHED"),
+                idFrame("3-0", "RUN_STARTED"),
+                idFrame("4-0", "TOOL_CALL_ARGS")));
+
+        assertThat(latestRun).extracting(ServerSentEvent::id).containsExactly("3-0", "4-0");
+    }
+
+    @Test
+    void keepsEveryFrameWhenTheRunStartWasTrimmedAway() {
+        List<ServerSentEvent<?>> frames = List.of(idFrame("1-0", "TEXT_MESSAGE_CONTENT"), idFrame("2-0", "CUSTOM"));
+
+        assertThat(ChatStreamSubscriber.latestRun(frames)).isEqualTo(frames);
     }
 }
