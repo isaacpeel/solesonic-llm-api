@@ -164,6 +164,9 @@ class PromptServiceTest {
     private ToolCallback expertsToolCallback;
 
     @Mock
+    private ToolCallback askUserToolCallback;
+
+    @Mock
     private ToolCallback scheduleToolCallback;
 
     @Mock
@@ -686,7 +689,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_offersGmailToAUserWithGoogleConnectedAndTheRole() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(true);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(unwrapped(tools)).containsExactly(webTool, gmailSearch, imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         assertThat(tools.get(1)).isNotInstanceOf(UndatedWebResultToolCallback.class);
     }
@@ -695,7 +698,7 @@ class PromptServiceTest {
     void stream_onTheDefaultRoute_leavesOutGmailWhenGoogleIsNotConnected() {
         List<ToolCallback> tools = defaultRouteToolsWithGmailRole(false);
 
-        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(unwrapped(tools)).containsExactly(webTool, imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         verify(mcpIdentityProvider, never()).getToolCallbacks(GMAIL_TOOLS);
     }
@@ -727,7 +730,7 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
         assertThat(tools.getValue().get(1)).isInstanceOf(PipelineRunToolCallback.class);
-        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(unwrapped(tools.getValue())).containsExactly(webTool, startPipeline, imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
 
         assertThat(systemPromptSent())
@@ -809,7 +812,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<List<ToolCallback>> tools = ArgumentCaptor.captor();
         verify(requestSpec).tools(tools.capture());
-        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(unwrapped(tools.getValue())).containsExactly(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback);
         assertThat(tools.getValue().getFirst()).isInstanceOf(UndatedWebResultToolCallback.class);
 
@@ -918,6 +921,7 @@ class PromptServiceTest {
         lenient().when(localToolRegistry.callback(ImageGenerationTool.GENERATE_IMAGE)).thenReturn(imageToolCallback);
         lenient().when(localToolRegistry.callback(VideoGenerationTool.GENERATE_VIDEO)).thenReturn(videoToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ExpertsTool.ASK_EXPERTS)).thenReturn(expertsToolCallback);
+        lenient().when(localToolRegistry.callback(com.solesonic.tools.AskUserTool.ASK_USER)).thenReturn(askUserToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.SCHEDULE_ACTION)).thenReturn(scheduleToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.LIST_SCHEDULED_ACTIONS)).thenReturn(scheduleListToolCallback);
         lenient().when(localToolRegistry.callback(com.solesonic.tools.ScheduledActionTools.DELETE_SCHEDULED_ACTION)).thenReturn(scheduleDeleteToolCallback);
@@ -1193,7 +1197,7 @@ class PromptServiceTest {
         ArgumentCaptor<List<ToolCallback>> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
 
-        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(unwrapped(toolsCaptor.getValue())).isEqualTo(List.of(webSearch, imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback));
     }
 
@@ -1419,7 +1423,7 @@ class PromptServiceTest {
 
         ArgumentCaptor<Object> toolsCaptor = ArgumentCaptor.captor();
         verify(requestSpec).tools(toolsCaptor.capture());
-        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, expertsToolCallback,
+        assertThat(toolsCaptor.getValue()).isEqualTo(List.of(imageToolCallback, videoToolCallback, expertsToolCallback, askUserToolCallback,
                 scheduleToolCallback, scheduleListToolCallback, scheduleDeleteToolCallback));
     }
 

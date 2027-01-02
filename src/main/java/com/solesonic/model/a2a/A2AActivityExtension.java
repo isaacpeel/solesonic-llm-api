@@ -42,6 +42,8 @@ public final class A2AActivityExtension {
     public static final String PULL_REQUESTS = "pull-requests";
     public static final String CODE_REVIEW = "code-review";
     public static final String JOBS = "jobs";
+    /** Answers to the question the reply asks, one of which the user can send with a click. */
+    public static final String QUESTION = "question";
 
     static final int MAX_CONTENT_CHARACTERS = 64 * 1024;
     private static final String ACTIVITY = "activity";
@@ -49,7 +51,7 @@ public final class A2AActivityExtension {
     /** The cards an agent may send. The others, such as {@code calendar}, are this application's own tools' results. */
     private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS, INJURIES, BOX_SCORE,
             WATCH, PRODUCTS, RECIPE, PLACES, TOUR_DATES, ITINERARY, LOG_ERRORS, LOG_HEALTH, LOG_TIMELINE, NETWORK_USAGE, ISSUES,
-            PULL_REQUESTS, CODE_REVIEW, JOBS);
+            PULL_REQUESTS, CODE_REVIEW, JOBS, QUESTION);
 
     private A2AActivityExtension() {
     }

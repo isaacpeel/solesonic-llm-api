@@ -89,6 +89,7 @@ import static com.solesonic.mcp.client.IdentityToolCallback.USER_ID;
 import static com.solesonic.mcp.client.IdentityToolCallback.USER_TOKEN;
 import static com.solesonic.service.prompt.ChatStreamSupport.capturingContentFlux;
 import static com.solesonic.service.prompt.ChatStreamSupport.chatOptions;
+import static com.solesonic.tools.AskUserTool.ASK_USER;
 import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
 import static com.solesonic.tools.ScheduledActionTools.DELETE_SCHEDULED_ACTION;
@@ -165,6 +166,9 @@ public class PromptService {
             Work out the date and time yourself, and ask only if the user gave no idea of when. \
             When a reminder is about an email, read the email first and put its sender, subject and what matters in the reminder. \
             Don't do the scheduled work now unless the user also asks for that.""";
+    private static final String ASK_USER_RULE = """
+            - When you need the user to choose, confirm or clarify something before you can go on, ask with ask_user instead of writing the \
+            question yourself, so that they can click an answer. Don't ask what you can sensibly decide.""";
     private static final String NO_SCHEDULE_RULE = "- You can't set reminders or schedule anything in this turn. When asked to, say that "
             + "it only works in a private chat.";
     private static final String GOOGLE_RULE = """
@@ -567,7 +571,7 @@ public class PromptService {
                 ? vectorStoreService.retrievalAugmentationAdvisor(userId, chatId, llmApiKey)
                 : vectorStoreService.sharedRetrievalAugmentationAdvisor(chatId, llmApiKey);
 
-        //Lets ask_experts write the reply itself, as its answer arrives.
+        //Lets ask_experts and ask_user write the reply themselves.
         LiveAnswer liveAnswer = shared == null ? new LiveAnswer() : null;
         Map<String, Object> toolContext = new HashMap<>(contextMap);
 
@@ -630,7 +634,7 @@ public class PromptService {
                 slashCommandService.offersCommands() ? SLASH_COMMAND_HINT : "",
                 EXPERTS_RULE,
                 deploys ? DEPLOY_RULE : NO_DEPLOY_RULE,
-                SCHEDULE_RULE + "\n" + googleRule);
+                SCHEDULE_RULE + "\n" + googleRule + "\n" + ASK_USER_RULE);
     }
 
     /**
@@ -731,6 +735,7 @@ public class PromptService {
         toolCallbacks.add(localToolRegistry.callback(GENERATE_IMAGE));
         toolCallbacks.add(localToolRegistry.callback(GENERATE_VIDEO));
         toolCallbacks.add(localToolRegistry.callback(ASK_EXPERTS));
+        toolCallbacks.add(localToolRegistry.callback(ASK_USER));
         toolCallbacks.add(localToolRegistry.callback(SCHEDULE_ACTION));
         toolCallbacks.add(localToolRegistry.callback(LIST_SCHEDULED_ACTIONS));
         toolCallbacks.add(localToolRegistry.callback(DELETE_SCHEDULED_ACTION));

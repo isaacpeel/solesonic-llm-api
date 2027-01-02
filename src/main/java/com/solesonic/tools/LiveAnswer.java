@@ -26,7 +26,7 @@ public final class LiveAnswer {
     private boolean open;
     private boolean finished;
     private boolean textBefore;
-    private List<ModelCallMetadata> modelCalls = List.of();
+    private @Nullable List<ModelCallMetadata> modelCalls = List.of();
 
     /**
      * The open answer of the turn this tool call belongs to, or null when the model is to write the reply.
@@ -73,9 +73,9 @@ public final class LiveAnswer {
     }
 
     /**
-     * @param modelCalls the model calls of whoever wrote it, empty when they aren't known
+     * @param modelCalls the model calls of whoever wrote it, empty when they aren't known, null when it was the chat model
      */
-    public synchronized void finish(List<ModelCallMetadata> modelCalls) {
+    public synchronized void finish(@Nullable List<ModelCallMetadata> modelCalls) {
         this.modelCalls = modelCalls;
         finished = true;
     }

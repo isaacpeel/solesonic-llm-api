@@ -95,6 +95,17 @@ class MediaToolCallReplayTest {
     }
 
     @Test
+    void aQuestionIsReplayedWithItsAnswers_soTheSecondOneMeansSomething() {
+        List<Message> replayed = mediaToolCallReplay.activities(List.of(new com.solesonic.model.chat.ActivitySnapshot(
+                UUID.randomUUID().toString(), "question", Map.of("question", "Which size?", "options", List.of("Small", "Large"), "other", true))));
+
+        assertThat(((AssistantMessage) replayed.getFirst()).getToolCalls()).singleElement().satisfies(call -> {
+            assertThat(call.name()).isEqualTo("ask_user");
+            assertThat(call.arguments()).isEqualTo("{\"question\":\"Which size?\",\"options\":[\"Small\",\"Large\"]}");
+        });
+    }
+
+    @Test
     void anAgentIsToldWhatACardSaid_cutShortWhenItIsLong() {
         String said = mediaToolCallReplay.said(List.of(new com.solesonic.model.chat.ActivitySnapshot(UUID.randomUUID().toString(), "issues",
                 Map.of("issues", List.of(Map.of("key", "IB-1", "summary", "x".repeat(20_000)))))));

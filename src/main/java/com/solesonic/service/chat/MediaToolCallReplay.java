@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import static com.solesonic.tools.AskUserTool.ASK_USER;
 import static com.solesonic.tools.ExpertsTool.ASK_EXPERTS;
 import static com.solesonic.tools.ImageGenerationTool.GENERATE_IMAGE;
 import static com.solesonic.tools.VideoGenerationTool.GENERATE_VIDEO;
@@ -151,6 +152,9 @@ public class MediaToolCallReplay {
                     jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), A2AActivityExtension.SCHEDULE))),
                     "The user was shown these games as a card, with the times in " + content.get("timeZone") + " (start is in UTC here): "
                             + jsonMapper.writeValueAsString(content.get("games")));
+            case A2AActivityExtension.QUESTION -> new Call(id, ASK_USER,
+                    jsonMapper.writeValueAsString(new QuestionArguments(content.get("question"), content.get("options"))),
+                    "The user was asked this, and could click an answer or type their own.");
             case String type when A2AActivityExtension.isAgentType(type) -> new Call(id, ASK_EXPERTS,
                     jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), type))),
                     "The user was shown this as a card: "
@@ -182,6 +186,10 @@ public class MediaToolCallReplay {
 
     /** The parameters of {@code ExpertsTool.askExperts}. */
     private record ExpertArguments(String question) {
+    }
+
+    /** The parameters of {@code AskUserTool.askUser}. */
+    private record QuestionArguments(Object question, Object options) {
     }
 
     private record Call(UUID id, String name, String arguments, String result) {

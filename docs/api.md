@@ -2917,11 +2917,18 @@ issues:        { title, jql, first, total, issues: [{ key, url, summary, status,
 pull-requests: { title, pullRequests: [{ repository, number, title, author, state, review, created, url }], notes: [] }
 code-review:   { repository, number, title, url, commit, summary, findings: [{ file, problem, why }], notes: [] }
 jobs:          { title, jobs: [{ number, title, url, company, size, location, mode, salary, why: [], updated }], question }
+question:      { question, options: [], other }
 ```
 
 `products`, `recipe`, `places`, `tour-dates`, `itinerary` and the suggestions in `watch` are written by a model from web pages, and
 checked by the agent: it puts in the links itself, and leaves out an entry without a source. The others are data. A reply to a job names it
 by its `number`. The `log-*` and `network-usage` cards have an answer in words below them.
+
+`question` has the likely answers to what the reply asks, and comes from any agent that asks the user something, or from the chat model's
+`ask_user` tool. The message's text has the whole question, so a client that doesn't know the card loses only the buttons; the card's
+`question` is for its label. The run has ended: a client sends the option the user picks, word for word, as their next message, and with
+`other` lets them type an answer too. Only the chat's latest reply can still be answered. It is not an
+[elicitation](elicitation.md), which holds the run open for an approval or a form.
 
 A card reaches the chat the same way when the chat model asks the experts itself (`ask_experts`).
 

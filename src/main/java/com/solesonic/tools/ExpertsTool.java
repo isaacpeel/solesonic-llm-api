@@ -154,7 +154,7 @@ public class ExpertsTool implements LocalTool {
                     .formatted(PromptQuoting.quote(answer.text()));
             case NEEDS_INPUT -> """
                     The experts need more detail before they can answer: %s
-                    Ask the user for it, then call ask_experts again with the full question."""
+                    Ask the user for it with ask_user, and once they answer call ask_experts again with the full question."""
                     .formatted(PromptQuoting.quote(answer.text()));
             case TIMED_OUT -> "The experts took too long to answer. Tell the user, and offer to try again or search the web.";
             case FAILED, UNAVAILABLE -> "The experts couldn't answer right now. Answer from what you know or search "
