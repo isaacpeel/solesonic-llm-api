@@ -1104,6 +1104,21 @@ class A2AAgentServiceTest {
     }
 
     @Test
+    void everyTypeOfCardAnAgentMaySendIsShown() {
+        Map<String, Object> content = Map.of("title", "NBA");
+        when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
+
+        for (String type : List.of("standings", "player", "team-stats", "leaders")) {
+            StepVerifier.create(turnOf(turn -> agentService.handleEvent(turn, new TaskEvent(
+                            task("task-1", TaskState.TASK_STATE_COMPLETED, List.of(card(type, content), artifact("Done.")))))))
+                    .expectNext("Done.")
+                    .verifyComplete();
+
+            verify(activityCards).showWithoutWaiting(CHAT_ID, type, content);
+        }
+    }
+
+    @Test
     void aCardAgentsMayNotSend_orATooLargeOne_isDropped() {
         when(openTasks.close(CHAT_ID, AGENT)).thenReturn(Mono.empty());
         for (Artifact artifact : List.of(card("calendar", Map.of()), card("schedule", "text"), card("schedule", Map.of("title", "x".repeat(70_000))))) {

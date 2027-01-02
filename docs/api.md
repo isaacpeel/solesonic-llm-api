@@ -2845,8 +2845,23 @@ away, home: { abbreviation, score, winner, periods: [], leaders: [{ category, pl
 `leaders` are the season's before the game and the game's own after its start. `injuries` are left out of a finished game, and
 `lastFive`, newest first, is only there before one. `404` for a game that ESPN doesn't have, `502` when ESPN can't be read.
 
+The other cards of an agent such as `nba`, each `{ title, season, asOf, ... }`. `player` can have a few sentences below it; the others are
+the whole reply, unless the agent lacks someone the question names:
+
+```
+standings:  conferences: [{ name, teams: [{ ...TEAM, seed, wins, losses, winPercent, gamesBehind, lastTen, streak, asked }] }]
+player:     players: [{ id, name, jersey, position, team: TEAM, height, weight, age, experience, draft, birthplace,
+                        stats: [{ ...STAT, career }], games: [{ day, away, opponent, result, score, stats: [STAT] }] }]
+team-stats: teams: [{ ...TEAM, record, standing, stats: [STAT] }]
+leaders:    categories: [{ name, leaders: [{ player, team: TEAM, value }] }]
+TEAM: { abbreviation, name, color }    STAT: { label, name, value }
+```
+
+Values are display text, and `asOf` is UTC. `asked` marks a team the question names. Several `players` or `teams` are a comparison, of at
+most 4. `games` are the last five, newest first, and `day` is the user's.
+
 An agent sends a card through the A2A extension `urn:solesonic:a2a:extension:activity:v1`, named in each message's `extensions`: an
-artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only `schedule` is accepted from an agent, up to 64 KB,
+artifact with one data part, `{ "activity": { "activityType", "content" } }`. Only these five types are accepted from an agent, up to 64 KB,
 and not in a shared conversation.
 
 ## Scheduled Actions

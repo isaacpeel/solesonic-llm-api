@@ -21,12 +21,16 @@ public final class A2AActivityExtension {
 
     public static final String URI = "urn:solesonic:a2a:extension:activity:v1";
     public static final String SCHEDULE = "schedule";
+    public static final String STANDINGS = "standings";
+    public static final String PLAYER = "player";
+    public static final String TEAM_STATS = "team-stats";
+    public static final String LEADERS = "leaders";
 
     static final int MAX_CONTENT_CHARACTERS = 64 * 1024;
     private static final String ACTIVITY = "activity";
 
     /** The cards an agent may send. The others, such as {@code calendar}, are this application's own tools' results. */
-    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE);
+    private static final Set<String> AGENT_TYPES = Set.of(SCHEDULE, STANDINGS, PLAYER, TEAM_STATS, LEADERS);
 
     private A2AActivityExtension() {
     }

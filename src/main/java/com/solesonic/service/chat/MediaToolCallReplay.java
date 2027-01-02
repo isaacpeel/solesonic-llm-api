@@ -138,6 +138,10 @@ public class MediaToolCallReplay {
                     jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), A2AActivityExtension.SCHEDULE))),
                     "The user was shown these games as a card, with the times in " + content.get("timeZone") + " (start is in UTC here): "
                             + jsonMapper.writeValueAsString(content.get("games")));
+            case A2AActivityExtension.STANDINGS, A2AActivityExtension.PLAYER, A2AActivityExtension.TEAM_STATS, A2AActivityExtension.LEADERS ->
+                    new Call(id, ASK_EXPERTS,
+                            jsonMapper.writeValueAsString(new ExpertArguments(Objects.toString(content.get("title"), activity.activityType()))),
+                            "The user was shown this as a card: " + jsonMapper.writeValueAsString(content));
             default -> null;
         };
     }

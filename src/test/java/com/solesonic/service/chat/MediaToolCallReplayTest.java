@@ -82,6 +82,18 @@ class MediaToolCallReplayTest {
     }
 
     @Test
+    void anExpertsStatisticsCardsAreReplayedWithWhatTheyShowed() {
+        for (String type : List.of("standings", "player", "team-stats", "leaders")) {
+            List<Message> replayed = mediaToolCallReplay.activities(List.of(new com.solesonic.model.chat.ActivitySnapshot(
+                    UUID.randomUUID().toString(), type, Map.of("title", "Nikola Jokic", "season", "2026-27"))));
+
+            assertThat(((AssistantMessage) replayed.getFirst()).getToolCalls()).singleElement()
+                    .satisfies(call -> assertThat(call.arguments()).isEqualTo("{\"question\":\"Nikola Jokic\"}"));
+            assertThat(((ToolResponseMessage) replayed.getLast()).getResponses().getFirst().responseData()).contains("2026-27");
+        }
+    }
+
+    @Test
     void aDeployIsReplayedAsAStatusCall_soTheModelKnowsOfItWithoutAnyText() {
         when(pipelineRunService.forChat(chatId)).thenReturn(List.of(new com.solesonic.model.pipeline.PipelineRunSummary(UUID.randomUUID(),
                 chatId, messageId, 5, "solesonic-llm-ui", 26, "success", 100, null, null, null, "2.1.0", "abc", "url", null, null, null)));
