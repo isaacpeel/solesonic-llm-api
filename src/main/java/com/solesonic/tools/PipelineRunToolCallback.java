@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * Shows the runs that a deploy tool answers with as progress cards in the chat. The card of a deploy that was just started
  * says all there is to say, so it ends the reply and the model writes nothing ({@link LiveAnswer}). For any other answer the
- * model is told about the card.
+ * model is told about the card. Any call files the chat under "Deployments", also one that is declined or fails.
  */
 public class PipelineRunToolCallback implements ToolCallback {
 
@@ -57,12 +57,13 @@ public class PipelineRunToolCallback implements ToolCallback {
     @Override
     @NonNull
     public String call(@NonNull String toolInput, @Nullable ToolContext toolContext) {
-        String answer = delegate.call(toolInput, toolContext);
-
         if (toolContext == null) {
-            return answer;
+            return delegate.call(toolInput, null);
         }
 
+        pipelineRunProgressService.fileChat(toolContext.getContext());
+
+        String answer = delegate.call(toolInput, toolContext);
         PipelineRunProgressService.Shown shown = pipelineRunProgressService.show(answer, toolContext.getContext());
         LiveAnswer liveAnswer = LiveAnswer.openIn(toolContext);
 

@@ -225,6 +225,11 @@ public interface ChatRepository extends JpaRepository<Chat, UUID> {
     @Query("update Chat chat set chat.timestamp = :timestamp where chat.id = :chatId")
     int touch(UUID chatId, ZonedDateTime timestamp);
 
+    /** Files a chat under a group unless it is in one by now. */
+    @Modifying
+    @Query("update Chat chat set chat.chatGroupId = :chatGroupId, chat.groupSortOrder = null where chat.id = :chatId and chat.chatGroupId is null")
+    int fileUngrouped(UUID chatId, UUID chatGroupId);
+
     /** Whether one of the user's chats in a group shows a card, by the card's own id. */
     @Query(nativeQuery = true, value = """
             select exists (select 1

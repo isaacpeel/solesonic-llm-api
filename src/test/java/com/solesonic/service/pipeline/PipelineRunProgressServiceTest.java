@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -55,10 +56,11 @@ class PipelineRunProgressServiceTest {
     private static final Map<String, Object> CONTEXT = Map.of("userId", USER, "chatId", CHAT, "userToken", "user-token");
 
     private final PipelineRunRepository repository = mock(PipelineRunRepository.class);
+    private final DeploymentChatService deploymentChatService = mock(DeploymentChatService.class);
     private final McpSyncClient mcpSyncClient = mock(McpSyncClient.class);
     private final NotificationService notificationService = mock(NotificationService.class);
     private final PipelineRunProgressService service = new PipelineRunProgressService(new PipelineRunService(repository),
-            mcpSyncClient, notificationService, JsonMapper.builder().build());
+            deploymentChatService, mcpSyncClient, notificationService, JsonMapper.builder().build());
 
     @BeforeEach
     void saveReturnsTheRow() {
@@ -281,6 +283,27 @@ class PipelineRunProgressServiceTest {
     void anotherUsersRunIsNotFound() {
         assertThatThrownBy(() -> service.latest(CARD, UUID.randomUUID(), "user-token"))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+    }
+
+    @Test
+    void aDeployThatFailsStillFilesItsChat() {
+        ToolCallback tool = mock(ToolCallback.class);
+        ToolContext context = new ToolContext(CONTEXT);
+        when(tool.call("{}", context)).thenThrow(new IllegalStateException("no such pipeline"));
+
+        assertThatThrownBy(() -> new PipelineRunToolCallback(tool, service).call("{}", context)).hasMessage("no such pipeline");
+
+        verify(deploymentChatService).file(CHAT);
+    }
+
+    @Test
+    void aChatThatCannotBeFiledIsStillDeployed() {
+        doThrow(new IllegalStateException("database")).when(deploymentChatService).file(CHAT);
+        ToolCallback tool = mock(ToolCallback.class);
+        ToolContext context = new ToolContext(CONTEXT);
+        when(tool.call("{}", context)).thenReturn("[]");
+
+        assertThat(new PipelineRunToolCallback(tool, service).call("{}", context)).isEqualTo("[]");
     }
 
     @Test

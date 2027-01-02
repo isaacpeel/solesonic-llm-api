@@ -66,16 +66,31 @@ public class PipelineRunProgressService {
     }
 
     private final PipelineRunService pipelineRunService;
+    private final DeploymentChatService deploymentChatService;
     private final McpSyncClient mcpSyncClient;
     private final NotificationService notificationService;
     private final JsonMapper jsonMapper;
 
-    public PipelineRunProgressService(PipelineRunService pipelineRunService, McpSyncClient mcpSyncClient,
+    public PipelineRunProgressService(PipelineRunService pipelineRunService, DeploymentChatService deploymentChatService, McpSyncClient mcpSyncClient,
                                       NotificationService notificationService, JsonMapper jsonMapper) {
         this.pipelineRunService = pipelineRunService;
+        this.deploymentChatService = deploymentChatService;
         this.mcpSyncClient = mcpSyncClient;
         this.notificationService = notificationService;
         this.jsonMapper = jsonMapper;
+    }
+
+    /** Files the chat under "Deployments". Never throws: the deploy matters more. */
+    public void fileChat(Map<String, Object> toolContext) {
+        if (!(toolContext.get(CHAT_ID) instanceof UUID chatId)) {
+            return;
+        }
+
+        try {
+            deploymentChatService.file(chatId);
+        } catch (RuntimeException failure) {
+            log.warn("Could not file chat {} under the deployments", chatId, failure);
+        }
     }
 
     /**

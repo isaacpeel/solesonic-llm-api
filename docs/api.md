@@ -933,6 +933,9 @@ chat belongs to at most one group, every chat starts ungrouped, and nothing abou
 changes when it is filed or unfiled. Each chat carries its membership as a read-only `chatGroupId`
 wherever a chat is returned — `null` when it is ungrouped.
 
+An ungrouped chat that uses the deploy tools is filed under its owner's `Deployments` group, which is
+created the first time.
+
 Like [Rename a Chat](#rename-a-chat), these endpoints take no `userId`: the caller's identity comes
 only from the bearer token. A group or a chat that does not exist, or that belongs to another user,
 is `404` in both cases — the endpoints do not confirm that an id exists to someone who cannot read
