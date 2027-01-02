@@ -226,4 +226,16 @@ public interface ChatRepository extends JpaRepository<Chat, UUID> {
                               and message.activities @> jsonb_build_array(jsonb_build_object('messageId', cast(:cardId as text))))
             """)
     boolean existsCardInGroup(UUID userId, UUID chatGroupId, String cardId);
+
+    /** The ids of the cards of one type that the user's chats in a group show. */
+    @Query(nativeQuery = true, value = """
+            select distinct activity ->> 'messageId'
+              from chat
+              join chat_message message on message.chat_id = chat.id
+             cross join lateral jsonb_path_query(message.activities, '$[*]') activity
+             where chat.user_id = :userId
+               and chat.chat_group_id = :chatGroupId
+               and activity ->> 'activityType' = :activityType
+            """)
+    List<String> findCardIdsInGroup(UUID userId, UUID chatGroupId, String activityType);
 }

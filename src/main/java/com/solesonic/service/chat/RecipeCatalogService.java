@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -49,6 +50,14 @@ public class RecipeCatalogService {
         this.chatRepository = chatRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.chatWriter = chatWriter;
+    }
+
+    /** The ids of the recipe cards in the caller's recipe group. */
+    @Transactional(readOnly = true)
+    public List<String> cardIds() {
+        return existingRecipeGroup()
+                .map(chatGroup -> chatRepository.findCardIdsInGroup(chatGroup.getUserId(), chatGroup.getId(), A2AActivityExtension.RECIPE))
+                .orElseGet(List::of);
     }
 
     /**
@@ -83,10 +92,13 @@ public class RecipeCatalogService {
     }
 
     private ChatGroup recipeGroup() {
+        return existingRecipeGroup().orElseGet(() -> chatGroupService.create(GROUP_NAME));
+    }
+
+    private Optional<ChatGroup> existingRecipeGroup() {
         return chatGroupService.get().stream()
                 .filter(chatGroup -> GROUP_NAME.equalsIgnoreCase(chatGroup.getName())
                         || SINGULAR_GROUP_NAME.equalsIgnoreCase(chatGroup.getName()))
-                .findFirst()
-                .orElseGet(() -> chatGroupService.create(GROUP_NAME));
+                .findFirst();
     }
 }

@@ -1045,6 +1045,12 @@ caller's whole list is untouched.
 A chat that is not in this group is `404`: a position in a group the conversation is not filed under
 describes nothing, and accepting one would leave the client's picture of the sidebar wrong.
 
+### List the Recipe Cards in the Catalog
+
+- **Endpoint**: `GET /catalog/recipes`
+- **Response**: The `messageId` of each `recipe` card in the caller's recipe group, `["..."]`; empty when they
+  have no such group
+
 ### Add a Recipe Card to the Catalog
 
 - **Endpoint**: `POST /catalog/recipes`

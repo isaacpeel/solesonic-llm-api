@@ -56,6 +56,7 @@ class RecipeCatalogServiceTest {
     private static ChatGroup group(String name) {
         ChatGroup chatGroup = new ChatGroup();
         chatGroup.setId(GROUP_ID);
+        chatGroup.setUserId(USER_ID);
         chatGroup.setName(name);
 
         return chatGroup;
@@ -110,6 +111,23 @@ class RecipeCatalogServiceTest {
         recipeCatalogService.add(request("card-1"));
 
         verifyNoInteractions(chatWriter);
+    }
+
+    @Test
+    void listsTheCardsInTheRecipeGroup() {
+        when(chatGroupService.get()).thenReturn(List.of(group("Recipes")));
+        when(chatRepository.findCardIdsInGroup(USER_ID, GROUP_ID, "recipe")).thenReturn(List.of("card-1"));
+
+        assertThat(recipeCatalogService.cardIds()).containsExactly("card-1");
+    }
+
+    @Test
+    void listsNothingAndCreatesNoGroupForAUserWithoutOne() {
+        when(chatGroupService.get()).thenReturn(List.of(group("Work")));
+
+        assertThat(recipeCatalogService.cardIds()).isEmpty();
+        verify(chatGroupService, never()).create(anyString());
+        verifyNoInteractions(chatRepository);
     }
 
     @ParameterizedTest
